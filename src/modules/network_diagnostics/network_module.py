@@ -1218,12 +1218,34 @@ class NetworkDiagnosticsModule(CompositeModule):
     group = ModuleGroup.SYSTEM
 
     def wrap(self, tabs):
+        from modules.network_diagnostics.hub_status_bar import HubStatusBar
         root = QWidget()
         layout = QVBoxLayout(root)
         layout.addWidget(module_intro(INTRO["hub"]))
+        self._hub_status_bar = HubStatusBar(root)
+        layout.addWidget(self._hub_status_bar)
         explain_tabs(tabs, "hub")
         layout.addWidget(tabs)
         return root
+
+    def on_activate(self) -> None:
+        super().on_activate()
+        bar = getattr(self, "_hub_status_bar", None)
+        if bar is not None and _widget_valid(bar) and not getattr(self, "_hub_bar_loaded", False):
+            self._hub_bar_loaded = True
+            bar.refresh()
+
+    def on_deactivate(self) -> None:
+        bar = getattr(self, "_hub_status_bar", None)
+        if bar is not None and _widget_valid(bar):
+            bar.cancel_all()
+        super().on_deactivate()
+
+    def on_stop(self) -> None:
+        bar = getattr(self, "_hub_status_bar", None)
+        if bar is not None and _widget_valid(bar):
+            bar.cancel_all()
+        super().on_stop()
 
     def __init__(self):
         super().__init__()

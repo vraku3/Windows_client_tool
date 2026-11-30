@@ -7,10 +7,10 @@ The reading lives in the Qt-free engines beside this file --
 """
 from typing import Dict, List, Optional
 
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import QThreadPool, QTimer, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
+    QCheckBox, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QProgressBar,
     QPushButton, QScrollArea, QTabWidget, QTableWidget, QVBoxLayout, QWidget,
 )
 
@@ -26,7 +26,7 @@ from core.widget_life import widget_is_valid
 from core.worker import Worker, retire
 from ui.table_style import apply_table_style
 from ui.help.network_overview import add_glance, unreadable
-from modules.wifi_analyzer import wifi_profile_audit, wifi_scan, wlan_events
+from modules.wifi_analyzer import wifi_pro_tools, wifi_profile_audit, wifi_scan, wlan_events
 from ui.error_banner import ErrorBanner
 import logging
 logger = logging.getLogger(__name__)
@@ -37,6 +37,8 @@ _IFACE_COLS = ["Property", "Value"]
 _PROFILE_COLS = ["Profile", "Rating", "Authentication", "Cipher", "Auto-connect", "Hidden SSID", "Has key"]
 _HIST_COLS = ["Event", "Network", "Reason (Windows' words)", "Count",
               "Last seen", "What it means"]
+_PRO_CH_COLS = ["Band", "Channel", "Congestion Score", "AP Count", "DFS", "Recommended"]
+_PRO_AUDIT_COLS = ["Severity", "Issue", "SSID", "Security", "BSSID(s)", "Details"]
 
 
 def _scan_all(_worker) -> Dict:
@@ -49,7 +51,8 @@ def _make_table(cols: List[str], stretch: int = 0) -> QTableWidget:
     t = QTableWidget(0, len(cols))
     t.setHorizontalHeaderLabels(cols)
     apply_table_style(t, numeric_columns=[i for i, c in enumerate(cols)
-                                         if c in ('Signal %', 'Channel', 'Utilization %', 'Count')],
+                                         if c in ('Signal %', 'Channel', 'Utilization %', 'Count',
+                                                  'Congestion Score', 'AP Count')],
                       date_columns=[i for i, c in enumerate(cols) if c == 'Last seen'])
     for i in range(len(cols)):
         t.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
@@ -108,6 +111,18 @@ class WifiAnalyzerModule(BaseModule):
         self._profile_refresh_btn = None
         self._profile_status_lbl = None
         self._profile_table = None
+        # Pro Optimizer & Audit state (also safe before create_widget)
+        self._last_scan_networks: List[Dict] = []
+        self._bg_scan_worker: Optional[Worker] = None
+        self._pro_avoid_dfs_cb = None
+        self._pro_rec_lbl = None
+        self._pro_channel_table = None
+        self._pro_audit_summary_lbl = None
+        self._pro_audit_table = None
+        self._pro_iface_combo = None
+        self._pro_disable_bg_btn = None
+        self._pro_enable_bg_btn = None
+        self._pro_bg_status_lbl = None
 
     def create_widget(self) -> QWidget:
         outer = QWidget()
@@ -149,6 +164,7 @@ class WifiAnalyzerModule(BaseModule):
         prof_layout.addWidget(self._profile_table, 1)
         self._profile_refresh_btn.clicked.connect(self._load_profiles)
         tabs.addTab(self._profile_widget, "Saved Profiles")
+        tabs.addTab(self._build_pro_tab(), "Pro Optimizer & Audit")
 
         self._scan_btn.clicked.connect(self._do_scan)
         self._widget = outer
@@ -288,6 +304,120 @@ class WifiAnalyzerModule(BaseModule):
         self._hist_groups: List[wlan_events.EventGroup] = []
         return page
 
+    def _build_pro_tab(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(8)
+
+        # ── 1. Channel Optimizer card ───────────────────────────────────────
+        opt_card = QFrame()
+        opt_card.setObjectName("secPanelCard")
+        opt_lay = QVBoxLayout(opt_card)
+        opt_lay.setContentsMargins(10, 8, 10, 8)
+        opt_lay.setSpacing(6)
+
+        opt_hdr = QHBoxLayout()
+        opt_title = QLabel("Channel Optimizer (2.4 / 5 / 6 GHz)")
+        opt_title.setObjectName("secCardTitle")
+        self._pro_avoid_dfs_cb = QCheckBox("Avoid DFS channels")
+        self._pro_avoid_dfs_cb.setChecked(True)
+        self._pro_avoid_dfs_cb.setToolTip(
+            "Exclude 5 GHz DFS radar channels (52–144) when selecting the recommended channel."
+        )
+        self._pro_avoid_dfs_cb.toggled.connect(self._refresh_pro_channel_scores)
+        opt_hdr.addWidget(opt_title)
+        opt_hdr.addStretch()
+        opt_hdr.addWidget(self._pro_avoid_dfs_cb)
+        opt_lay.addLayout(opt_hdr)
+
+        self._pro_rec_lbl = QLabel(
+            "Run Scan to calculate optimal channels for 2.4 GHz, 5 GHz, and 6 GHz."
+        )
+        self._pro_rec_lbl.setObjectName("secInfoStrip")
+        self._pro_rec_lbl.setWordWrap(True)
+        opt_lay.addWidget(self._pro_rec_lbl)
+
+        self._pro_channel_table = _make_table(_PRO_CH_COLS, stretch=5)
+        opt_lay.addWidget(self._pro_channel_table, 1)
+        lay.addWidget(opt_card, 3)
+
+        # ── 2. Wi-Fi Security & Evil Twin Audit card ────────────────────────
+        sec_card = QFrame()
+        sec_card.setObjectName("secPanelCard")
+        sec_lay = QVBoxLayout(sec_card)
+        sec_lay.setContentsMargins(10, 8, 10, 8)
+        sec_lay.setSpacing(6)
+
+        sec_hdr = QHBoxLayout()
+        sec_title = QLabel("Wi-Fi Security & Evil Twin Audit")
+        sec_title.setObjectName("secCardTitle")
+        self._pro_audit_summary_lbl = QLabel("Run Scan to audit visible networks.")
+        set_role(self._pro_audit_summary_lbl, "muted")
+        sec_hdr.addWidget(sec_title)
+        sec_hdr.addStretch()
+        sec_hdr.addWidget(self._pro_audit_summary_lbl)
+        sec_lay.addLayout(sec_hdr)
+
+        self._pro_audit_table = _make_table(_PRO_AUDIT_COLS, stretch=5)
+        sec_lay.addWidget(self._pro_audit_table, 1)
+        lay.addWidget(sec_card, 2)
+
+        # ── 3. Gaming Anti-Stutter (Background Scan) card ───────────────────
+        game_card = QFrame()
+        game_card.setObjectName("secPanelCard")
+        game_lay = QVBoxLayout(game_card)
+        game_lay.setContentsMargins(10, 8, 10, 8)
+        game_lay.setSpacing(6)
+
+        game_hdr = QHBoxLayout()
+        game_title = QLabel("Gaming Anti-Stutter (Background Scan)")
+        game_title.setObjectName("secCardTitle")
+        iface_lbl = QLabel("Interface:")
+        set_role(iface_lbl, "muted")
+        self._pro_iface_combo = QComboBox()
+        self._pro_iface_combo.setEditable(True)
+        self._pro_iface_combo.setMinimumWidth(160)
+        self._pro_iface_combo.addItem("Wi-Fi")
+        self._pro_iface_combo.setToolTip(
+            "Windows wireless interface name passed to netsh wlan set autoconfig."
+        )
+        game_hdr.addWidget(game_title)
+        game_hdr.addStretch()
+        game_hdr.addWidget(iface_lbl)
+        game_hdr.addWidget(self._pro_iface_combo)
+        game_lay.addLayout(game_hdr)
+
+        game_btns = QHBoxLayout()
+        self._pro_disable_bg_btn = QPushButton("Disable Background Scan")
+        self._pro_disable_bg_btn.setObjectName("secPrimaryBtn")
+        self._pro_disable_bg_btn.setToolTip(
+            "Disable WLAN AutoConfig background scanning on the selected interface to prevent periodic gaming lag spikes."
+        )
+        self._pro_disable_bg_btn.clicked.connect(lambda: self._set_background_scan(False))
+
+        self._pro_enable_bg_btn = QPushButton("Re-enable Background Scan")
+        self._pro_enable_bg_btn.setObjectName("compactBtn")
+        self._pro_enable_bg_btn.setToolTip(
+            "Re-enable WLAN AutoConfig background scanning so Windows can discover and roam to new Wi-Fi networks."
+        )
+        self._pro_enable_bg_btn.clicked.connect(lambda: self._set_background_scan(True))
+
+        self._pro_bg_status_lbl = QLabel(
+            "Disabling background scan stops periodic ping spikes while staying connected to your current AP."
+        )
+        self._pro_bg_status_lbl.setWordWrap(True)
+        set_role(self._pro_bg_status_lbl, "muted")
+
+        game_btns.addWidget(self._pro_disable_bg_btn)
+        game_btns.addWidget(self._pro_enable_bg_btn)
+        game_btns.addSpacing(8)
+        game_btns.addWidget(self._pro_bg_status_lbl, 1)
+        game_lay.addLayout(game_btns)
+
+        lay.addWidget(game_card)
+        return page
+
     # ── lifecycle ───────────────────────────────────────────────────────────
 
     def get_status_info(self) -> str:
@@ -310,6 +440,7 @@ class WifiAnalyzerModule(BaseModule):
     def on_deactivate(self) -> None:
         self._stop_scan()
         self._stop_profile_load()
+        self._stop_bg_scan()
         if self._auto_refresh_timer:
             self._auto_refresh_timer.stop()
 
@@ -319,6 +450,7 @@ class WifiAnalyzerModule(BaseModule):
     def on_stop(self) -> None:
         self._stop_scan()
         self._stop_profile_load()
+        self._stop_bg_scan()
         if self._auto_refresh_timer:
             self._auto_refresh_timer.stop()
         self.cancel_all_workers()
@@ -372,11 +504,13 @@ class WifiAnalyzerModule(BaseModule):
         if not widget_is_valid(self._net_table):
             return
         scan: wifi_scan.ScanResult = data["scan"]
+        self._last_scan_networks = list(scan.networks)
         self._show_connection(scan)
         self._show_networks(scan)
         self._show_interfaces(scan)
         self._show_channel_map(scan)
         self._show_history(data["history"])
+        self._show_pro_tools(scan)
 
     # ── rendering ───────────────────────────────────────────────────────────
 
@@ -682,3 +816,213 @@ class WifiAnalyzerModule(BaseModule):
         if widget_is_valid(self._profile_status_lbl):
             self._profile_status_lbl.setText(f"Error: {err}")
             set_role(self._profile_status_lbl, "statusError")
+
+    # ── Pro Optimizer, Security Audit & Gaming Anti-Stutter ───────────────
+
+    def _show_pro_tools(self, scan: wifi_scan.ScanResult) -> None:
+        self._refresh_pro_channel_scores()
+        self._show_pro_security_audit(scan.networks)
+        self._update_pro_interfaces(scan.interfaces)
+
+    def _refresh_pro_channel_scores(self) -> None:
+        if not widget_is_valid(self._pro_channel_table) or not widget_is_valid(self._pro_rec_lbl):
+            return
+        avoid_dfs = bool(self._pro_avoid_dfs_cb.isChecked()) if widget_is_valid(self._pro_avoid_dfs_cb) else True
+        scored = wifi_pro_tools.score_wifi_channels(self._last_scan_networks, avoid_dfs=avoid_dfs)
+
+        rec_parts: List[str] = []
+        rows: List[wifi_pro_tools.ChannelScore] = []
+        for band in wifi_pro_tools.BANDS:
+            band_scores = scored.get(band, [])
+            best = next((s for s in band_scores if s.recommended), None)
+            if best is not None:
+                dfs_tag = " (DFS)" if best.is_dfs else ""
+                ap_word = "AP" if best.ap_count == 1 else "APs"
+                rec_parts.append(
+                    f"{band}: Ch {best.channel}{dfs_tag} "
+                    f"(score {best.congestion_score:.1f}, {best.ap_count} {ap_word})"
+                )
+            ordered = sorted(
+                band_scores,
+                key=lambda s: (0 if s.recommended else 1, s.congestion_score, s.channel),
+            )
+            rows.extend(ordered)
+
+        if rec_parts:
+            self._pro_rec_lbl.setText("Recommended Optimal Channels — " + "   |   ".join(rec_parts))
+        else:
+            self._pro_rec_lbl.setText("No channel scores available.")
+
+        self._pro_channel_table.setRowCount(len(rows))
+        for r, s in enumerate(rows):
+            cells = [
+                s.band,
+                str(s.channel),
+                f"{s.congestion_score:.1f}",
+                str(s.ap_count),
+                "Yes (DFS)" if s.is_dfs else "No",
+                "★ Recommended" if s.recommended else "",
+            ]
+            for c, text in enumerate(cells):
+                item = centered_item(text)
+                if c == 0 and s.band in (wifi_pro_tools.BAND_5, wifi_pro_tools.BAND_6):
+                    item.setForeground(QColor(semantic("info")))
+                elif c == 2:
+                    if s.congestion_score == 0.0:
+                        item.setForeground(QColor(semantic("success")))
+                    elif s.congestion_score >= 150.0:
+                        item.setForeground(QColor(semantic("error")))
+                    elif s.congestion_score >= 60.0:
+                        item.setForeground(QColor(semantic("warning")))
+                elif c == 4 and s.is_dfs:
+                    item.setForeground(QColor(semantic("warning")))
+                elif c == 5 and s.recommended:
+                    item.setForeground(QColor(semantic("success")))
+                self._pro_channel_table.setItem(r, c, item_help(item, self._pro_channel_table, c))
+
+    def _show_pro_security_audit(self, networks: List[Dict]) -> None:
+        if not widget_is_valid(self._pro_audit_table) or not widget_is_valid(self._pro_audit_summary_lbl):
+            return
+        findings = wifi_pro_tools.audit_wifi_security(networks)
+        self._pro_audit_table.setRowCount(len(findings))
+        for r, f in enumerate(findings):
+            issue_type = f.get("issue_type", "")
+            issue_label = "Evil Twin" if issue_type == "evil_twin" else "Weak Security"
+            severity = str(f.get("severity", "")).upper()
+            cells = [
+                severity,
+                issue_label,
+                str(f.get("ssid", "")),
+                str(f.get("security", "")),
+                str(f.get("bssid", "")),
+                str(f.get("reason", "")),
+            ]
+            row_color = (
+                QColor(semantic("error"))
+                if issue_type == "evil_twin" or severity == "CRITICAL"
+                else QColor(semantic("warning"))
+            )
+            for c, text in enumerate(cells):
+                item = centered_item(text)
+                if c in (0, 1, 3):
+                    item.setForeground(row_color)
+                if c == 5 and text:
+                    item.setToolTip(text)
+                self._pro_audit_table.setItem(r, c, item_help(item, self._pro_audit_table, c))
+
+        if not findings:
+            self._pro_audit_summary_lbl.setText(
+                "No weak encryption (Open/WEP/WPA-TKIP) or Evil Twin anomalies detected."
+            )
+            set_role(self._pro_audit_summary_lbl, "statusSuccess")
+        else:
+            twins = sum(1 for f in findings if f.get("issue_type") == "evil_twin")
+            weak = len(findings) - twins
+            parts = []
+            if twins:
+                parts.append(f"{twins} Evil Twin")
+            if weak:
+                parts.append(f"{weak} weak security")
+            self._pro_audit_summary_lbl.setText(
+                f"{len(findings)} finding(s): " + ", ".join(parts)
+            )
+            has_critical = any(
+                f.get("severity") == "critical" or f.get("issue_type") == "evil_twin"
+                for f in findings
+            )
+            set_role(
+                self._pro_audit_summary_lbl,
+                "statusError" if has_critical else "statusWarning",
+            )
+
+    def _update_pro_interfaces(self, interfaces: List[Dict]) -> None:
+        if not widget_is_valid(self._pro_iface_combo):
+            return
+        names = [
+            str(i.get("Name", "")).strip()
+            for i in (interfaces or [])
+            if str(i.get("Name", "")).strip()
+        ]
+        if not names:
+            return
+        connected = next(
+            (str(i.get("Name", "")).strip() for i in interfaces
+             if str(i.get("State", "")).lower() == "connected" and str(i.get("Name", "")).strip()),
+            names[0],
+        )
+        current = self._pro_iface_combo.currentText().strip()
+        self._pro_iface_combo.blockSignals(True)
+        self._pro_iface_combo.clear()
+        for name in dict.fromkeys(names):
+            self._pro_iface_combo.addItem(name)
+        target = current if current in names else connected
+        idx = self._pro_iface_combo.findText(target)
+        if idx >= 0:
+            self._pro_iface_combo.setCurrentIndex(idx)
+        self._pro_iface_combo.blockSignals(False)
+
+    def _set_background_scan(self, enable: bool) -> None:
+        if self._widget is None or not widget_is_valid(self._pro_bg_status_lbl):
+            return
+        iface = (
+            self._pro_iface_combo.currentText().strip()
+            if widget_is_valid(self._pro_iface_combo)
+            else "Wi-Fi"
+        )
+        if not iface:
+            self._pro_bg_status_lbl.setText("Enter or select a Wi-Fi interface name first.")
+            set_role(self._pro_bg_status_lbl, "statusError")
+            return
+
+        self._stop_bg_scan()
+        if widget_is_valid(self._pro_disable_bg_btn):
+            self._pro_disable_bg_btn.setEnabled(False)
+        if widget_is_valid(self._pro_enable_bg_btn):
+            self._pro_enable_bg_btn.setEnabled(False)
+        verb = "Re-enabling" if enable else "Disabling"
+        self._pro_bg_status_lbl.setText(f"{verb} background scan on '{iface}'…")
+        set_role(self._pro_bg_status_lbl, "statusInfo")
+
+        worker = Worker(lambda _w: wifi_pro_tools.set_wifi_background_scan(iface, enable))
+        self._bg_scan_worker = worker
+        current = lambda: self._bg_scan_worker is worker and widget_is_valid(self._widget)
+        worker.signals.result.connect(
+            lambda res: self._on_bg_scan_result(res, enable) if current() else None
+        )
+        worker.signals.error.connect(
+            lambda err: self._on_bg_scan_error(err) if current() else None
+        )
+        worker.signals.finished.connect(
+            lambda: self._workers.remove(worker) if worker in self._workers else None
+        )
+        self._workers.append(worker)
+        QThreadPool.globalInstance().start(worker)
+
+    def _stop_bg_scan(self) -> None:
+        if self._bg_scan_worker is not None:
+            self._bg_scan_worker.cancel()
+            self._bg_scan_worker = None
+        if widget_is_valid(self._pro_disable_bg_btn):
+            self._pro_disable_bg_btn.setEnabled(True)
+        if widget_is_valid(self._pro_enable_bg_btn):
+            self._pro_enable_bg_btn.setEnabled(True)
+
+    def _on_bg_scan_result(self, res, enable: bool) -> None:
+        if widget_is_valid(self._pro_disable_bg_btn):
+            self._pro_disable_bg_btn.setEnabled(True)
+        if widget_is_valid(self._pro_enable_bg_btn):
+            self._pro_enable_bg_btn.setEnabled(True)
+        if not widget_is_valid(self._pro_bg_status_lbl):
+            return
+        ok, msg = res
+        self._pro_bg_status_lbl.setText(msg)
+        set_role(self._pro_bg_status_lbl, "statusSuccess" if ok else "statusError")
+
+    def _on_bg_scan_error(self, err: str) -> None:
+        if widget_is_valid(self._pro_disable_bg_btn):
+            self._pro_disable_bg_btn.setEnabled(True)
+        if widget_is_valid(self._pro_enable_bg_btn):
+            self._pro_enable_bg_btn.setEnabled(True)
+        if widget_is_valid(self._pro_bg_status_lbl):
+            self._pro_bg_status_lbl.setText(f"Failed: {err}")
+            set_role(self._pro_bg_status_lbl, "statusError")

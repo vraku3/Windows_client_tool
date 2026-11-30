@@ -11,14 +11,17 @@ elevation. The models live in `hosts_analysis.py`, `hosts_file.py` and
 """
 import logging
 import os
-from typing import Dict, List
+import urllib.error
+import urllib.request
+from typing import Dict, List, Optional
 
-from PyQt6 import sip
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QStackedWidget, QTableWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMessageBox, QPlainTextEdit, QPushButton, QStackedWidget, QTableWidget,
+    QVBoxLayout, QWidget,
 )
 
 from core.admin_utils import is_admin
@@ -31,12 +34,14 @@ from core.confirm import confirm_destructive
 from core.module_groups import ModuleGroup
 from core.semantic_colors import semantic
 from core.table_ui import center_header, centered_item, fit_table, set_role
+from core.widget_life import widget_is_valid
 from core.windows_utils import system32
 from core.worker import Worker
 from ui.empty_state import EmptyState
 from ui.table_style import apply_table_style
 from ui.help.network_overview import add_glance, unreadable
 from modules.hosts_editor import hosts_analysis as ha
+from modules.hosts_editor import hosts_blocklists as hb
 from modules.hosts_editor import hosts_dns_check as dc
 from modules.hosts_editor import hosts_file as hf
 
@@ -52,8 +57,7 @@ def backup_dir() -> str:
                         "WindowsTweaker", "hosts_backups")
 
 
-def _alive(w) -> bool:
-    return w is not None and not sip.isdeleted(w)
+_alive = widget_is_valid
 
 
 # Pre-built telemetry blocklist
@@ -76,7 +80,10 @@ TELEMETRY_BLOCKLIST = [
 _SEV_RANK = {ha.SEV_HIGH: 0, ha.SEV_MEDIUM: 1, ha.SEV_LOW: 2, ha.SEV_INFO: 3}
 
 #: Buttons that change the file or the table; disabled while read-only.
-_EDIT_ACTIONS = ("Save", "Restore...", "Add Entry", "Delete Selected", "Import Blocklist")
+_EDIT_ACTIONS = (
+    "Save", "Restore...", "Add Entry", "Delete Selected", "Import Blocklist",
+    "Blocklists…", "0.0.0.0 ↔ 127.0.0.1",
+)
 
 
 class HostsEditorModule(BaseModule):
@@ -119,6 +126,7 @@ class HostsEditorModule(BaseModule):
             ('blocked', 'Blocked names', 'warning', 'Unique enabled names mapped to 0.0.0.0, loopback or the IPv6 sink; localhost is excluded.'),
         ])
         layout.addLayout(self._build_toolbar())
+        layout.addWidget(self._build_pro_toolbar())
 
         self._banner = QLabel("")
         self._banner.setWordWrap(True)
@@ -187,6 +195,41 @@ class HostsEditorModule(BaseModule):
         toolbar.addStretch()
         return toolbar
 
+    def _build_pro_toolbar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("secCategoryBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 4, 8, 4)
+        row.setSpacing(6)
+
+        title = QLabel("Pro Tools")
+        title.setObjectName("secCardTitle")
+        row.addWidget(title)
+
+        for text, tip, slot in (
+            ("Blocklists…",
+             "Download and merge curated ad/tracker/malware blocklists (StevenBlack, OISD, HaGeZi, AdAway)",
+             self._open_blocklists_dialog),
+            ("Profiles…",
+             "Save, preview unified diff, and switch between named hosts file profiles",
+             self._open_profiles_dialog),
+            ("Audit & Hijack Check",
+             "Check current hosts entries for high-value domain hijacks, conflicts, duplicates, and invalid lines",
+             self._open_audit_dialog),
+            ("0.0.0.0 ↔ 127.0.0.1",
+             "Normalize non-localhost block entries between 0.0.0.0 and 127.0.0.1",
+             self._toggle_loopback_target),
+        ):
+            btn = QPushButton(text)
+            btn.setObjectName("compactBtn")
+            btn.setToolTip(tip)
+            btn.clicked.connect(slot)
+            row.addWidget(btn)
+            self._buttons[text] = btn
+
+        row.addStretch()
+        return bar
+
     def _apply_table_filter(self) -> None:
         if self._table is None:
             return
@@ -211,11 +254,18 @@ class HostsEditorModule(BaseModule):
             self._loaded = True
             self._load()
 
-    def on_deactivate(self) -> None:
+    def _cancel_workers(self) -> None:
+        for w in list(self._workers):
+            if hasattr(w, "cancel"):
+                w.cancel()
+        self._workers.clear()
         self.cancel_all_workers()
 
+    def on_deactivate(self) -> None:
+        self._cancel_workers()
+
     def on_stop(self) -> None:
-        self.cancel_all_workers()
+        self._cancel_workers()
 
     def get_status_info(self) -> str:
         rows = self._rows() if self._widget is not None else []
@@ -539,5 +589,497 @@ class HostsEditorModule(BaseModule):
         self._on_edited()
         self._status.setText("Added %d entries (%d already present). Save to apply."
                              % (added, len(TELEMETRY_BLOCKLIST) - added))
+
+    # ── Pro Tools (hosts_blocklists integration) ────────────────────────────
+
+    def _current_hosts_text(self) -> str:
+        """Serialize the current editor state (comments + table edits) as hosts text."""
+        if self._read.error:
+            return ""
+        return ha.serialize(self._orig_lines, self._rows())
+
+    def _apply_hosts_text(self, text: str, status_msg: str = "") -> None:
+        """Replace in-editor hosts lines (unsaved) from raw hosts text."""
+        self._dns_checks = []
+        self._filling = True
+        self._table.setUpdatesEnabled(False)
+        try:
+            self._table.setRowCount(0)
+            self._orig_lines = ha.parse_hosts(text)
+            for ln in ha.entries(self._orig_lines):
+                self._add_row(ln.enabled, ln.ip, " ".join(ln.hosts), ln.comment, ln.index)
+        finally:
+            self._table.setUpdatesEnabled(True)
+            self._filling = False
+        self._modified = True
+        self._apply_read_only()
+        self._apply_table_filter()
+        self._update_findings()
+        if status_msg and widget_is_valid(self._status):
+            self._status.setText(status_msg)
+
+    def _open_blocklists_dialog(self) -> None:
+        if self._read_only_reason():
+            QMessageBox.warning(self._widget, "Read-only", self._read_only_reason())
+            return
+        dlg = _BlocklistsDialog(self, self._widget)
+        dlg.exec()
+
+    def _open_profiles_dialog(self) -> None:
+        dlg = _ProfilesDialog(self, self._widget)
+        dlg.exec()
+
+    def _open_audit_dialog(self) -> None:
+        text = self._current_hosts_text()
+        hijacks = hb.detect_hosts_hijacks(text)
+        report = hb.detect_duplicates_and_conflicts(text)
+        dlg = _AuditDialog(hijacks, report, self._widget)
+        dlg.exec()
+
+    def _toggle_loopback_target(self) -> None:
+        if self._read_only_reason():
+            QMessageBox.warning(self._widget, "Read-only", self._read_only_reason())
+            return
+        text = self._current_hosts_text()
+        rows = self._rows()
+        n_loopback = sum(
+            1 for r in rows
+            if r["enabled"] and r["ip"] == "127.0.0.1"
+            and any(h.lower().rstrip(".") != "localhost" for h in r["hosts"])
+        )
+        n_zero = sum(
+            1 for r in rows
+            if r["enabled"] and r["ip"] == "0.0.0.0"
+            and any(h.lower().rstrip(".") != "localhost" for h in r["hosts"])
+        )
+        if n_loopback == 0 and n_zero == 0:
+            self._status.setText("No non-localhost 0.0.0.0 or 127.0.0.1 entries to convert.")
+            return
+        target_ip = "0.0.0.0" if n_loopback >= n_zero else "127.0.0.1"
+        converted = hb.convert_loopback_target(text, to_ip=target_ip)
+        if converted == text:
+            self._status.setText("No entries changed.")
+            return
+        self._apply_hosts_text(
+            converted,
+            f"Normalized block entries to {target_ip} (localhost preserved). Save to apply.",
+        )
+
+
+def _fetch_blocklist_urls(urls: List[str], is_cancelled=None) -> str:
+    """Download one or more blocklist URLs and return concatenated text."""
+    chunks: List[str] = []
+    for url in urls:
+        if is_cancelled and is_cancelled():
+            return ""
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "WinClientTool/1.0 (+https://localhost)"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+        chunks.append(raw.decode("utf-8", errors="replace"))
+    return "\n".join(chunks)
+
+
+class _BlocklistsDialog(QDialog):
+    """Curated blocklist downloader & section manager."""
+
+    def __init__(self, module: HostsEditorModule, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._module = module
+        self._active_worker: Optional[Worker] = None
+        self.setWindowTitle("Hosts Blocklist Manager")
+        self.setMinimumWidth(560)
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        card = QFrame()
+        card.setObjectName("secPanelCard")
+        card_lay = QVBoxLayout(card)
+        card_lay.setSpacing(6)
+
+        hdr = QLabel("Curated Blocklist Sources")
+        hdr.setObjectName("secCardTitle")
+        card_lay.addWidget(hdr)
+
+        self._source_checks: List[tuple[hb.BlocklistSource, QCheckBox]] = []
+        for idx, src in enumerate(hb.BLOCKLIST_SOURCES):
+            cb = QCheckBox(f"{src.name} — {src.description}")
+            cb.setToolTip(src.url)
+            cb.setChecked(idx == 0)
+            card_lay.addWidget(cb)
+            self._source_checks.append((src, cb))
+
+        root.addWidget(card)
+
+        opts = QFrame()
+        opts.setObjectName("secPanelCard")
+        opts_lay = QVBoxLayout(opts)
+        opts_lay.setSpacing(6)
+
+        row_ip = QHBoxLayout()
+        row_ip.addWidget(QLabel("Target IP:"))
+        self._target_combo = QComboBox()
+        self._target_combo.addItems(["0.0.0.0", "127.0.0.1"])
+        row_ip.addWidget(self._target_combo)
+        self._ipv6_cb = QCheckBox("Include IPv6 sink entries (:: / ::1)")
+        row_ip.addWidget(self._ipv6_cb)
+        row_ip.addStretch()
+        opts_lay.addLayout(row_ip)
+
+        opts_lay.addWidget(QLabel("Whitelist domains (one per line, excluded from blocklist):"))
+        self._whitelist_edit = QPlainTextEdit()
+        self._whitelist_edit.setObjectName("mono")
+        self._whitelist_edit.setPlaceholderText("example.com\nanalytics.trusted.org")
+        self._whitelist_edit.setMaximumHeight(84)
+        opts_lay.addWidget(self._whitelist_edit)
+
+        root.addWidget(opts)
+
+        self._status = QLabel("Select one or more sources, then click Download & Merge.")
+        self._status.setWordWrap(True)
+        set_role(self._status, "muted")
+        root.addWidget(self._status)
+
+        btns = QHBoxLayout()
+        self._download_btn = QPushButton("Download & Merge")
+        self._download_btn.setObjectName("secPrimaryBtn")
+        self._download_btn.clicked.connect(self._start_download)
+        btns.addWidget(self._download_btn)
+
+        self._remove_btn = QPushButton("Remove Blocklist Section")
+        self._remove_btn.clicked.connect(self._remove_section)
+        btns.addWidget(self._remove_btn)
+
+        btns.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.reject)
+        btns.addWidget(close_btn)
+        root.addLayout(btns)
+
+    def _selected_sources(self) -> List[hb.BlocklistSource]:
+        return [src for src, cb in self._source_checks if cb.isChecked()]
+
+    def _whitelist_domains(self) -> List[str]:
+        return [ln.strip() for ln in self._whitelist_edit.toPlainText().splitlines() if ln.strip()]
+
+    def _start_download(self) -> None:
+        sources = self._selected_sources()
+        if not sources:
+            QMessageBox.information(self, "No sources selected", "Select at least one blocklist source.")
+            return
+        urls = [s.url for s in sources]
+        names = ", ".join(s.name for s in sources)
+        target_ip = self._target_combo.currentText()
+        include_ipv6 = self._ipv6_cb.isChecked()
+        whitelist = self._whitelist_domains()
+
+        self._download_btn.setEnabled(False)
+        self._remove_btn.setEnabled(False)
+        set_role(self._status, "statusInfo")
+        self._status.setText(f"Downloading {len(urls)} blocklist(s): {names}...")
+
+        def _work(worker: Worker):
+            raw = _fetch_blocklist_urls(urls, is_cancelled=lambda: worker.is_cancelled)
+            if worker.is_cancelled:
+                return None
+            domains = hb.parse_blocklist_domains(raw, whitelist=whitelist)
+            block = hb.format_optimized_hosts_block(
+                domains,
+                target_ip=target_ip,
+                include_ipv6=include_ipv6,
+            )
+            return len(domains), block, names
+
+        w = Worker(_work)
+        self._active_worker = w
+        self._module._workers.append(w)
+        w.signals.result.connect(lambda res, worker=w: self._on_download_done(res, worker))
+        w.signals.error.connect(lambda err, worker=w: self._on_download_error(err, worker))
+        w.signals.finished.connect(lambda worker=w: self._on_download_finished(worker))
+        QThreadPool.globalInstance().start(w)
+
+    def _on_download_done(self, result, worker: Worker) -> None:
+        if worker is not self._active_worker or not widget_is_valid(self):
+            return
+        if result is None:
+            return
+        count, block_section, names = result
+        if not widget_is_valid(self._module._table):
+            return
+        merged = hb.merge_blocklist_into_hosts(self._module._current_hosts_text(), block_section)
+        self._module._apply_hosts_text(
+            merged,
+            f"Merged {count:,} blocked domain(s) from {names}. Save to apply.",
+        )
+        set_role(self._status, "statusSuccess")
+        self._status.setText(f"Merged {count:,} unique domain(s) into editor. Click Save in Hosts Editor to apply.")
+
+    def _on_download_error(self, err, worker: Worker) -> None:
+        if worker is not self._active_worker or not widget_is_valid(self):
+            return
+        logger.warning("Blocklist download failed: %s", err)
+        set_role(self._status, "statusError")
+        self._status.setText(f"Download failed: {err}")
+
+    def _on_download_finished(self, worker: Worker) -> None:
+        if worker in self._module._workers:
+            self._module._workers.remove(worker)
+        if worker is self._active_worker:
+            self._active_worker = None
+        if widget_is_valid(self._download_btn):
+            self._download_btn.setEnabled(True)
+        if widget_is_valid(self._remove_btn):
+            self._remove_btn.setEnabled(True)
+
+    def _remove_section(self) -> None:
+        current = self._module._current_hosts_text()
+        cleaned = hb.remove_blocklist_section(current)
+        if cleaned == current:
+            set_role(self._status, "muted")
+            self._status.setText(f"No managed '# BEGIN {hb.DEFAULT_SECTION_TAG}' section found.")
+            return
+        self._module._apply_hosts_text(
+            cleaned,
+            f"Removed managed blocklist section ({hb.DEFAULT_SECTION_TAG}). Save to apply.",
+        )
+        set_role(self._status, "statusSuccess")
+        self._status.setText("Removed managed blocklist section from editor. Save to apply.")
+
+    def reject(self) -> None:
+        if self._active_worker is not None:
+            self._active_worker.cancel()
+        super().reject()
+
+
+class _ProfilesDialog(QDialog):
+    """Named hosts file profile manager with unified diff preview."""
+
+    def __init__(self, module: HostsEditorModule, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._module = module
+        self.setWindowTitle("Hosts Profiles")
+        self.setMinimumSize(680, 480)
+        self._build_ui()
+        self._refresh_profiles()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        save_card = QFrame()
+        save_card.setObjectName("secPanelCard")
+        save_row = QHBoxLayout(save_card)
+        save_row.addWidget(QLabel("Save current as:"))
+        self._name_edit = QLineEdit()
+        self._name_edit.setPlaceholderText("Profile name (e.g. gaming, clean, work)")
+        save_row.addWidget(self._name_edit, 1)
+        self._save_btn = QPushButton("Save Profile")
+        self._save_btn.setObjectName("secPrimaryBtn")
+        self._save_btn.clicked.connect(self._save_profile)
+        save_row.addWidget(self._save_btn)
+        root.addWidget(save_card)
+
+        body = QHBoxLayout()
+        left = QVBoxLayout()
+        lbl_list = QLabel("Saved Profiles")
+        lbl_list.setObjectName("secCardTitle")
+        left.addWidget(lbl_list)
+        self._list = QListWidget()
+        self._list.setMaximumWidth(210)
+        self._list.currentItemChanged.connect(self._on_profile_selected)
+        left.addWidget(self._list, 1)
+        body.addLayout(left)
+
+        right = QVBoxLayout()
+        lbl_diff = QLabel("Unified Diff Preview (Current → Selected Profile)")
+        lbl_diff.setObjectName("secCardTitle")
+        right.addWidget(lbl_diff)
+        self._diff_view = QPlainTextEdit()
+        self._diff_view.setObjectName("mono")
+        self._diff_view.setReadOnly(True)
+        self._diff_view.setPlaceholderText("Select a saved profile to preview changes.")
+        right.addWidget(self._diff_view, 1)
+        body.addLayout(right, 1)
+        root.addLayout(body, 1)
+
+        self._status = QLabel("")
+        self._status.setWordWrap(True)
+        set_role(self._status, "muted")
+        root.addWidget(self._status)
+
+        btns = QHBoxLayout()
+        self._load_btn = QPushButton("Load Profile into Editor")
+        self._load_btn.setObjectName("secPrimaryBtn")
+        self._load_btn.setEnabled(False)
+        self._load_btn.clicked.connect(self._load_selected_profile)
+        btns.addWidget(self._load_btn)
+        btns.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.reject)
+        btns.addWidget(close_btn)
+        root.addLayout(btns)
+
+    def _refresh_profiles(self, select_name: str = "") -> None:
+        self._list.clear()
+        profiles = hb.list_hosts_profiles()
+        for name in profiles:
+            self._list.addItem(name)
+        if select_name:
+            matches = self._list.findItems(select_name, Qt.MatchFlag.MatchExactly)
+            if matches:
+                self._list.setCurrentItem(matches[0])
+        elif profiles:
+            self._list.setCurrentRow(0)
+        else:
+            self._diff_view.setPlainText("")
+            self._load_btn.setEnabled(False)
+            self._status.setText("No saved profiles yet. Enter a name above and click Save Profile.")
+
+    def _save_profile(self) -> None:
+        name = self._name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Profile Name Required", "Enter a profile name first.")
+            return
+        try:
+            path = hb.save_hosts_profile(name, self._module._current_hosts_text())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could Not Save Profile", str(exc))
+            return
+        self._name_edit.clear()
+        set_role(self._status, "statusSuccess")
+        self._status.setText(f"Saved profile '{name}' to {path}")
+        self._refresh_profiles(select_name=name)
+
+    def _on_profile_selected(self, current: Optional[QListWidgetItem], _prev) -> None:
+        if current is None:
+            self._diff_view.setPlainText("")
+            self._load_btn.setEnabled(False)
+            return
+        name = current.text()
+        try:
+            profile_text = hb.load_hosts_profile(name)
+        except (ValueError, OSError) as exc:
+            self._diff_view.setPlainText(f"Could not read profile '{name}': {exc}")
+            self._load_btn.setEnabled(False)
+            return
+        diff = hb.diff_hosts_text(self._module._current_hosts_text(), profile_text)
+        self._diff_view.setPlainText(diff or "(No differences from current hosts editor)")
+        read_only = bool(self._module._read_only_reason())
+        self._load_btn.setEnabled(not read_only)
+        if read_only:
+            self._load_btn.setToolTip(self._module._read_only_reason())
+
+    def _load_selected_profile(self) -> None:
+        item = self._list.currentItem()
+        if item is None:
+            return
+        if self._module._read_only_reason():
+            QMessageBox.warning(self, "Read-only", self._module._read_only_reason())
+            return
+        name = item.text()
+        try:
+            profile_text = hb.load_hosts_profile(name)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could Not Load Profile", str(exc))
+            return
+        self._module._apply_hosts_text(
+            profile_text,
+            f"Loaded hosts profile '{name}' into editor. Save to apply.",
+        )
+        self.accept()
+
+
+class _AuditDialog(QDialog):
+    """Displays hijack detection + duplicate/conflict/invalid-line audit report."""
+
+    def __init__(self, hijacks: List[dict], report: dict, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Hosts Audit & Hijack Check")
+        self.setMinimumSize(640, 440)
+
+        root = QVBoxLayout(self)
+        root.setSpacing(10)
+
+        dups = report.get("duplicates", [])
+        conflicts = report.get("conflicts", [])
+        invalid = report.get("invalid_lines", [])
+
+        summary = QLabel(
+            f"Hijack alerts: {len(hijacks)}  |  Conflicts: {len(conflicts)}  |  "
+            f"Duplicates: {len(dups)}  |  Invalid lines: {len(invalid)}"
+        )
+        if hijacks or conflicts or invalid:
+            set_role(summary, "statusError" if hijacks else "statusWarning")
+        else:
+            set_role(summary, "statusSuccess")
+        root.addWidget(summary)
+
+        view = QPlainTextEdit()
+        view.setObjectName("mono")
+        view.setReadOnly(True)
+        view.setPlainText(self._format_report(hijacks, dups, conflicts, invalid))
+        root.addWidget(view, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("secPrimaryBtn")
+        close_btn.clicked.connect(self.accept)
+        btns.addWidget(close_btn)
+        root.addLayout(btns)
+
+    @staticmethod
+    def _format_report(
+        hijacks: List[dict],
+        dups: List[dict],
+        conflicts: List[dict],
+        invalid: List[dict],
+    ) -> str:
+        lines: List[str] = []
+
+        lines.append("=== HIGH-VALUE DOMAIN HIJACK CHECK ===")
+        if hijacks:
+            for item in hijacks:
+                lines.append(
+                    f"  [!] Line {item['line']}: {item['domain']} -> {item['ip']} "
+                    f"(matched {item['matched_root']})"
+                )
+                lines.append(f"      {item['reason']}")
+        else:
+            lines.append("  OK — No suspicious non-loopback redirections for high-value domains.")
+
+        lines.append("")
+        lines.append("=== CONFLICTING MAPPINGS (SAME DOMAIN, DIFFERENT IPs) ===")
+        if conflicts:
+            for item in conflicts:
+                ips = ", ".join(item["ips"])
+                lns = ", ".join(str(n) for n in item["lines"])
+                lines.append(f"  [!] {item['domain']}: IPs [{ips}] on lines {lns}")
+        else:
+            lines.append("  OK — No conflicting mappings detected.")
+
+        lines.append("")
+        lines.append("=== DUPLICATE ENTRIES ===")
+        if dups:
+            for item in dups:
+                lns = ", ".join(str(n) for n in item["lines"])
+                lines.append(f"  [-] {item['domain']} -> {item['ip']} (lines {lns})")
+        else:
+            lines.append("  OK — No duplicate entries detected.")
+
+        lines.append("")
+        lines.append("=== INVALID / MALFORMED LINES ===")
+        if invalid:
+            for item in invalid:
+                lines.append(f"  [!] Line {item['line']}: {item['reason']}  |  {item['raw']}")
+        else:
+            lines.append("  OK — No invalid lines detected.")
+
+        return "\n".join(lines)
 
 

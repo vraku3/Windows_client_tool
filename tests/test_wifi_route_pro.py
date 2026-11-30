@@ -383,3 +383,78 @@ def test_get_global_network_summary() -> None:
         assert fallback["link_speed_mbps"] is None
         assert fallback["dns_servers"] == []
         assert fallback["proxy_enabled"] is False
+
+
+# ── WifiAnalyzerModule Pro Optimizer & Audit UI Integration ─────────────────
+
+def test_wifi_module_pro_optimizer_audit_and_bg_scan(qapp, monkeypatch) -> None:
+    from modules.wifi_analyzer.wifi_module import WifiAnalyzerModule
+    from modules.wifi_analyzer.wifi_scan import ScanResult
+    from PyQt6.QtCore import QThreadPool
+
+    module = WifiAnalyzerModule()
+    module.create_widget()
+
+    # Congest all non-DFS 5 GHz channels except 149 (light), plus Evil Twin & Open AP
+    non_dfs_5 = (36, 40, 44, 48, 149, 153, 157, 161, 165)
+    networks = [
+        {"SSID": f"Five{ch}", "BSSID": f"aa:00:00:00:00:{ch:02x}",
+         "Band": "5 GHz", "Channel": ch, "Signal %": 90 if ch != 149 else 25,
+         "Authentication": "WPA2-Personal", "Security": "CCMP"}
+        for ch in non_dfs_5
+    ] + [
+        {"SSID": "HomeWiFi", "BSSID": "11:22:33:44:55:01",
+         "Band": "2.4 GHz", "Channel": 1, "Signal %": 95,
+         "Authentication": "WPA2-Personal", "Security": "CCMP"},
+        {"SSID": "HomeWiFi", "BSSID": "11:22:33:44:55:99",
+         "Band": "2.4 GHz", "Channel": 6, "Signal %": 85,
+         "Authentication": "Open", "Security": "None"},
+    ]
+    ifaces = [{"Name": "Wi-Fi 2", "State": "connected", "SSID": "HomeWiFi"}]
+    scan = ScanResult(networks, ifaces, None, None)
+
+    module._last_scan_networks = list(scan.networks)
+    module._show_pro_tools(scan)
+
+    # 1. Recommended Optimal Channels reflect avoid_dfs=True (Ch 149 on 5 GHz)
+    assert "2.4 GHz: Ch 11" in module._pro_rec_lbl.text()
+    assert "5 GHz: Ch 149" in module._pro_rec_lbl.text()
+    assert "6 GHz: Ch 5" in module._pro_rec_lbl.text()
+    assert module._pro_channel_table.rowCount() > 0
+
+    # Unchecking Avoid DFS switches 5 GHz recommendation to an empty DFS channel
+    module._pro_avoid_dfs_cb.setChecked(False)
+    assert "(DFS)" in module._pro_rec_lbl.text()
+
+    # 2. Security & Evil Twin audit highlights both Open and Evil Twin findings
+    assert module._pro_audit_table.rowCount() == 2
+    issues = {module._pro_audit_table.item(r, 1).text()
+              for r in range(module._pro_audit_table.rowCount())}
+    assert issues == {"Evil Twin", "Weak Security"}
+    assert "Evil Twin" in module._pro_audit_summary_lbl.text()
+
+    # 3. Interface combo picked up connected interface name
+    assert module._pro_iface_combo.currentText() == "Wi-Fi 2"
+
+    # 4. Gaming Anti-Stutter runs on Worker via QThreadPool.globalInstance().start
+    from types import SimpleNamespace
+    started = []
+    monkeypatch.setattr(QThreadPool, "globalInstance", staticmethod(lambda: SimpleNamespace(start=started.append)))
+    module._set_background_scan(False)
+    assert len(started) == 1
+    w = started[0]
+    assert w in module._workers
+    assert not module._pro_disable_bg_btn.isEnabled()
+
+    w.signals.result.emit((True, "Background scanning disabled on 'Wi-Fi 2'."))
+    w.signals.finished.emit()
+    assert module._pro_disable_bg_btn.isEnabled()
+    assert "disabled" in module._pro_bg_status_lbl.text().lower()
+    assert w not in module._workers
+
+    # Cancellation via on_stop()
+    module._set_background_scan(True)
+    w2 = started[-1]
+    module.on_stop()
+    assert w2.is_cancelled is True
+    assert module._pro_enable_bg_btn.isEnabled()

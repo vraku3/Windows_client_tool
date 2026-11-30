@@ -418,6 +418,8 @@ HIDDEN_IMPORTS = [
     "modules.network_diagnostics.socket_forensics",
     "modules.network_diagnostics.socket_forensics_module",
     "modules.network_diagnostics.route_pro",
+    "modules.network_diagnostics.hub_status_bar",
+    "modules.network_diagnostics.route_sim_dialog",
     "modules.hosts_editor.hosts_blocklists",
     "modules.shared_resources.smb_actions",
     "modules.wifi_analyzer.wifi_pro_tools",

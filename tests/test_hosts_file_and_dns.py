@@ -270,3 +270,73 @@ def test_pane_saves_a_new_file_when_none_exists(qapp, monkeypatch, tmp_path):
     m._save()
     assert path.read_bytes() == b"0.0.0.0\tbox.test\r\n"
     assert "created" in m._status.text()
+
+
+def test_pro_tools_read_only_gating_and_loopback_toggle(qapp, monkeypatch, tmp_path):
+    m_ro, _ = _pane(qapp, monkeypatch, tmp_path, admin=False, data=b"127.0.0.1 localhost\r\n127.0.0.1 ads.test\r\n")
+    assert not m_ro._buttons["Blocklists…"].isEnabled()
+    assert not m_ro._buttons["0.0.0.0 ↔ 127.0.0.1"].isEnabled()
+    assert m_ro._buttons["Profiles…"].isEnabled()
+    assert m_ro._buttons["Audit & Hijack Check"].isEnabled()
+
+    m, _ = _pane(qapp, monkeypatch, tmp_path, admin=True, data=b"127.0.0.1 localhost\r\n127.0.0.1 ads.test\r\n")
+    assert m._buttons["Blocklists…"].isEnabled()
+    assert m._buttons["0.0.0.0 ↔ 127.0.0.1"].isEnabled()
+
+    m._toggle_loopback_target()
+    text_after = m._current_hosts_text()
+    assert "127.0.0.1 localhost" in text_after
+    assert "0.0.0.0 ads.test" in text_after
+    assert m._modified is True
+
+    m._toggle_loopback_target()
+    text_back = m._current_hosts_text()
+    assert "127.0.0.1 ads.test" in text_back
+
+
+def test_pro_tools_blocklists_profiles_and_audit_dialogs(qapp, monkeypatch, tmp_path):
+    from modules.hosts_editor import hosts_blocklists as hb
+    from modules.hosts_editor import hosts_editor_module as mod
+
+    m, _ = _pane(qapp, monkeypatch, tmp_path, admin=True,
+                 data=b"127.0.0.1 localhost\r\n203.0.113.50 microsoft.com\r\n")
+
+    # Audit dialog
+    audit_dlg = mod._AuditDialog(
+        hb.detect_hosts_hijacks(m._current_hosts_text()),
+        hb.detect_duplicates_and_conflicts(m._current_hosts_text()),
+        m._widget,
+    )
+    assert audit_dlg is not None
+    audit_dlg.close()
+
+    # Blocklists dialog: merge & remove
+    bl_dlg = mod._BlocklistsDialog(m, m._widget)
+    assert len(bl_dlg._source_checks) == len(hb.BLOCKLIST_SOURCES)
+    block = hb.format_optimized_hosts_block(["tracker.example.com"], target_ip="0.0.0.0")
+    dummy_worker = mod.Worker(lambda w: None)
+    bl_dlg._active_worker = dummy_worker
+    bl_dlg._on_download_done((1, block, "StevenBlack Unified"), dummy_worker)
+    assert "tracker.example.com" in m._current_hosts_text()
+    assert f"# BEGIN {hb.DEFAULT_SECTION_TAG}" in m._current_hosts_text()
+
+    bl_dlg._remove_section()
+    assert "tracker.example.com" not in m._current_hosts_text()
+    assert f"# BEGIN {hb.DEFAULT_SECTION_TAG}" not in m._current_hosts_text()
+    bl_dlg.close()
+
+    # Profiles dialog: save, diff preview, and load
+    prof_dir = tmp_path / "profiles"
+    monkeypatch.setattr(hb, "_default_profiles_dir", lambda: prof_dir)
+    prof_dlg = mod._ProfilesDialog(m, m._widget)
+    prof_dlg._name_edit.setText("baseline")
+    prof_dlg._save_profile()
+    assert hb.list_hosts_profiles(prof_dir) == ["baseline"]
+
+    m._add_entry()
+    prof_dlg._on_profile_selected(prof_dlg._list.item(0), None)
+    assert "--- before" in prof_dlg._diff_view.toPlainText()
+
+    prof_dlg._load_selected_profile()
+    assert "example.com" not in m._current_hosts_text()
+    prof_dlg.close()

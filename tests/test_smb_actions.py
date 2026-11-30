@@ -431,3 +431,86 @@ def test_benchmark_share_throughput_cleans_up_on_read_error(tmp_path, monkeypatc
     assert "Simulated network drop" in msg
     # Temp file created during write must still be removed in finally
     assert list(tmp_path.iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# SharesModule / _SmbProActionsTab UI integration
+# ---------------------------------------------------------------------------
+
+def test_shares_module_includes_smb_pro_actions_tab_without_inline_styles(qapp):
+    from modules.shared_resources import shares_module
+
+    src_text = Path(shares_module.__file__).read_text(encoding="utf-8")
+    assert "setStyleSheet(" not in src_text
+    assert "pythoncom" not in src_text
+
+    mod = shares_module.SharesModule()
+    mod.create_widget()
+    tab_titles = [
+        mod._shares_tabs.tabText(i) for i in range(mod._shares_tabs.count())
+    ]
+    assert "SMB Pro Actions" in tab_titles
+    pro = mod._pro_actions_tab
+    assert pro._create_share_btn.objectName() == "secPrimaryBtn"
+    assert pro._delete_share_btn.objectName() == "compactBtn"
+    assert pro._harden_smb_btn.objectName() == "compactBtn"
+    assert pro._map_drive_btn.objectName() == "secPrimaryBtn"
+    assert pro._disconnect_drive_btn.objectName() == "compactBtn"
+    assert pro._disc_on_btn.objectName() == "compactBtn"
+    assert pro._disc_off_btn.objectName() == "compactBtn"
+    assert pro._mc_on_btn.objectName() == "compactBtn"
+    assert pro._mc_off_btn.objectName() == "compactBtn"
+    assert pro._bench_btn.objectName() == "secPrimaryBtn"
+    assert pro._bench_result_label.objectName() == "mono"
+    mod.on_stop()
+
+
+def test_smb_pro_actions_tab_worker_tracking_and_cancel(qapp, monkeypatch):
+    from modules.shared_resources import shares_module
+
+    started = []
+    monkeypatch.setattr(
+        shares_module.QThreadPool,
+        "globalInstance",
+        staticmethod(lambda: MagicMock(start=started.append)),
+    )
+
+    tab = shares_module._SmbProActionsTab()
+    tab._on_check_multichannel()
+    assert len(started) == 1
+    assert len(tab._workers) == 1
+    worker = started[0]
+    tab.cancel_all()
+    assert worker.is_cancelled is True
+    assert tab._workers == []
+    # Late result after cancel must be ignored
+    worker.signals.result.emit({"ok": True, "server_multichannel": True, "client_multichannel": True, "compression_enabled": True})
+    assert "Not checked yet" in tab._mc_status_label.text()
+
+
+def test_smb_pro_actions_dialogs_return_expected_values(qapp):
+    from modules.shared_resources.shares_module import (
+        _BenchmarkShareDialog,
+        _CreateShareDialog,
+        _MapDriveDialog,
+    )
+
+    d_create = _CreateShareDialog()
+    d_create._name.setText("Media")
+    d_create._path.setText(r"D:\Media")
+    d_create._read_users.setText("Guests, Alice")
+    d_create._full_users.setText("Administrators")
+    d_create._remark.setText("Home share")
+    assert d_create.values() == ("Media", r"D:\Media", ["Guests", "Alice"], ["Administrators"], "Home share")
+
+    d_map = _MapDriveDialog()
+    d_map._unc.setText(r"\\nas\backups")
+    d_map._username.setText("nasuser")
+    d_map._password.setText("secret")
+    d_map._persistent.setChecked(False)
+    assert d_map.values() == ("Z:", r"\\nas\backups", "nasuser", "secret", False)
+
+    d_bench = _BenchmarkShareDialog()
+    d_bench._target.setText(r"Z:\bench")
+    d_bench._size_mb.setValue(32)
+    assert d_bench.values() == (r"Z:\bench", 32)

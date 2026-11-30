@@ -73,7 +73,13 @@ class RdpProTab(QWidget):
 
         self._build_ui()
         self._reload_profiles()
-        self._refresh_credentials()
+        self._creds_loaded = False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._creds_loaded:
+            self._creds_loaded = True
+            self._refresh_credentials()
 
     # ------------------------------------------------------------------
     # UI Construction

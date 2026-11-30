@@ -5,10 +5,10 @@ from typing import Dict, List, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal, QObject
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFrame, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
-    QPushButton, QScrollArea, QSplitter, QTabWidget,
-    QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSplitter,
+    QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ui.app_facts import bind_list
@@ -16,6 +16,7 @@ from core.app_facts import AppKey, AppFactsIndex
 
 from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
+from core.widget_life import widget_is_valid
 from core.worker import Worker
 from modules.tweaks.tweak_engine import (
     APPLIED, NOT_APPLIED, NOT_APPLICABLE, PARTIAL, UNKNOWN, TweakEngine,
@@ -43,6 +44,89 @@ def _escape(text: str) -> str:
     return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
+def _repolish(widget: QWidget) -> None:
+    """Re-evaluate QSS rules after a dynamic property changes."""
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
+    widget.update()
+
+
+def _set_prop(widget: QWidget, name: str, value) -> None:
+    """Set a Qt dynamic property and repolish only if the value changed."""
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        _repolish(widget)
+
+
+def _enable_clear_button(line_edit: QLineEdit,
+                         tooltip: str = "Clear the search filter text.") -> None:
+    """Enable the built-in clear button and attach a tooltip to its internal
+    QToolButton so tooltip audits report zero gaps."""
+    line_edit.setClearButtonEnabled(True)
+    for btn in line_edit.findChildren(QToolButton):
+        if not btn.toolTip():
+            btn.setToolTip(tooltip)
+
+
+def _status_pill_severity(status: str) -> str:
+    if status == APPLIED:
+        return "green"
+    if status == PARTIAL:
+        return "amber"
+    if status == UNKNOWN:
+        return "blue"
+    return ""
+
+
+def _risk_pill_severity(risk: str) -> str:
+    if risk == "high":
+        return "red"
+    if risk == "medium":
+        return "amber"
+    return "green"
+
+
+def _format_steps_text(steps: List[Dict]) -> str:
+    """Format tweak steps with step-type icons for monospace display."""
+    lines = []
+    for i, step in enumerate(steps):
+        step_type = step.get("type", "unknown")
+        if step_type == "registry":
+            lines.append(
+                f"🔑 [{i+1}] Registry: {step.get('key', '')}\\{step.get('value', '')} "
+                f"= {step.get('data', '')} ({step.get('kind', 'DWORD')})"
+            )
+        elif step_type == "registry_delete":
+            lines.append(
+                f"🔑 [{i+1}] Registry Delete: {step.get('key', '')}\\{step.get('value', '')}"
+            )
+        elif step_type == "service":
+            lines.append(
+                f"⚙ [{i+1}] Service: {step.get('name', '')} → start_type={step.get('start_type', '')}"
+            )
+        elif step_type == "scheduled_task":
+            lines.append(
+                f"⏰ [{i+1}] Scheduled Task: {step.get('task_name', '')} → Disable"
+            )
+        elif step_type == "appx":
+            lines.append(
+                f"📦 [{i+1}] AppX Remove: {step.get('package', '')}"
+            )
+        elif step_type == "command":
+            lines.append(
+                f"💻 [{i+1}] Command: {step.get('cmd', '')}"
+            )
+        elif step_type == "script":
+            lines.append(
+                f"💻 [{i+1}] Script: {step.get('command', step.get('cmd', ''))}"
+            )
+        else:
+            lines.append(f"• [{i+1}] {step_type}")
+    return "\n".join(lines)
+
+
 _DEFS_DIR = os.path.join(os.path.dirname(__file__), "definitions")
 _CATEGORY_FILES = CATEGORY_FILES
 
@@ -63,8 +147,8 @@ _STATUS_ROLES = {
     UNKNOWN:        "statusInfo",
 }
 
-#: Status filter dropdown -> status code. "All" and "Applicable" are handled
-#: separately because they match more than one code.
+#: Status filter dropdown -> status code. "All", "Applicable",
+#: "Blocked for Safety", and "Blocked / N/A" are handled separately.
 _FILTER_TO_STATUS = {
     "Applied":        APPLIED,
     "Not Applied":    NOT_APPLIED,
@@ -84,48 +168,255 @@ class _Signals(QObject):
 
 
 # ---------------------------------------------------------------------------
+# Clickable KPI Tile
+# ---------------------------------------------------------------------------
+
+class _ClickableKpiTile(QFrame):
+    """Compact KPI tile that filters tweaks by status when clicked."""
+
+    clicked = pyqtSignal(str)
+
+    def __init__(self, label: str, filter_value: str, accent: str,
+                 tooltip: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._filter_value = filter_value
+        self.setObjectName("secKpiTile")
+        self.setProperty("clickable", "true")
+        self.setProperty("accent", accent)
+        self.setProperty("active", "false")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tooltip)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(2)
+
+        self._caption = QLabel(label)
+        self._caption.setObjectName("secKpiLabel")
+        layout.addWidget(self._caption)
+
+        self._value = QLabel("0")
+        self._value.setObjectName("secKpiValue")
+        layout.addWidget(self._value)
+
+    def set_value(self, count: int) -> None:
+        self._value.setText(str(count))
+
+    def set_active(self, active: bool) -> None:
+        _set_prop(self, "active", "true" if active else "false")
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self._filter_value)
+        super().mousePressEvent(event)
+
+
+# ---------------------------------------------------------------------------
+# Review Selected Dialog
+# ---------------------------------------------------------------------------
+
+class _ReviewSelectedDialog(QDialog):
+    """Modal summary of all tweaks and app changes currently selected."""
+
+    def __init__(self, tweaks_by_category: Dict[str, List[Dict]],
+                 app_changes: Dict[str, List[str]],
+                 parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Review Selected Changes")
+        self.resize(560, 440)
+        self.apply_confirmed = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        total_tweaks = sum(len(v) for v in tweaks_by_category.values())
+        total_apps = (len(app_changes.get("remove", []))
+                      + len(app_changes.get("remove_winget", []))
+                      + len(app_changes.get("install", [])))
+
+        header = QLabel(
+            f"Selected: {total_tweaks} tweak(s), {total_apps} app change(s)"
+        )
+        header.setObjectName("secHeroTitle")
+        layout.addWidget(header)
+
+        viewer = QTextEdit()
+        viewer.setObjectName("mono")
+        viewer.setReadOnly(True)
+
+        lines: List[str] = []
+        if total_tweaks == 0 and total_apps == 0:
+            lines.append("Nothing is currently selected.")
+        else:
+            for category, tweaks in tweaks_by_category.items():
+                if not tweaks:
+                    continue
+                lines.append(f"=== {category} ({len(tweaks)}) ===")
+                for t in tweaks:
+                    risk = t.get("risk", "low").upper()
+                    lines.append(f"  • [{risk}] {t.get('name', t.get('id', ''))}")
+                lines.append("")
+            if app_changes.get("remove"):
+                lines.append(f"=== Remove AppX Packages ({len(app_changes['remove'])}) ===")
+                for pkg in app_changes["remove"]:
+                    lines.append(f"  • {pkg}")
+                lines.append("")
+            if app_changes.get("remove_winget"):
+                lines.append(f"=== Uninstall Desktop Programs ({len(app_changes['remove_winget'])}) ===")
+                for app_id in app_changes["remove_winget"]:
+                    lines.append(f"  • {app_id}")
+                lines.append("")
+            if app_changes.get("install"):
+                lines.append(f"=== Install via winget ({len(app_changes['install'])}) ===")
+                for wid in app_changes["install"]:
+                    lines.append(f"  • {wid}")
+                lines.append("")
+
+        viewer.setPlainText("\n".join(lines).strip())
+        layout.addWidget(viewer, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("compactBtn")
+        close_btn.setToolTip("Close this summary without applying any changes.")
+        close_btn.clicked.connect(self.reject)
+        btn_row.addWidget(close_btn)
+
+        apply_btn = QPushButton("Apply Selected")
+        apply_btn.setObjectName("secPrimaryBtn")
+        apply_btn.setEnabled(total_tweaks > 0 or total_apps > 0)
+        apply_btn.setToolTip("Proceed to apply the listed tweaks and app changes.")
+        apply_btn.clicked.connect(self._on_apply)
+        btn_row.addWidget(apply_btn)
+
+        layout.addLayout(btn_row)
+
+    def _on_apply(self) -> None:
+        self.apply_confirmed = True
+        self.accept()
+
+
+# ---------------------------------------------------------------------------
 # DetailsPanel — shows tweak info when a row is clicked
 # ---------------------------------------------------------------------------
 
 class _DetailsPanel(QFrame):
     """Side panel showing full details of a selected tweak."""
 
+    apply_requested = pyqtSignal(dict)
+    disable_requested = pyqtSignal(dict)
+
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self.setObjectName("secPanelCard")
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setMinimumWidth(280)
-        self.setMaximumWidth(360)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(6)
-        layout.addWidget(module_intro("Review the selected tweak and its exact steps before applying. Apply needs administrator rights; undo is limited to recorded reversible steps."))
+        self.setMinimumWidth(300)
+        self.setMaximumWidth(480)
 
-        self._title = QLabel()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(8)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("tweaksDetailScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        body = QWidget()
+        body.setObjectName("tweaksDetailBody")
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(2, 2, 4, 2)
+        layout.setSpacing(8)
+
+        layout.addWidget(module_intro(
+            "Review the selected tweak and its exact steps before applying. "
+            "Apply needs administrator rights; undo is limited to recorded reversible steps."
+        ))
+
+        self._title = QLabel("Select a tweak")
         self._title.setWordWrap(True)
         set_role(self._title, "heading")
         layout.addWidget(self._title)
 
-        self._risk = QLabel()
-        layout.addWidget(self._risk)
+        # Badges row: Risk pill, Status pill, Category tag
+        pill_row = QHBoxLayout()
+        pill_row.setContentsMargins(0, 0, 0, 0)
+        pill_row.setSpacing(6)
+
+        self._risk = QLabel("")
+        self._risk.setObjectName("secStatusPill")
+        self._risk.setVisible(False)
+        pill_row.addWidget(self._risk)
+
+        self._status_pill = QLabel("")
+        self._status_pill.setObjectName("secStatusPill")
+        self._status_pill.setVisible(False)
+        pill_row.addWidget(self._status_pill)
+
+        self._category_tag = QLabel("")
+        self._category_tag.setObjectName("secReadOnlyTag")
+        self._category_tag.setVisible(False)
+        pill_row.addWidget(self._category_tag)
+
+        pill_row.addStretch()
+        layout.addLayout(pill_row)
 
         self._status = QLabel()
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
 
-        self._desc = QLabel()
+        self._desc = QLabel("Click a tweak to see its details.")
         self._desc.setWordWrap(True)
-        set_role(self._desc, "muted")
+        self._desc.setObjectName("controlDescription")
         layout.addWidget(self._desc)
 
+        # Safety callout banner
+        self._safety_box = QFrame()
+        self._safety_box.setObjectName("secNoticeBanner")
+        safety_layout = QVBoxLayout(self._safety_box)
+        safety_layout.setContentsMargins(8, 6, 8, 6)
+        self._safety_label = QLabel()
+        self._safety_label.setWordWrap(True)
+        safety_layout.addWidget(self._safety_label)
+        self._safety_box.hide()
+        layout.addWidget(self._safety_box)
+
+        # GPO callout strip
+        self._policy_box = QFrame()
+        self._policy_box.setObjectName("secInfoStrip")
+        policy_layout = QVBoxLayout(self._policy_box)
+        policy_layout.setContentsMargins(8, 6, 8, 6)
         self._policy_warning = QLabel()
         self._policy_warning.setWordWrap(True)
-        self._policy_warning.hide()
-        layout.addWidget(self._policy_warning)
+        policy_layout.addWidget(self._policy_warning)
+        self._policy_box.hide()
+        layout.addWidget(self._policy_box)
 
-        layout.addWidget(QLabel("Steps:"))
+        # Steps header + Copy button
+        steps_hdr = QHBoxLayout()
+        steps_hdr.setContentsMargins(0, 2, 0, 0)
+        steps_title = QLabel("Steps")
+        steps_title.setObjectName("secSectionTitle")
+        steps_hdr.addWidget(steps_title)
+        steps_hdr.addStretch()
+        self._copy_steps_btn = QPushButton("Copy Steps")
+        self._copy_steps_btn.setObjectName("compactBtn")
+        self._copy_steps_btn.setEnabled(False)
+        self._copy_steps_btn.setToolTip(
+            "Copy the displayed tweak steps to the clipboard; changes no Windows settings."
+        )
+        self._copy_steps_btn.clicked.connect(self._on_copy_steps)
+        steps_hdr.addWidget(self._copy_steps_btn)
+        layout.addLayout(steps_hdr)
+
         self._steps = QTextEdit()
+        self._steps.setObjectName("mono")
         self._steps.setReadOnly(True)
-        self._steps.setMaximumHeight(200)
+        self._steps.setMinimumHeight(120)
+        self._steps.setMaximumHeight(220)
         layout.addWidget(self._steps)
 
         self._presets = QLabel()
@@ -134,17 +425,43 @@ class _DetailsPanel(QFrame):
         layout.addWidget(self._presets)
 
         layout.addStretch()
+        scroll.setWidget(body)
+        outer.addWidget(scroll, stretch=1)
+
+        # Pinned bottom action buttons
+        divider = QFrame()
+        divider.setObjectName("secCardDivider")
+        outer.addWidget(divider)
+
+        action_row = QHBoxLayout()
+        action_row.setContentsMargins(0, 0, 0, 0)
+        action_row.setSpacing(6)
 
         self._apply_btn = QPushButton("Apply This Tweak")
+        self._apply_btn.setObjectName("secPrimaryBtn")
         self._apply_btn.setEnabled(False)
-        self._apply_btn.setToolTip("Apply the displayed tweak; high-risk tweaks ask first, low and medium risk run immediately. Requires administrator rights; undo depends on its recorded steps.")
-        layout.addWidget(self._apply_btn)
+        self._apply_btn.setToolTip(
+            "Apply the displayed tweak; high-risk tweaks ask first, low and medium risk "
+            "run immediately. Requires administrator rights; undo depends on its recorded steps."
+        )
+        action_row.addWidget(self._apply_btn, stretch=1)
+
+        self._disable_btn = QPushButton("Disable / Undo")
+        self._disable_btn.setObjectName("compactBtn")
+        self._disable_btn.setEnabled(False)
+        self._disable_btn.setToolTip(
+            "Revert the latest recorded apply for the displayed tweak when it is Applied or Partial."
+        )
+        action_row.addWidget(self._disable_btn)
+
+        outer.addLayout(action_row)
 
         self._tweak = None
         self._status_cache: Dict[str, tuple] = {}
         self._safety_reasons: Dict[str, str] = {}
         self._policy_managed: Dict[str, List[str]] = {}
         self._apply_btn.clicked.connect(self._on_apply_clicked)
+        self._disable_btn.clicked.connect(self._on_disable_clicked)
 
     def set_policy_managed_map(self, policy_managed: Dict[str, List[str]]) -> None:
         """Tweak id -> Group-Policy-managed registry keys among its steps.
@@ -180,45 +497,92 @@ class _DetailsPanel(QFrame):
         label = text.split(" ", 1)[-1]
         muted_col = chrome("text_muted")
         shade = semantic(colour) if colour else muted_col
+
+        self._status_pill.setText(text)
+        _set_prop(self._status_pill, "severity", _status_pill_severity(status))
+        self._status_pill.setToolTip(
+            STATUS_HELP.get(status, STATUS_HELP[UNKNOWN])
+            + ("\n" + reason if reason else "")
+        )
+        self._status_pill.setVisible(True)
+
         detail = f"<br><span style='color:{muted_col}'>{_escape(reason)}</span>" if reason else ""
         if safety_reason:
             detail += "<br><b>Blocked for safety</b><br>" + _escape(safety_reason)
-        self._status.setToolTip(STATUS_HELP.get(status, STATUS_HELP[UNKNOWN]) + ("\n" + reason if reason else ""))
+            self._safety_label.setText(
+                f"<b>🔒 Blocked for safety</b><br>{_escape(safety_reason)}"
+            )
+            self._safety_box.show()
+        else:
+            self._safety_box.hide()
+
+        self._status.setToolTip(
+            STATUS_HELP.get(status, STATUS_HELP[UNKNOWN])
+            + ("\n" + reason if reason else "")
+        )
         self._status.setText(
-            f"<span style='color:{shade}'><b>STATUS: {label.upper()}</b></span>{detail}")
+            f"<span style='color:{shade}'><b>STATUS: {label.upper()}</b></span>{detail}"
+        )
 
         applicable = status != NOT_APPLICABLE and not safety_reason
         self._apply_btn.setEnabled(applicable)
         if self._tweak:
-            self._apply_btn.setToolTip("Apply this tweak; high risk asks first, low/medium runs immediately.\n\n" + row_help(self._tweak, status, reason))
+            self._apply_btn.setToolTip(
+                "Apply this tweak; high risk asks first, low/medium runs immediately.\n\n"
+                + row_help(self._tweak, status, reason)
+            )
         if safety_reason:
             self._apply_btn.setToolTip(safety_reason)
         self._apply_btn.setText(
             "Blocked For Safety" if safety_reason else
-            "Apply This Tweak" if applicable else "Not Applicable On This PC")
+            "Apply This Tweak" if applicable else "Not Applicable On This PC"
+        )
+
+        can_disable = status in (APPLIED, PARTIAL)
+        self._disable_btn.setEnabled(can_disable)
+        if self._tweak:
+            self._disable_btn.setToolTip(
+                "Disable reverts the latest recorded apply for this tweak without confirmation.\n\n"
+                + row_help(self._tweak, status, reason)
+            )
 
     def set_tweak(self, tweak: Optional[Dict]) -> None:
         self._tweak = tweak
         if tweak is None:
             self._title.setText("Select a tweak")
             self._risk.setText("")
+            self._risk.setVisible(False)
+            self._status_pill.setText("")
+            self._status_pill.setVisible(False)
+            self._category_tag.setText("")
+            self._category_tag.setVisible(False)
             self._status.setText("")
             self._desc.setText("Click a tweak to see its details.")
             self._steps.setText("")
+            self._copy_steps_btn.setEnabled(False)
             self._presets.setText("")
-            self._policy_warning.hide()
+            self._policy_box.hide()
+            self._safety_box.hide()
             self._apply_btn.setEnabled(False)
+            self._disable_btn.setEnabled(False)
             return
 
         self._title.setText(tweak["name"])
 
         risk = tweak.get("risk", "low")
-        risk_color = semantic("error" if risk == "high"
-                              else "warning" if risk == "medium" else "success")
-        self._risk.setText(f"<span style='color:{risk_color}'>RISK: {risk.upper()}</span>")
+        self._risk.setText(f"RISK: {risk.upper()}")
+        _set_prop(self._risk, "severity", _risk_pill_severity(risk))
+        self._risk.setToolTip(RISK_HELP.get(risk, "Risk not specified."))
+        self._risk.setVisible(True)
+
+        category = tweak.get("category", "")
+        if category:
+            self._category_tag.setText(category)
+            self._category_tag.setVisible(True)
+        else:
+            self._category_tag.setVisible(False)
 
         self._desc.setText(tweak.get("description", "No description."))
-        self._risk.setToolTip(RISK_HELP.get(risk, "Risk not specified."))
 
         managed_keys = self._policy_managed.get(tweak.get("id", ""))
         if managed_keys:
@@ -231,31 +595,15 @@ class _DetailsPanel(QFrame):
                 f"<span style='color:{muted_col}'>If this machine later gets a local "
                 "or domain GPO for this path, it can take this tweak back "
                 "without warning — see the Group Policy pane's Policy Audit "
-                "tab for whether one exists today.</span>")
-            self._policy_warning.show()
+                "tab for whether one exists today.</span>"
+            )
+            self._policy_box.show()
         else:
-            self._policy_warning.hide()
+            self._policy_box.hide()
 
-        steps_text = ""
-        for i, step in enumerate(tweak.get("steps", [])):
-            step_type = step.get("type", "unknown")
-            if step_type == "registry":
-                steps_text += f"  [{i+1}] Registry: {step.get('key', '')}\\{step.get('value', '')} = {step.get('data', '')} ({step.get('kind', 'DWORD')})\n"
-            elif step_type == "service":
-                steps_text += f"  [{i+1}] Service: {step.get('name', '')} → start_type={step.get('start_type', '')}\n"
-            elif step_type == "command":
-                steps_text += f"  [{i+1}] Command: {step.get('cmd', '')[:80]}...\n"
-            elif step_type == "script":
-                steps_text += f"  [{i+1}] Script: {step.get('command', step.get('cmd', ''))[:80]}...\n"
-            elif step_type == "appx":
-                steps_text += f"  [{i+1}] AppX Remove: {step.get('package', '')}\n"
-            elif step_type == "registry_delete":
-                steps_text += f"  [{i+1}] Registry: delete {step.get('key', '')}\\{step.get('value', '')}\n"
-            elif step_type == "scheduled_task":
-                steps_text += f"  [{i+1}] Scheduled Task: {step.get('task_name', '')} → Disable\n"
-            else:
-                steps_text += f"  [{i+1}] {step_type}\n"
-        self._steps.setText(steps_text.strip() or "No steps defined.")
+        steps_text = _format_steps_text(tweak.get("steps", []))
+        self._steps.setPlainText(steps_text or "No steps defined.")
+        self._copy_steps_btn.setEnabled(bool(steps_text))
 
         meta = [f"ID: {tweak.get('id', '')}",
                 f"Category: {tweak.get('category', '')}"]
@@ -267,68 +615,99 @@ class _DetailsPanel(QFrame):
 
         self._render_status(tweak.get("id", ""))
 
+    def _on_copy_steps(self) -> None:
+        text = self._steps.toPlainText()
+        if text:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(text)
+
     def _on_apply_clicked(self) -> None:
         if self._tweak is not None:
             self.apply_requested.emit(self._tweak)
 
-    apply_requested = pyqtSignal(dict)
+    def _on_disable_clicked(self) -> None:
+        if self._tweak is not None:
+            self.disable_requested.emit(self._tweak)
 
 
 # ---------------------------------------------------------------------------
 # TweakRow — one row in a tweak tab
 # ---------------------------------------------------------------------------
 
-class TweakRow(QWidget):
+class TweakRow(QFrame):
     def __init__(self, tweak: Dict, parent: Optional[QWidget] = None,
                  policy_keys: Optional[List[str]] = None):
         super().__init__(parent)
         self.setObjectName("tweakRow")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty("selected", "false")
+        self.setProperty("rowState", "default")
+        self.setProperty("checked", "false")
         self.tweak = tweak
         self._safety_reason = ""
+        self._compact = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 3, 4, 3)
-        layout.setSpacing(4)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(8)
+        self._main_layout = layout
 
         self.checkbox = QCheckBox()
         self.checkbox.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
+        self.checkbox.stateChanged.connect(self._on_checked_changed)
         layout.addWidget(self.checkbox)
 
+        # Two-line text stack: bold title + muted single-line subtitle
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
         name_label = QLabel(tweak["name"])
-        tooltip = tweak.get("description", "")
-        if policy_keys:
-            # From tweak_conflicts.policy_managed_tweak_keys() — see that
-            # docstring for the measured real-machine count. Shown as a
-            # tooltip badge, not a column, so an unmanaged majority of rows
-            # (526 of 814 registry steps here) pay nothing for it.
-            tooltip = (tooltip + "\n\n" if tooltip else "") + (
-                "⚠ Writes into a Group Policy managed branch:\n" +
-                "\n".join(policy_keys) +
-                "\nA future local or domain GPO for this path can take this "
-                "tweak back without warning.")
-        name_label.setToolTip(tooltip)
+        name_label.setObjectName("tweakRowTitle")
+        name_label.setProperty("muted", "false")
         name_label.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
-        layout.addWidget(name_label, stretch=1)
+        text_col.addWidget(name_label)
+
+        raw_desc = (tweak.get("description", "") or "").strip().replace("\n", " ")
+        short_desc = raw_desc if len(raw_desc) <= 130 else raw_desc[:127].rstrip() + "…"
+        self._subtitle_label = QLabel(short_desc)
+        self._subtitle_label.setObjectName("tweakRowSubtitle")
+        self._subtitle_label.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
+        if not short_desc:
+            self._subtitle_label.setVisible(False)
+        text_col.addWidget(self._subtitle_label)
+
+        layout.addLayout(text_col, stretch=1)
 
         self.policy_keys = policy_keys
+        self._safety_badge = QLabel("🔒 Safety")
+        self._safety_badge.setObjectName("secStatusPill")
+        self._safety_badge.setProperty("severity", "red")
+        self._safety_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._safety_badge.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
+        self._safety_badge.setVisible(False)
+        layout.addWidget(self._safety_badge)
+
         if policy_keys:
             gpo_badge = QLabel("GPO")
+            gpo_badge.setObjectName("secStatusPill")
+            gpo_badge.setProperty("severity", "blue")
             gpo_badge.setToolTip(
                 "This tweak writes into a Group Policy managed registry "
                 "branch — a future GPO can revert it without warning. See "
                 "the details panel or the Group Policy pane's Policy Audit.")
-            set_role(gpo_badge, "statusInfo")
-            gpo_badge.setFixedWidth(36)
             gpo_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             gpo_badge.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
             layout.addWidget(gpo_badge)
 
         risk = tweak.get("risk", "low")
         risk_label = QLabel(risk.upper())
-        risk_role = "statusError" if risk == "high" else "statusWarning" if risk == "medium" else "statusSuccess"
-        set_role(risk_label, risk_role)
+        risk_label.setObjectName("secStatusPill")
+        risk_label.setProperty("severity", _risk_pill_severity(risk))
         risk_label.setToolTip(RISK_HELP.get(risk, "Risk not specified."))
-        risk_label.setFixedWidth(70)
+        risk_label.setMinimumWidth(58)
         risk_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         risk_label.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
         layout.addWidget(risk_label)
@@ -338,24 +717,56 @@ class TweakRow(QWidget):
         self._name_label = name_label
 
         self.status_label = QLabel("? Unknown")
-        self.status_label.setFixedWidth(110)
+        self.status_label.setObjectName("secStatusPill")
+        self.status_label.setProperty("severity", "blue")
+        self.status_label.setMinimumWidth(104)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_label.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
         layout.addWidget(self.status_label)
 
         self.apply_btn = QPushButton("Apply")
-        self.apply_btn.setFixedWidth(70)
+        self.apply_btn.setObjectName("compactBtn")
+        self.apply_btn.setMinimumWidth(68)
         self.apply_btn.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
         layout.addWidget(self.apply_btn)
 
         self.disable_btn = QPushButton("Disable")
-        self.disable_btn.setFixedWidth(70)
+        self.disable_btn.setObjectName("compactBtn")
+        self.disable_btn.setMinimumWidth(68)
         self.disable_btn.setToolTip("Revert this tweak back to how it was before it was applied")
         self.disable_btn.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect, True)
         self.disable_btn.setVisible(False)  # only shown once status is detected as "applied"
         layout.addWidget(self.disable_btn)
 
         self._update_help()
+
+    def _on_checked_changed(self) -> None:
+        _set_prop(self, "checked", "true" if self.checkbox.isChecked() else "false")
+
+    def set_selected(self, selected: bool) -> None:
+        _set_prop(self, "selected", "true" if selected else "false")
+
+    def set_compact(self, compact: bool) -> None:
+        self._compact = compact
+        has_desc = bool(self._subtitle_label.text())
+        self._subtitle_label.setVisible(not compact and has_desc)
+        if compact:
+            self._main_layout.setContentsMargins(8, 3, 8, 3)
+        else:
+            self._main_layout.setContentsMargins(10, 6, 10, 6)
+
+    def _update_row_state(self) -> None:
+        if self._safety_reason:
+            state = "blocked"
+        elif self.status == APPLIED:
+            state = "applied"
+        elif self.status == PARTIAL:
+            state = "partial"
+        elif self.status == NOT_APPLICABLE:
+            state = "na"
+        else:
+            state = "default"
+        _set_prop(self, "rowState", state)
 
     def _update_help(self) -> None:
         tooltip = row_help(self.tweak, self.status, self.status_reason)
@@ -365,10 +776,12 @@ class TweakRow(QWidget):
             tooltip += "\n\nWrites into a Group Policy managed branch:\n" + "\n".join(self.policy_keys) + "\nA future local or domain Group Policy can overwrite these settings."
         self.setToolTip(tooltip)
         self._name_label.setToolTip(tooltip)
+        self._subtitle_label.setToolTip(tooltip)
         self.checkbox.setToolTip("Select this tweak for Apply Selected; checking alone changes nothing.\n\n" + tooltip)
         self.apply_btn.setToolTip("Apply this tweak now; high risk asks first, low/medium runs immediately.\n\n" + tooltip)
         if self._safety_reason:
             self.apply_btn.setToolTip("Blocked for safety: " + self._safety_reason)
+            self._safety_badge.setToolTip("Blocked for safety: " + self._safety_reason)
         self.disable_btn.setToolTip("Disable reverts the latest recorded apply for this tweak without confirmation.\n\n" + tooltip)
         self.status_label.setToolTip(STATUS_HELP.get(self.status, STATUS_HELP[UNKNOWN]) + ("\nReason: " + self.status_reason if self.status_reason else ""))
 
@@ -384,7 +797,7 @@ class TweakRow(QWidget):
 
         text, _ = _STATUS_DISPLAY.get(status, (status, None))
         self.status_label.setText(text)
-        set_role(self.status_label, _STATUS_ROLES.get(status, ""))
+        _set_prop(self.status_label, "severity", _status_pill_severity(status))
 
         # A tweak with nothing to do here must not sit in a bulk selection and
         # then report a failure the user has to go and interpret.
@@ -394,11 +807,12 @@ class TweakRow(QWidget):
         if not applicable:
             self.checkbox.setChecked(False)
             self.apply_btn.setToolTip(f"Not applicable on this PC — {reason}")
-            set_role(self._name_label, "muted")
+            _set_prop(self._name_label, "muted", "true")
         else:
-            set_role(self._name_label, "")
+            _set_prop(self._name_label, "muted", "false")
 
         self.disable_btn.setVisible(status in (APPLIED, PARTIAL))
+        self._update_row_state()
         self._update_help()
 
     @property
@@ -411,7 +825,52 @@ class TweakRow(QWidget):
     def set_safety_reason(self, reason: str) -> None:
         self._safety_reason = reason
         self.apply_btn.setText("Blocked" if reason else "Apply")
+        self._safety_badge.setVisible(bool(reason))
         self.set_status(self.status, self.status_reason)
+
+    def _registry_paths(self) -> List[str]:
+        paths = []
+        for step in self.tweak.get("steps", []):
+            if step.get("type") in ("registry", "registry_delete"):
+                key = step.get("key", "")
+                val = step.get("value", "")
+                paths.append(f"{key}\\{val}" if val else key)
+        return paths
+
+    def contextMenuEvent(self, event) -> None:
+        menu = QMenu(self)
+
+        act_apply = menu.addAction("Apply")
+        act_apply.setEnabled(self.apply_btn.isEnabled())
+        act_apply.setToolTip("Apply this tweak now.")
+        act_apply.triggered.connect(self.apply_btn.click)
+
+        act_disable = menu.addAction("Disable / Undo")
+        act_disable.setEnabled(self.status in (APPLIED, PARTIAL))
+        act_disable.setToolTip("Revert the latest recorded apply for this tweak.")
+        act_disable.triggered.connect(self.disable_btn.click)
+
+        menu.addSeparator()
+
+        tweak_id = self.tweak.get("id", "")
+        act_copy_id = menu.addAction("Copy Tweak ID")
+        act_copy_id.setEnabled(bool(tweak_id))
+        act_copy_id.setToolTip("Copy this tweak's unique identifier to the clipboard.")
+        act_copy_id.triggered.connect(
+            lambda: QApplication.clipboard().setText(tweak_id)
+            if QApplication.clipboard() else None
+        )
+
+        reg_paths = self._registry_paths()
+        act_copy_reg = menu.addAction("Copy Registry Path(s)")
+        act_copy_reg.setEnabled(bool(reg_paths))
+        act_copy_reg.setToolTip("Copy all registry key/value paths referenced by this tweak.")
+        act_copy_reg.triggered.connect(
+            lambda: QApplication.clipboard().setText("\n".join(reg_paths))
+            if QApplication.clipboard() else None
+        )
+
+        menu.exec(event.globalPos())
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +878,11 @@ class TweakRow(QWidget):
 # ---------------------------------------------------------------------------
 
 class TweakTab(QWidget):
+    # Signal emitted when row selection should show details
+    row_selected = pyqtSignal(dict)
+    # Signal emitted whenever row checkmarks change
+    selection_changed = pyqtSignal()
+
     def __init__(self, tweaks: List[Dict], parent: Optional[QWidget] = None,
                  policy_managed: Optional[Dict[str, List[str]]] = None,
                  safety_reasons: Optional[Dict[str, str]] = None):
@@ -427,13 +891,14 @@ class TweakTab(QWidget):
         policy_managed = policy_managed or {}
         safety_reasons = safety_reasons or {}
         self._rows: Dict[str, TweakRow] = {}
+        self._selected_tweak_id: Optional[str] = None
         self._filter_text = ""
         self._filter_risk = "all"
         self._filter_status = "all"
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
 
         category = tweaks[0].get("category", "Windows") if tweaks else "Windows"
         layout.addWidget(module_intro(
@@ -443,10 +908,11 @@ class TweakTab(QWidget):
 
         # Control bar
         bar = QHBoxLayout()
-        bar.setContentsMargins(4, 4, 4, 4)
-        bar.setSpacing(4)
+        bar.setContentsMargins(2, 2, 2, 2)
+        bar.setSpacing(6)
 
         self._select_all_btn = QPushButton("Select All")
+        self._select_all_btn.setObjectName("compactBtn")
         # A fixed width crops the label when the label is wider: these were
         # picked by eye and "Select Applied" (111px) had been given 100.
         # A minimum keeps the tidy alignment without ever cutting the text.
@@ -456,12 +922,14 @@ class TweakTab(QWidget):
         bar.addWidget(self._select_all_btn)
 
         self._deselect_all_btn = QPushButton("Deselect All")
+        self._deselect_all_btn.setObjectName("compactBtn")
         self._deselect_all_btn.setMinimumWidth(
             max(90, self._deselect_all_btn.sizeHint().width()))
         self._deselect_all_btn.clicked.connect(self.deselect_all)
         bar.addWidget(self._deselect_all_btn)
 
         self._select_applied_btn = QPushButton("Select Applied")
+        self._select_applied_btn.setObjectName("compactBtn")
         self._select_applied_btn.setMinimumWidth(
             max(100, self._select_applied_btn.sizeHint().width()))
         self._select_applied_btn.clicked.connect(
@@ -469,6 +937,7 @@ class TweakTab(QWidget):
         bar.addWidget(self._select_applied_btn)
 
         self._select_not_btn = QPushButton("Select Not Applied")
+        self._select_not_btn.setObjectName("compactBtn")
         self._select_not_btn.setMinimumWidth(
             max(110, self._select_not_btn.sizeHint().width()))
         self._select_not_btn.clicked.connect(
@@ -478,6 +947,7 @@ class TweakTab(QWidget):
         bar.addStretch()
 
         self._count_label = QLabel("0 selected")
+        self._count_label.setObjectName("secSectionMeta")
         bar.addWidget(self._count_label)
 
         for button in (self._select_all_btn, self._deselect_all_btn,
@@ -493,8 +963,8 @@ class TweakTab(QWidget):
 
         container = QWidget()
         self._container_layout = QVBoxLayout(container)
-        self._container_layout.setSpacing(1)
-        self._container_layout.setContentsMargins(0, 0, 0, 0)
+        self._container_layout.setSpacing(4)
+        self._container_layout.setContentsMargins(2, 2, 4, 2)
 
         for tweak in tweaks:
             row = TweakRow(tweak, policy_keys=policy_managed.get(tweak["id"]))
@@ -510,6 +980,16 @@ class TweakTab(QWidget):
         for row in self._rows.values():
             row.checkbox.stateChanged.connect(self._on_selection_changed)
 
+    def set_compact(self, compact: bool) -> None:
+        self._container_layout.setSpacing(2 if compact else 4)
+        for row in self._rows.values():
+            row.set_compact(compact)
+
+    def set_selected_tweak(self, tweak_id: Optional[str]) -> None:
+        self._selected_tweak_id = tweak_id
+        for tid, row in self._rows.items():
+            row.set_selected(tid == tweak_id)
+
     def set_row_apply_handler(self, handler) -> None:
         for row in self._rows.values():
             row.apply_btn.clicked.connect(lambda _, r=row: handler(r))
@@ -521,6 +1001,7 @@ class TweakTab(QWidget):
     def _on_selection_changed(self) -> None:
         count = sum(1 for r in self._rows.values() if r.is_checked)
         self._count_label.setText(f"{count} selected")
+        self.selection_changed.emit()
 
     def set_status(self, tweak_id: str, status: str, reason: str = "") -> None:
         if tweak_id in self._rows:
@@ -531,6 +1012,9 @@ class TweakTab(QWidget):
         for row in self._rows.values():
             counts[row.status] = counts.get(row.status, 0) + 1
         return counts
+
+    def safety_blocked_count(self) -> int:
+        return sum(1 for row in self._rows.values() if row._safety_reason)
 
     def selected_tweaks(self) -> List[Dict]:
         return [t for t in self._tweaks
@@ -572,15 +1056,13 @@ class TweakTab(QWidget):
             row.set_checked(row.checkbox.isEnabled() and row.status == status)
         self._on_selection_changed()
 
-    # Signal emitted when row selection should show details
-    row_selected = pyqtSignal(dict)
-
     def mousePressEvent(self, event) -> None:
         # Find which row was clicked
         child = self.childAt(event.pos())
         if child:
-            for row in self._rows.values():
-                if row.isAncestorOf(child):
+            for tid, row in self._rows.items():
+                if row is child or row.isAncestorOf(child):
+                    self.set_selected_tweak(tid)
                     self.row_selected.emit(row.tweak)
                     break
         super().mousePressEvent(event)
@@ -605,6 +1087,7 @@ class AppManagerTab(QWidget):
     #: Someone pressed Apply Changes. The module does the work: this tab
     #: knows what is queued, not how to install anything.
     apply_requested = pyqtSignal()
+    selection_changed = pyqtSignal()
 
     def __init__(self, catalog: AppCatalog, config,
                  parent: Optional[QWidget] = None):
@@ -629,10 +1112,28 @@ class AppManagerTab(QWidget):
         self._applying = False
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
         layout.addWidget(module_intro(APPS_INTRO))
 
-        # Filter bar
-        filter_bar = QHBoxLayout()
+        # Filter bar card
+        filter_frame = QFrame()
+        filter_frame.setObjectName("secFilterBar")
+        filter_bar = QHBoxLayout(filter_frame)
+        filter_bar.setContentsMargins(10, 6, 10, 6)
+        filter_bar.setSpacing(8)
+
+        filter_bar.addWidget(QLabel("Search:"))
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("Search installed AppX, desktop programs, and catalog...")
+        self._search_input.setToolTip(
+            "Filter installed AppX packages, desktop programs, and the install catalog simultaneously; "
+            "hidden items keep their queued checkmarks."
+        )
+        _enable_clear_button(self._search_input, "Clear the app search filter.")
+        self._search_input.textChanged.connect(self._apply_app_filters)
+        filter_bar.addWidget(self._search_input, stretch=1)
+
         filter_bar.addWidget(QLabel("Category:"))
         self._cat_combo = QComboBox()
         self._cat_combo.setToolTip("Filter the available installation catalog by category; queued installs and removals remain queued. This changes no installed apps.")
@@ -641,53 +1142,78 @@ class AppManagerTab(QWidget):
             self._cat_combo.addItems(catalog.categories())
         self._cat_combo.currentTextChanged.connect(self._refresh_catalog_list)
         filter_bar.addWidget(self._cat_combo)
-        filter_bar.addStretch()
-        layout.addLayout(filter_bar)
+
+        self._hide_protected_chip = QPushButton("Hide Protected 🔒")
+        self._hide_protected_chip.setObjectName("filterChip")
+        self._hide_protected_chip.setCheckable(True)
+        self._hide_protected_chip.setToolTip(
+            "Hide protected system apps that cannot be queued for removal; this changes no installed apps."
+        )
+        self._hide_protected_chip.toggled.connect(self._apply_app_filters)
+        filter_bar.addWidget(self._hide_protected_chip)
+
+        layout.addWidget(filter_frame)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
 
         # Installed section
-        installed_group = QGroupBox("Installed AppX Packages (check to remove)")
-        ig_layout = QVBoxLayout(installed_group)
+        self._installed_group = QGroupBox("AppX (0) — Installed Packages (check to remove)")
+        ig_layout = QVBoxLayout(self._installed_group)
         self._installed_list = QListWidget()
         self._installed_list.itemChanged.connect(
             self._on_installed_item_changed)
         ig_layout.addWidget(self._installed_list)
-        splitter.addWidget(installed_group)
+        splitter.addWidget(self._installed_group)
 
         # Desktop apps section. AppX packages are only half of what is
         # installed on a Windows machine, and usually the less interesting
         # half: TreeSize's AppX package is just its shell context menu, while
         # TreeSize itself is an ordinary program with a registry uninstall
         # entry, which this tab had no way to touch.
-        desktop_group = QGroupBox(
-            "Installed Programs — Win32 and winget (check to remove)")
-        dg_layout = QVBoxLayout(desktop_group)
+        self._desktop_group = QGroupBox(
+            "Desktop (0) — Installed Programs via Win32/winget (check to remove)")
+        dg_layout = QVBoxLayout(self._desktop_group)
         self._desktop_list = QListWidget()
         self._desktop_list.itemChanged.connect(self._on_desktop_item_changed)
         dg_layout.addWidget(self._desktop_list)
-        splitter.addWidget(desktop_group)
+        splitter.addWidget(self._desktop_group)
 
         # Catalog section
-        catalog_group = QGroupBox("Available to Install (via winget)")
-        cg_layout = QVBoxLayout(catalog_group)
+        self._catalog_group = QGroupBox("Catalog (0) — Available to Install (via winget)")
+        cg_layout = QVBoxLayout(self._catalog_group)
         self._catalog_list = QListWidget()
         self._catalog_list.itemChanged.connect(self._on_catalog_item_changed)
         cg_layout.addWidget(self._catalog_list)
-        splitter.addWidget(catalog_group)
+        splitter.addWidget(self._catalog_group)
 
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, stretch=1)
 
-        # Apply bar
-        apply_bar = QHBoxLayout()
+        # Apply bar card
+        apply_frame = QFrame()
+        apply_frame.setObjectName("secCategoryBar")
+        apply_bar = QHBoxLayout(apply_frame)
+        apply_bar.setContentsMargins(10, 6, 10, 6)
+        apply_bar.setSpacing(8)
+
         self._apply_label = QLabel("No changes queued")
         apply_bar.addWidget(self._apply_label)
         apply_bar.addStretch()
+
+        self._clear_queue_btn = QPushButton("Clear Queue")
+        self._clear_queue_btn.setObjectName("compactBtn")
+        self._clear_queue_btn.setEnabled(False)
+        self._clear_queue_btn.setToolTip(
+            "Uncheck all queued app installs and removals; this changes no installed apps."
+        )
+        self._clear_queue_btn.clicked.connect(self.clear_queues)
+        apply_bar.addWidget(self._clear_queue_btn)
+
         self._apply_btn = QPushButton("Apply Changes")
+        self._apply_btn.setObjectName("secPrimaryBtn")
         self._apply_btn.setEnabled(False)
         self._apply_btn.clicked.connect(self.apply_requested)
         apply_bar.addWidget(self._apply_btn)
-        layout.addLayout(apply_bar)
+        layout.addWidget(apply_frame)
 
         self._apply_btn.setToolTip("Confirm and apply queued app installs and removals together with checked tweaks across all categories. Installers may need administrator rights; removed apps need separate reinstallation and their data is not restored by Revert.")
         self._apply_label.setToolTip("Counts queued removals and installs, not completed changes. Press Apply Changes to confirm and run them.")
@@ -696,6 +1222,38 @@ class AppManagerTab(QWidget):
         self._catalog_list.setToolTip("Bundled installation catalog; check to queue an install through winget. Apply Changes asks for confirmation; installers can require administrator rights. Already-detected apps cannot be selected.")
         if catalog is not None:
             self._refresh_catalog_list()
+
+    def _apply_app_filters(self) -> None:
+        query = self._search_input.text().strip().lower()
+        hide_protected = self._hide_protected_chip.isChecked()
+
+        def _filter_list(lw: QListWidget, check_protected: bool) -> int:
+            visible = 0
+            for i in range(lw.count()):
+                item = lw.item(i)
+                text_match = not query or query in item.text().lower() or query in str(item.data(Qt.ItemDataRole.UserRole) or "").lower()
+                is_prot = check_protected and not (item.flags() & Qt.ItemFlag.ItemIsEnabled)
+                show = text_match and (not hide_protected or not is_prot)
+                item.setHidden(not show)
+                if show:
+                    visible += 1
+            return visible
+
+        appx_vis = _filter_list(self._installed_list, True)
+        desk_vis = _filter_list(self._desktop_list, True)
+        cat_vis = _filter_list(self._catalog_list, False)
+
+        appx_tot = self._installed_list.count()
+        desk_tot = self._desktop_list.count()
+        cat_tot = self._catalog_list.count()
+
+        appx_cnt = f"{appx_vis}/{appx_tot}" if appx_vis != appx_tot else str(appx_tot)
+        desk_cnt = f"{desk_vis}/{desk_tot}" if desk_vis != desk_tot else str(desk_tot)
+        cat_cnt = f"{cat_vis}/{cat_tot}" if cat_vis != cat_tot else str(cat_tot)
+
+        self._installed_group.setTitle(f"AppX ({appx_cnt}) — Installed Packages (check to remove)")
+        self._desktop_group.setTitle(f"Desktop ({desk_cnt}) — Installed Programs via Win32/winget (check to remove)")
+        self._catalog_group.setTitle(f"Catalog ({cat_cnt}) — Available to Install (via winget)")
 
     def populate_installed(self, installed_appx: set) -> None:
         self._populating = True
@@ -717,6 +1275,7 @@ class AppManagerTab(QWidget):
         self._populating = False
         # A package that has since been removed must not linger in the queue.
         self._remove_queue &= set(installed_appx)
+        self._apply_app_filters()
         self._update_apply_label()
 
     def populate_installed_desktop(self, apps: list) -> None:
@@ -752,6 +1311,7 @@ class AppManagerTab(QWidget):
         #: catalog knows them by, and an id-only check offers to install a
         #: browser that is already on the machine.
         self._desktop_names = {app.name.lower() for app in apps}
+        self._apply_app_filters()
         self._update_apply_label()
 
     def _on_desktop_item_changed(self, item: QListWidgetItem) -> None:
@@ -799,6 +1359,7 @@ class AppManagerTab(QWidget):
             item.setToolTip(entry.get("description", "") + "\nwinget identifier: " + entry["winget_id"] + ". Check to queue installation; Apply Changes asks first. An installed badge means detected by identifier or exact name, not verified program health.")
             self._catalog_list.addItem(item)
         self._populating = False
+        self._apply_app_filters()
         self._update_apply_label()
 
     def _on_installed_item_changed(self, item: QListWidgetItem) -> None:
@@ -837,6 +1398,13 @@ class AppManagerTab(QWidget):
         self._remove_queue.clear()
         self._remove_winget_queue.clear()
         self._install_queue.clear()
+        self._populating = True
+        for lw in (self._installed_list, self._desktop_list, self._catalog_list):
+            for i in range(lw.count()):
+                item = lw.item(i)
+                if item.checkState() == Qt.CheckState.Checked:
+                    item.setCheckState(Qt.CheckState.Unchecked)
+        self._populating = False
         self._update_apply_label()
 
     def set_applying(self, applying: bool) -> None:
@@ -850,6 +1418,7 @@ class AppManagerTab(QWidget):
         self._applying = applying
         if applying:
             self._apply_btn.setEnabled(False)
+            self._clear_queue_btn.setEnabled(False)
         else:
             self._update_apply_label()
 
@@ -871,10 +1440,13 @@ class AppManagerTab(QWidget):
         if n_remove + n_install == 0:
             self._apply_label.setText("No changes queued")
             self._apply_btn.setEnabled(False)
+            self._clear_queue_btn.setEnabled(False)
         else:
             self._apply_label.setText(
                 f"Remove {n_remove}, Install {n_install}")
             self._apply_btn.setEnabled(True)
+            self._clear_queue_btn.setEnabled(True)
+        self.selection_changed.emit()
 
 
 # ---------------------------------------------------------------------------
@@ -899,9 +1471,16 @@ class TweaksModule(BaseModule):
         self._catalog: Optional[AppCatalog] = None
         self._progress: Optional[QProgressBar] = None
         self._log_output: Optional[QTextEdit] = None
+        self._log_container: Optional[QWidget] = None
+        self._log_toggle_btn: Optional[QPushButton] = None
         self._tabs: Optional[QTabWidget] = None
         self._signals = _Signals()
         self._details_panel: Optional[_DetailsPanel] = None
+        self._kpi_tiles: Dict[str, _ClickableKpiTile] = {}
+        self._selection_pill: Optional[QLabel] = None
+        self._match_count_label: Optional[QLabel] = None
+        self._filter_chips: Dict[str, QPushButton] = {}
+        self._syncing_filters = False
 
     # ------------------------------------------------------------------
     # BaseModule lifecycle
@@ -937,8 +1516,8 @@ class TweaksModule(BaseModule):
     def create_widget(self) -> QWidget:
         self._widget = QWidget()
         layout = QVBoxLayout(self._widget)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         layout.addWidget(module_intro(INTRO))
 
@@ -948,12 +1527,13 @@ class TweaksModule(BaseModule):
             button.setToolTip("Dismiss this error message; it does not retry the operation or undo any changes.")
         layout.addWidget(self._error_banner)
 
-        # Top: preset toolbar + search bar
-        top_layout = QVBoxLayout()
-        top_layout.setSpacing(4)
-        top_layout.addWidget(self._build_preset_toolbar())
-        top_layout.addWidget(self._build_search_bar())
-        layout.addLayout(top_layout)
+        # Hero header + Clickable KPI strip
+        layout.addWidget(self._build_hero_header())
+        layout.addWidget(self._build_kpi_strip())
+
+        # Preset bar + Search & filter bar
+        layout.addWidget(self._build_preset_toolbar())
+        layout.addWidget(self._build_search_bar())
 
         # Main: tabs with details panel side-by-side
         main_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -986,6 +1566,7 @@ class TweaksModule(BaseModule):
             index = self._tabs.addTab(tab, category)
             self._tabs.setTabToolTip(index, f"{category}: review settings, select tweaks and apply with administrator rights. Disable restores recorded reversible steps; selection alone changes nothing.")
             tab.row_selected.connect(self._on_row_selected)
+            tab.selection_changed.connect(self._update_selection_summary)
             tab.set_row_apply_handler(self._on_row_apply)
             tab.set_row_disable_handler(self._on_row_disable)
 
@@ -994,6 +1575,7 @@ class TweaksModule(BaseModule):
         # Its own Apply Changes button and the bottom bar's Apply Selected do
         # the same thing, so whichever one is pressed, what is checked happens.
         self._app_tab.apply_requested.connect(self._on_apply)
+        self._app_tab.selection_changed.connect(self._update_selection_summary)
         index = self._tabs.addTab(self._app_tab, "Apps")
         self._tabs.setTabToolTip(index, APPS_INTRO)
 
@@ -1004,8 +1586,9 @@ class TweaksModule(BaseModule):
         self._details_panel.set_safety_reasons(
             {t["id"]: self._engine.safety_reason(t) for t in all_tweaks})
         self._details_panel.apply_requested.connect(self._on_apply_single_tweak)
+        self._details_panel.disable_requested.connect(self._on_disable_single_tweak)
         main_splitter.addWidget(self._details_panel)
-        main_splitter.setSizes([700, 300])
+        main_splitter.setSizes([720, 340])
 
         layout.addWidget(main_splitter, stretch=1)
 
@@ -1015,66 +1598,263 @@ class TweaksModule(BaseModule):
         for attribute, tooltip in CONTROL_HELP.items():
             getattr(self, attribute).setToolTip(tooltip)
         self._explain_tab_buttons()
+        self._update_kpi_counts()
+        self._update_selection_summary()
+        self._filter_tweaks()
         return self._widget
 
     def _explain_tab_buttons(self) -> None:
         # Qt creates these scroll arrows inside the tab bar.
-        from PyQt6.QtWidgets import QToolButton
         for button in self._tabs.tabBar().findChildren(QToolButton):
             forward = button.objectName() == "ScrollRightButton"
             button.setToolTip("Show more category tabs to the " + ("right" if forward else "left") + "; this changes no Windows settings.")
 
-    def _build_search_bar(self) -> QWidget:
-        bar = QWidget()
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+    def _build_hero_header(self) -> QWidget:
+        hero = QFrame()
+        hero.setObjectName("secHeroHeader")
+        layout = QHBoxLayout(hero)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(10)
 
-        layout.addWidget(QLabel("Search:"))
-        self._search_input = QLineEdit()
-        self._search_input.setPlaceholderText("Filter tweaks by name or description...")
-        self._search_input.textChanged.connect(self._on_search_changed)
-        layout.addWidget(self._search_input, stretch=1)
-
-        # Risk filter
-        layout.addWidget(QLabel("Risk:"))
-        self._risk_filter = QComboBox()
-        self._risk_filter.addItems(["All", "Low", "Medium", "High"])
-        self._risk_filter.currentTextChanged.connect(self._on_filter_changed)
-        layout.addWidget(self._risk_filter)
-
-        # Status filter
-        layout.addWidget(QLabel("Status:"))
-        self._status_filter = QComboBox()
-        self._status_filter.addItems([
-            "All", "Applicable", "Applied", "Not Applied", "Partial",
-            "Not Applicable", "Unknown",
-            "Blocked for Safety",
-        ])
-        self._status_filter.setToolTip(
-            "Applicable — compatible tweaks that are not blocked for safety\n"
-            "Blocked for Safety — protected services or recovered changes\n"
-            "Partial — some of the tweak's steps are in place\n"
-            "Not Applicable — the target service, task, app or Windows version "
-            "isn't on this PC, or Windows denies write access to its registry key")
-        self._status_filter.currentTextChanged.connect(self._on_filter_changed)
-        layout.addWidget(self._status_filter)
+        title = QLabel("Tweaks & Debloater")
+        title.setObjectName("secHeroTitle")
+        layout.addWidget(title)
 
         # What "not applicable" is being judged against — without this the
         # verdict is unfalsifiable from the user's side.
         self._os_label = QLabel(get_os_context().friendly_name)
-        set_role(self._os_label, "muted")
+        self._os_label.setObjectName("secPosturePill")
+        self._os_label.setProperty("severity", "info")
         self._os_label.setToolTip(
             "Tweaks are checked against this Windows build, edition and "
-            "architecture.")
+            "architecture."
+        )
         layout.addWidget(self._os_label)
+
+        self._selection_pill = QLabel("0 selected")
+        self._selection_pill.setObjectName("secPosturePill")
+        self._selection_pill.setToolTip(
+            "Total tweaks and app changes currently selected across all tabs; "
+            "selecting does not apply changes."
+        )
+        layout.addWidget(self._selection_pill)
+
+        layout.addStretch()
+
+        self._details_toggle_btn = QPushButton("Toggle Details")
+        self._details_toggle_btn.setObjectName("compactBtn")
+        self._details_toggle_btn.setCheckable(True)
+        self._details_toggle_btn.setChecked(True)
+        self._details_toggle_btn.setToolTip(
+            "Show or hide the right-hand tweak details inspector panel."
+        )
+        self._details_toggle_btn.toggled.connect(self._on_toggle_details)
+        layout.addWidget(self._details_toggle_btn)
+
+        self._compact_toggle_btn = QPushButton("Compact View")
+        self._compact_toggle_btn.setObjectName("compactBtn")
+        self._compact_toggle_btn.setCheckable(True)
+        self._compact_toggle_btn.setChecked(False)
+        self._compact_toggle_btn.setToolTip(
+            "Switch between comfortable two-line tweak rows and compact single-line rows."
+        )
+        self._compact_toggle_btn.toggled.connect(self._on_toggle_compact)
+        layout.addWidget(self._compact_toggle_btn)
+
+        redetect_btn = QPushButton("Re-detect")
+        redetect_btn.setObjectName("compactBtn")
+        redetect_btn.setToolTip(
+            "Re-scan current Windows settings and installed apps to refresh all status badges."
+        )
+        redetect_btn.clicked.connect(self._on_redetect)
+        layout.addWidget(redetect_btn)
+
+        return hero
+
+    def _build_kpi_strip(self) -> QWidget:
+        strip = QWidget()
+        layout = QHBoxLayout(strip)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        specs = [
+            ("Applied", "Applied", "green",
+             "Tweaks currently detected as Applied on this PC. Click to filter by Applied; click again to show All."),
+            ("Not Applied", "Not Applied", "blue",
+             "Tweaks currently detected as Not Applied. Click to filter by Not Applied; click again to show All."),
+            ("Partial", "Partial", "amber",
+             "Tweaks where only some steps are currently in place. Click to filter by Partial; click again to show All."),
+            ("Blocked / N/A", "Blocked / N/A", "red",
+             "Tweaks blocked for safety or not applicable on this PC. Click to filter by Blocked / N/A; click again to show All."),
+        ]
+        self._kpi_tiles = {}
+        for label, filter_val, accent, tip in specs:
+            tile = _ClickableKpiTile(label, filter_val, accent, tip)
+            tile.clicked.connect(self._on_kpi_clicked)
+            self._kpi_tiles[filter_val] = tile
+            layout.addWidget(tile, stretch=1)
+
+        return strip
+
+    def _on_kpi_clicked(self, filter_value: str) -> None:
+        if self._status_filter.currentText() == filter_value:
+            self._status_filter.setCurrentText("All")
+        else:
+            self._status_filter.setCurrentText(filter_value)
+
+    def _on_toggle_details(self, visible: bool) -> None:
+        if self._details_panel is not None:
+            self._details_panel.setVisible(visible)
+
+    def _on_toggle_compact(self, compact: bool) -> None:
+        for tab in self._tab_widgets.values():
+            tab.set_compact(compact)
+
+    def _on_redetect(self) -> None:
+        self._detect_statuses()
+        self._detect_apps()
+
+    def _build_search_bar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("secFilterBar")
+        outer = QVBoxLayout(bar)
+        outer.setContentsMargins(10, 6, 10, 6)
+        outer.setSpacing(6)
+
+        row1 = QHBoxLayout()
+        row1.setContentsMargins(0, 0, 0, 0)
+        row1.setSpacing(8)
+
+        row1.addWidget(QLabel("Search:"))
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("Filter tweaks by name, description, or status reason...")
+        _enable_clear_button(self._search_input, "Clear the tweak search text.")
+        self._search_input.textChanged.connect(self._on_search_changed)
+        row1.addWidget(self._search_input, stretch=1)
+
+        # Risk filter
+        row1.addWidget(QLabel("Risk:"))
+        self._risk_filter = QComboBox()
+        self._risk_filter.addItems(["All", "Low", "Medium", "High"])
+        self._risk_filter.currentTextChanged.connect(self._on_filter_changed)
+        row1.addWidget(self._risk_filter)
+
+        # Status filter
+        row1.addWidget(QLabel("Status:"))
+        self._status_filter = QComboBox()
+        self._status_filter.addItems([
+            "All", "Applicable", "Applied", "Not Applied", "Partial",
+            "Not Applicable", "Unknown",
+            "Blocked for Safety", "Blocked / N/A",
+        ])
+        self._status_filter.setToolTip(
+            "Applicable — compatible tweaks that are not blocked for safety\n"
+            "Blocked for Safety — protected services or recovered changes\n"
+            "Blocked / N/A — safety-blocked or not-applicable tweaks\n"
+            "Partial — some of the tweak's steps are in place\n"
+            "Not Applicable — the target service, task, app or Windows version "
+            "isn't on this PC, or Windows denies write access to its registry key")
+        self._status_filter.currentTextChanged.connect(self._on_filter_changed)
+        row1.addWidget(self._status_filter)
+
+        self._match_count_label = QLabel("Showing 0 of 0")
+        self._match_count_label.setObjectName("secSectionMeta")
+        self._match_count_label.setToolTip(
+            "Number of tweaks matching the current search and filter criteria across all categories."
+        )
+        row1.addWidget(self._match_count_label)
+
+        reset_btn = QPushButton("Reset Filters")
+        reset_btn.setObjectName("compactBtn")
+        reset_btn.setToolTip(
+            "Clear the search text and reset Risk and Status filters back to All."
+        )
+        reset_btn.clicked.connect(self._on_reset_filters)
+        row1.addWidget(reset_btn)
+
+        outer.addLayout(row1)
+
+        # Quick-toggle filter chip strip
+        chip_row = QHBoxLayout()
+        chip_row.setContentsMargins(0, 0, 0, 0)
+        chip_row.setSpacing(6)
+
+        quick_label = QLabel("Quick filters:")
+        quick_label.setObjectName("secSectionMeta")
+        chip_row.addWidget(quick_label)
+
+        chip_specs = [
+            ("applied", "Applied",
+             "Quickly toggle the Status filter to show only Applied tweaks."),
+            ("not_applied", "Not Applied",
+             "Quickly toggle the Status filter to show only Not Applied tweaks."),
+            ("low_risk", "Low Risk",
+             "Quickly toggle the Risk filter to show only Low risk tweaks."),
+            ("hide_na", "Hide N/A",
+             "Quickly toggle the Status filter to show only Applicable tweaks (hiding N/A and safety-blocked)."),
+        ]
+        self._filter_chips = {}
+        for key, text, tip in chip_specs:
+            chip = QPushButton(text)
+            chip.setObjectName("filterChip")
+            chip.setCheckable(True)
+            chip.setToolTip(tip)
+            chip.clicked.connect(lambda checked, k=key: self._on_chip_clicked(k, checked))
+            self._filter_chips[key] = chip
+            chip_row.addWidget(chip)
+
+        chip_row.addStretch()
+        outer.addLayout(chip_row)
 
         return bar
 
+    def _on_chip_clicked(self, key: str, checked: bool) -> None:
+        if self._syncing_filters:
+            return
+        self._syncing_filters = True
+        try:
+            if key == "applied":
+                self._status_filter.setCurrentText("Applied" if checked else "All")
+            elif key == "not_applied":
+                self._status_filter.setCurrentText("Not Applied" if checked else "All")
+            elif key == "hide_na":
+                self._status_filter.setCurrentText("Applicable" if checked else "All")
+            elif key == "low_risk":
+                self._risk_filter.setCurrentText("Low" if checked else "All")
+        finally:
+            self._syncing_filters = False
+        self._filter_tweaks()
+
+    def _on_reset_filters(self) -> None:
+        self._syncing_filters = True
+        try:
+            self._search_input.clear()
+            self._risk_filter.setCurrentText("All")
+            self._status_filter.setCurrentText("All")
+        finally:
+            self._syncing_filters = False
+        self._filter_tweaks()
+
+    def _sync_filter_indicators(self, risk_filter: str, status_filter: str) -> None:
+        if self._filter_chips:
+            self._syncing_filters = True
+            try:
+                self._filter_chips["applied"].setChecked(status_filter == "Applied")
+                self._filter_chips["not_applied"].setChecked(status_filter == "Not Applied")
+                self._filter_chips["hide_na"].setChecked(status_filter == "Applicable")
+                self._filter_chips["low_risk"].setChecked(risk_filter == "low")
+            finally:
+                self._syncing_filters = False
+        if self._kpi_tiles:
+            for key, tile in self._kpi_tiles.items():
+                tile.set_active(status_filter == key)
+
     def _build_preset_toolbar(self) -> QWidget:
-        bar = QWidget()
+        bar = QFrame()
+        bar.setObjectName("secCategoryBar")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(6)
 
         layout.addWidget(QLabel("Preset:"))
         self._preset_combo = QComboBox()
@@ -1083,21 +1863,25 @@ class TweaksModule(BaseModule):
         layout.addWidget(self._preset_combo)
 
         load_btn = QPushButton("Load")
+        load_btn.setObjectName("compactBtn")
         load_btn.setToolTip(PRESET_HELP["load_btn"])
         load_btn.clicked.connect(self._on_load_preset)
         layout.addWidget(load_btn)
 
         save_btn = QPushButton("Save As…")
+        save_btn.setObjectName("compactBtn")
         save_btn.setToolTip(PRESET_HELP["save_btn"])
         save_btn.clicked.connect(self._on_save_preset)
         layout.addWidget(save_btn)
 
         export_btn = QPushButton("Export…")
+        export_btn.setObjectName("compactBtn")
         export_btn.setToolTip(PRESET_HELP["export_btn"])
         export_btn.clicked.connect(self._on_export_preset)
         layout.addWidget(export_btn)
 
         import_btn = QPushButton("Import…")
+        import_btn.setObjectName("compactBtn")
         import_btn.setToolTip(PRESET_HELP["import_btn"])
         import_btn.clicked.connect(self._on_import_preset)
         layout.addWidget(import_btn)
@@ -1112,10 +1896,12 @@ class TweaksModule(BaseModule):
         layout.addStretch()
 
         self._select_all_global_btn = QPushButton("Select All in Tab")
+        self._select_all_global_btn.setObjectName("compactBtn")
         self._select_all_global_btn.clicked.connect(self._on_select_all_tab)
         layout.addWidget(self._select_all_global_btn)
 
         self._deselect_all_global_btn = QPushButton("Deselect All in Tab")
+        self._deselect_all_global_btn.setObjectName("compactBtn")
         self._deselect_all_global_btn.clicked.connect(self._on_deselect_all_tab)
         layout.addWidget(self._deselect_all_global_btn)
 
@@ -1125,15 +1911,71 @@ class TweaksModule(BaseModule):
         self._perf_tuner_nudge_lbl.setVisible(current_preset_name != "Performance")
 
     def _build_bottom_bar(self) -> QWidget:
-        bar = QWidget()
+        wrapper = QWidget()
+        outer = QVBoxLayout(wrapper)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+
+        # Collapsible activity log drawer
+        self._log_container = QFrame()
+        self._log_container.setObjectName("secPanelCard")
+        log_layout = QVBoxLayout(self._log_container)
+        log_layout.setContentsMargins(10, 6, 10, 6)
+        log_layout.setSpacing(4)
+
+        log_hdr = QHBoxLayout()
+        log_hdr.setContentsMargins(0, 0, 0, 0)
+        log_hdr.setSpacing(6)
+        log_title = QLabel("Activity Log")
+        log_title.setObjectName("secSectionTitle")
+        log_hdr.addWidget(log_title)
+        log_hdr.addStretch()
+
+        copy_log_btn = QPushButton("Copy Log")
+        copy_log_btn.setObjectName("compactBtn")
+        copy_log_btn.setToolTip("Copy the activity log output to the clipboard.")
+        copy_log_btn.clicked.connect(self._on_copy_log)
+        log_hdr.addWidget(copy_log_btn)
+
+        clear_log_btn = QPushButton("Clear Log")
+        clear_log_btn.setObjectName("compactBtn")
+        clear_log_btn.setToolTip("Clear the activity log text; this does not undo any applied tweaks.")
+        clear_log_btn.clicked.connect(self._on_clear_log)
+        log_hdr.addWidget(clear_log_btn)
+        log_layout.addLayout(log_hdr)
+
+        self._log_output = QTextEdit()
+        self._log_output.setObjectName("tweaksLogOutput")
+        self._log_output.setReadOnly(True)
+        self._log_output.setMaximumHeight(110)
+        self._log_output.setVisible(False)
+        log_layout.addWidget(self._log_output)
+
+        self._log_container.setVisible(False)
+        outer.addWidget(self._log_container)
+
+        # Action dock bar
+        bar = QFrame()
+        bar.setObjectName("secPendingBar")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(8)
 
         self._apply_btn = QPushButton("Apply Selected")
+        self._apply_btn.setObjectName("secPrimaryBtn")
         self._apply_btn.clicked.connect(self._on_apply)
         layout.addWidget(self._apply_btn)
 
+        self._review_btn = QPushButton("Review Selected…")
+        self._review_btn.setObjectName("compactBtn")
+        self._review_btn.setToolTip(
+            "Open a summary dialog listing all selected tweaks and queued app changes before applying."
+        )
+        self._review_btn.clicked.connect(self._on_review_selected)
+        layout.addWidget(self._review_btn)
+
         undo_btn = QPushButton("↩ Undo Applied Tweaks…")
+        undo_btn.setObjectName("compactBtn")
         undo_btn.setToolTip(
             "Every apply here is recorded automatically. Open this to revert a "
             "previous session — this is NOT the same as the 'System Restore' "
@@ -1146,16 +1988,91 @@ class TweaksModule(BaseModule):
         self._progress = QProgressBar()
         self._progress.setToolTip("Progress through queued tweaks and app operations; a completed item may still have errors shown in the output.")
         self._progress.setVisible(False)
-        self._progress.setMaximumWidth(200)
+        self._progress.setMaximumWidth(220)
         layout.addWidget(self._progress)
 
-        self._log_output = QTextEdit()
-        self._log_output.setReadOnly(True)
-        self._log_output.setMaximumHeight(80)
-        self._log_output.setVisible(False)
-        layout.addWidget(self._log_output, stretch=1)
+        layout.addStretch()
 
-        return bar
+        self._log_toggle_btn = QPushButton("Activity Log ▲")
+        self._log_toggle_btn.setObjectName("compactBtn")
+        self._log_toggle_btn.setCheckable(True)
+        self._log_toggle_btn.setChecked(False)
+        self._log_toggle_btn.setToolTip(
+            "Show or hide the activity log showing apply and revert results."
+        )
+        self._log_toggle_btn.toggled.connect(self._set_log_expanded)
+        layout.addWidget(self._log_toggle_btn)
+
+        outer.addWidget(bar)
+        return wrapper
+
+    def _set_log_expanded(self, expanded: bool) -> None:
+        if self._log_container is not None:
+            self._log_container.setVisible(expanded)
+        if self._log_output is not None:
+            self._log_output.setVisible(expanded)
+        if self._log_toggle_btn is not None:
+            self._log_toggle_btn.blockSignals(True)
+            self._log_toggle_btn.setChecked(expanded)
+            self._log_toggle_btn.setText("Activity Log ▼" if expanded else "Activity Log ▲")
+            self._log_toggle_btn.blockSignals(False)
+
+    def _on_copy_log(self) -> None:
+        if self._log_output is not None:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(self._log_output.toPlainText())
+
+    def _on_clear_log(self) -> None:
+        if self._log_output is not None:
+            self._log_output.clear()
+
+    def _on_review_selected(self) -> None:
+        by_cat = {cat: tab.selected_tweaks() for cat, tab in self._tab_widgets.items()}
+        app_changes = (self._app_tab.queued_changes() if self._app_tab
+                       else {"remove": [], "remove_winget": [], "install": []})
+        dlg = _ReviewSelectedDialog(by_cat, app_changes, self._widget)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.apply_confirmed:
+            self._on_apply()
+
+    def _update_selection_summary(self) -> None:
+        if self._selection_pill is None:
+            return
+        n_tweaks = sum(len(tab.selected_tweaks()) for tab in self._tab_widgets.values())
+        n_apps = 0
+        if self._app_tab is not None:
+            ch = self._app_tab.queued_changes()
+            n_apps = len(ch["remove"]) + len(ch["remove_winget"]) + len(ch["install"])
+        parts = []
+        if n_tweaks:
+            parts.append(f"{n_tweaks} tweak{'s' if n_tweaks != 1 else ''}")
+        if n_apps:
+            parts.append(f"{n_apps} app{'s' if n_apps != 1 else ''}")
+        if parts:
+            self._selection_pill.setText(", ".join(parts) + " selected")
+            _set_prop(self._selection_pill, "severity", "success")
+        else:
+            self._selection_pill.setText("0 selected")
+            _set_prop(self._selection_pill, "severity", "")
+
+    def _update_kpi_counts(self) -> None:
+        if not self._kpi_tiles:
+            return
+        applied = not_applied = partial = blocked_or_na = 0
+        for tab in self._tab_widgets.values():
+            for row in tab._rows.values():
+                if row._safety_reason or row.status == NOT_APPLICABLE:
+                    blocked_or_na += 1
+                elif row.status == APPLIED:
+                    applied += 1
+                elif row.status == NOT_APPLIED:
+                    not_applied += 1
+                elif row.status == PARTIAL:
+                    partial += 1
+        self._kpi_tiles["Applied"].set_value(applied)
+        self._kpi_tiles["Not Applied"].set_value(not_applied)
+        self._kpi_tiles["Partial"].set_value(partial)
+        self._kpi_tiles["Blocked / N/A"].set_value(blocked_or_na)
 
     # ------------------------------------------------------------------
     # Filtering
@@ -1165,18 +2082,22 @@ class TweaksModule(BaseModule):
         self._filter_tweaks()
 
     def _on_filter_changed(self) -> None:
-        self._filter_tweaks()
+        if not self._syncing_filters:
+            self._filter_tweaks()
 
     def _filter_tweaks(self) -> None:
         search_text = self._search_input.text().lower()
         risk_filter = self._risk_filter.currentText().lower()
         status_filter = self._status_filter.currentText()
 
+        shown = 0
+        total = 0
         for tab in self._tab_widgets.values():
             for tweak in tab._tweaks:
                 row = tab._rows.get(tweak["id"])
                 if row is None:
                     continue
+                total += 1
 
                 # Text match — the status reason is searchable too, so
                 # "not installed" pulls up everything N/A for that reason.
@@ -1197,18 +2118,31 @@ class TweaksModule(BaseModule):
                     status_match = row.status != NOT_APPLICABLE and not row._safety_reason
                 elif status_filter == "Blocked for Safety":
                     status_match = bool(row._safety_reason)
+                elif status_filter == "Blocked / N/A":
+                    status_match = bool(row._safety_reason) or row.status == NOT_APPLICABLE
                 else:
                     status_match = row.status == _FILTER_TO_STATUS.get(status_filter)
 
                 visible = name_match and risk_match and status_match
                 row.setVisible(visible)
+                if visible:
+                    shown += 1
+
+        if self._match_count_label is not None:
+            self._match_count_label.setText(f"Showing {shown} of {total}")
+        self._sync_filter_indicators(risk_filter, status_filter)
 
     # ------------------------------------------------------------------
     # Row interaction
     # ------------------------------------------------------------------
 
     def _on_row_selected(self, tweak: Dict) -> None:
-        self._details_panel.set_tweak(tweak)
+        tid = tweak.get("id")
+        for tab in self._tab_widgets.values():
+            if tid not in tab._rows:
+                tab.set_selected_tweak(None)
+        if self._details_panel is not None:
+            self._details_panel.set_tweak(tweak)
 
     def _on_row_apply(self, row: TweakRow) -> None:
         self._on_apply_single_tweak(row.tweak)
@@ -1238,7 +2172,7 @@ class TweaksModule(BaseModule):
 
         errors = []
         logger.info("Applying single tweak: %s", tweak.get("name", ""))
-        self._log_output.setVisible(True)
+        self._set_log_expanded(True)
 
         def _worker_fn(worker):
             self._engine.apply_tweak(
@@ -1248,12 +2182,17 @@ class TweaksModule(BaseModule):
 
         w = Worker(_worker_fn)
         w.signals.result.connect(self._on_single_apply_result)
-        w.signals.error.connect(lambda e: self._log_output.append(f"Error: {e}"))
+        w.signals.error.connect(
+            lambda e: self._log_output.append(f"Error: {e}")
+            if widget_is_valid(self._log_output) else None
+        )
         self._workers.append(w)
         self.app.thread_pool.start(w)
 
     def _on_single_apply_result(self, errors: list) -> None:
-        if self._log_output:
+        if not widget_is_valid(self._widget):
+            return
+        if widget_is_valid(self._log_output):
             if errors:
                 for e in errors:
                     self._log_output.append(f"⚠ {e}")
@@ -1278,19 +2217,24 @@ class TweaksModule(BaseModule):
             return
 
         logger.info("Disabling single tweak: %s", tweak.get("name", ""))
-        self._log_output.setVisible(True)
+        self._set_log_expanded(True)
 
         def _worker_fn(worker):
             return self.app.backup.revert_tweak(tweak["id"])
 
         w = Worker(_worker_fn)
         w.signals.result.connect(self._on_single_disable_result)
-        w.signals.error.connect(lambda e: self._log_output.append(f"Error: {e}"))
+        w.signals.error.connect(
+            lambda e: self._log_output.append(f"Error: {e}")
+            if widget_is_valid(self._log_output) else None
+        )
         self._workers.append(w)
         self.app.thread_pool.start(w)
 
     def _on_single_disable_result(self, result) -> None:
-        if self._log_output:
+        if not widget_is_valid(self._widget):
+            return
+        if widget_is_valid(self._log_output):
             if result.success:
                 self._log_output.append("✅ Tweak disabled (reverted).")
             elif result.partial:
@@ -1514,7 +2458,7 @@ class TweaksModule(BaseModule):
         self._progress.setValue(0)
         self._progress.setVisible(True)
         self._log_output.clear()
-        self._log_output.setVisible(True)
+        self._set_log_expanded(True)
         errors = []
 
         logger.info("Tweaks: applying %d tweak(s), %d package removal(s), "
@@ -1577,26 +2521,37 @@ class TweaksModule(BaseModule):
             return errors
 
         w = Worker(_worker_fn)
-        w.signals.progress.connect(self._progress.setValue)
+        w.signals.progress.connect(
+            lambda v: self._progress.setValue(v)
+            if widget_is_valid(self._progress) else None
+        )
         w.signals.result.connect(self._on_apply_result)
         w.signals.error.connect(
-            lambda e: self._log_output.append(f"Error: {e}"))
+            lambda e: self._log_output.append(f"Error: {e}")
+            if widget_is_valid(self._log_output) else None
+        )
         self._workers.append(w)
         self.app.thread_pool.start(w)
 
     def _on_apply_result(self, errors: list) -> None:
         self._applying = False
-        self._apply_btn.setEnabled(True)
-        if self._app_tab is not None:
+        if not widget_is_valid(self._widget):
+            return
+        if widget_is_valid(self._apply_btn):
+            self._apply_btn.setEnabled(True)
+        if widget_is_valid(self._app_tab):
             self._app_tab.set_applying(False)
-        self._progress.setVisible(False)
-        for e in errors:
-            self._log_output.append(f"⚠ {e}")
-        if not errors:
-            self._log_output.append("✅ Everything applied successfully.")
+        if widget_is_valid(self._progress):
+            self._progress.setVisible(False)
+        if widget_is_valid(self._log_output):
+            for e in errors:
+                self._log_output.append(f"⚠ {e}")
+            if not errors:
+                self._log_output.append("✅ Everything applied successfully.")
         logger.info("Tweaks apply complete: %d error(s)", len(errors))
-        if self._app_tab is not None:
+        if widget_is_valid(self._app_tab):
             self._app_tab.clear_queues()
+        self._update_selection_summary()
         self._detect_statuses()
 
     # ------------------------------------------------------------------
@@ -1625,18 +2580,21 @@ class TweaksModule(BaseModule):
             self.app.thread_pool.start(w)
 
     def _on_status_detected(self, tweak_id: str, status: str, reason: str) -> None:
+        if not widget_is_valid(self._widget):
+            return
         for tab in self._tab_widgets.values():
             tab.set_status(tweak_id, status, reason)
-        if self._details_panel is not None:
+        if widget_is_valid(self._details_panel):
             self._details_panel.update_status(tweak_id, status, reason)
         self._filter_tweaks()  # Re-apply status filter if needed
         self._update_tab_labels()
+        self._update_kpi_counts()
 
     def _update_tab_labels(self) -> None:
         """Put "Network (3/45)" on the tab, counting only what is applicable —
         a category of forty tweaks where thirty do not apply to this build
         should not read as 3/40."""
-        if self._tabs is None:
+        if not widget_is_valid(self._tabs):
             return
         for index in range(self._tabs.count()):
             tab = self._tabs.widget(index)
@@ -1687,7 +2645,7 @@ class TweaksModule(BaseModule):
 
     def _on_apps_detected(self, installed_ids: set, installed_appx: set,
                           desktop: list) -> None:
-        if self._app_tab:
+        if widget_is_valid(self._app_tab):
             self._app_tab.populate_installed(installed_appx)
             self._app_tab.populate_installed_desktop(desktop)
             self._app_tab.populate_installed_winget(installed_ids)

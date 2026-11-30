@@ -1028,3 +1028,88 @@ QPushButton#secPrimaryBtn:disabled {
     color: #6e7681;
     border-color: #30363d;
 }
+
+/* ---- Tweaks visual overhaul -------------------------------------------- */
+QPushButton#compactBtn:checked {
+    background-color: #1f6feb;
+    color: #ffffff;
+    border: 1px solid #388bfd;
+    font-weight: bold;
+}
+
+QFrame#secKpiTile[clickable="true"]:hover {
+    background-color: #1c222b;
+    border-color: #484f58;
+}
+QFrame#secKpiTile[accent="green"] { border-left: 3px solid #3fb950; }
+QFrame#secKpiTile[accent="blue"]  { border-left: 3px solid #58a6ff; }
+QFrame#secKpiTile[accent="amber"] { border-left: 3px solid #e3b341; }
+QFrame#secKpiTile[accent="red"]   { border-left: 3px solid #f85149; }
+QFrame#secKpiTile[active="true"] {
+    background-color: #131d2e;
+    border: 1px solid #1f6feb;
+    border-left: 4px solid #58a6ff;
+}
+
+QFrame#tweakRow {
+    background-color: #161b22;
+    border: 1px solid #262c36;
+    border-left: 3px solid #30363d;
+    border-radius: 6px;
+}
+QFrame#tweakRow:hover {
+    background-color: #1c222b;
+    border-color: #484f58;
+}
+QFrame#tweakRow[rowState="applied"] {
+    border-left: 3px solid #3fb950;
+}
+QFrame#tweakRow[rowState="partial"] {
+    border-left: 3px solid #e3b341;
+}
+QFrame#tweakRow[rowState="blocked"] {
+    border-left: 3px solid #f85149;
+}
+QFrame#tweakRow[rowState="na"] {
+    background-color: #12161c;
+    border-color: #21262d;
+    border-left: 3px solid #30363d;
+}
+QFrame#tweakRow[checked="true"] {
+    border-left: 3px solid #58a6ff;
+}
+QFrame#tweakRow[selected="true"] {
+    background-color: #131d2e;
+    border: 1px solid #1f6feb;
+    border-left: 4px solid #58a6ff;
+}
+QFrame#tweakRow QLabel {
+    background: transparent;
+}
+QLabel#tweakRowTitle {
+    color: #e6edf3;
+    font-size: 12px;
+    font-weight: bold;
+}
+QLabel#tweakRowTitle[muted="true"] {
+    color: #9ea7b3;
+    font-weight: normal;
+}
+QLabel#tweakRowSubtitle {
+    color: #9ea7b3;
+    font-size: 11px;
+}
+
+QTextEdit#mono, QTextEdit#tweaksLogOutput {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px;
+    background-color: #0d1117;
+    color: #e6edf3;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 4px;
+}
+QScrollArea#tweaksDetailScroll, QWidget#tweaksDetailBody {
+    background: transparent;
+    border: none;
+}

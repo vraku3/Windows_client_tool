@@ -60,6 +60,18 @@ from core.widget_life import widget_is_valid
 
 _widget_valid = widget_is_valid
 
+
+def _set_prop(widget: QWidget, name: str, value: str) -> None:
+    """Set a Qt dynamic property and repolish only when it actually changed."""
+    if widget.property(name) == value:
+        return
+    widget.setProperty(name, value)
+    style = widget.style()
+    if style is not None:
+        style.unpolish(widget)
+        style.polish(widget)
+
+
 COLOR_MAP = {
     "green": "#27AE60",
     "amber": "#E67E22",
@@ -101,7 +113,9 @@ class ControlCard(QFrame):
 
     def __init__(self, control, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setObjectName("secControlCard")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._control = control
         self._reading: Any = self._UNREAD
         self._staged_to: Any = self._UNREAD
@@ -111,15 +125,23 @@ class ControlCard(QFrame):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
-        root.setSpacing(4)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(6)
 
         top = QHBoxLayout()
+        top.setSpacing(8)
         self.title_label = QLabel(self._control.title)
+        self.title_label.setObjectName("secCardTitle")
+        self.title_label.setWordWrap(True)
         font = self.title_label.font()
         font.setBold(True)
         self.title_label.setFont(font)
         top.addWidget(self.title_label, 1)
+
+        if not self._control.writable:
+            ro_tag = QLabel("Read-only")
+            ro_tag.setObjectName("secReadOnlyTag")
+            top.addWidget(ro_tag)
 
         self.status_badge = QLabel("—")
         self.status_badge.setObjectName("controlStatusBadge")
@@ -147,6 +169,7 @@ class ControlCard(QFrame):
 
         self.staged_label = QLabel("")
         self.staged_label.setWordWrap(True)
+        self.staged_label.setVisible(False)
         root.addWidget(self.staged_label)
 
         self.result_label = QLabel("")
@@ -155,8 +178,10 @@ class ControlCard(QFrame):
         root.addWidget(self.result_label)
 
         row = QHBoxLayout()
+        row.setContentsMargins(0, 2, 0, 0)
         row.addStretch(1)
         self.toggle_button = QPushButton(self._action_text())
+        self.toggle_button.setObjectName("secActionBtn")
         self.toggle_button.clicked.connect(self._on_action)
         self.toggle_button.setEnabled(self._control.writable)
         self.toggle_button.setVisible(self._control.writable)
@@ -243,9 +268,10 @@ class ControlCard(QFrame):
     def _paint(self) -> None:
         self.status_badge.setText(self._reading_text())
         meaning = self._reading_meaning()
+        _set_prop(self, "state", meaning or "neutral")
         self.status_badge.setStyleSheet(
-            f"font-weight: bold; padding: 2px 8px; color: {semantic(meaning)};"
-            if meaning else "font-weight: bold; padding: 2px 8px;")
+            f"font-weight: bold; padding: 2px 10px; border-radius: 10px; color: {semantic(meaning)};"
+            if meaning else "font-weight: bold; padding: 2px 10px; border-radius: 10px;")
         if self._control.writable:
             self.toggle_button.setText(self._action_text())
             self.toggle_button.setEnabled(self._target() is not None)
@@ -276,11 +302,15 @@ class ControlCard(QFrame):
                   "Off" if to_value is False else str(to_value)))
         self.staged_label.setText(f"Staged: will be {shown}")
         set_role(self.staged_label, "statusInfo")
+        self.staged_label.setVisible(True)
+        _set_prop(self, "staged", "true")
 
     def clear_staged(self) -> None:
         self._staged_to = self._UNREAD
         self.staged_label.setText("")
         set_role(self.staged_label, "")
+        self.staged_label.setVisible(False)
+        _set_prop(self, "staged", "false")
 
     def set_result(self, result) -> None:
         """Render what came back from `apply_batch` or `revert_batch`.
@@ -337,27 +367,41 @@ class ControlCard(QFrame):
 # ── Read-Only Status Card ──────────────────────────────────────────────────
 
 class _StatusCard(QFrame):
-    """Read-only coloured status card with title, status badge, and detail rows."""
+    """Read-only coloured status card with title, status pill, and detail rows."""
 
     def __init__(self, title: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setObjectName("secStatusCard")
+        self.setFrameShape(QFrame.Shape.NoFrame)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
 
+        header = QHBoxLayout()
+        header.setSpacing(8)
         self._title_lbl = QLabel(title)
+        self._title_lbl.setObjectName("secCardTitle")
         font = self._title_lbl.font()
         font.setBold(True)
         pt = font.pointSize()
         if pt > 0:
             font.setPointSize(pt + 1)
         self._title_lbl.setFont(font)
-        layout.addWidget(self._title_lbl)
+        header.addWidget(self._title_lbl, 1)
 
-        self._status_lbl = QLabel("Loading...")
-        set_role(self._status_lbl, "heading")
-        layout.addWidget(self._status_lbl)
+        self._status_lbl = QLabel("Loading…")
+        self._status_lbl.setObjectName("secStatusPill")
+        header.addWidget(self._status_lbl)
+        layout.addLayout(header)
+
+        divider = QFrame()
+        divider.setObjectName("secCardDivider")
+        divider.setFrameShape(QFrame.Shape.NoFrame)
+        layout.addWidget(divider)
 
         self._details_layout = QVBoxLayout()
+        self._details_layout.setContentsMargins(0, 4, 0, 0)
+        self._details_layout.setSpacing(6)
         layout.addLayout(self._details_layout)
         layout.addStretch()
 
@@ -374,14 +418,11 @@ class _StatusCard(QFrame):
         return QSize(hint.width(), max(self._MIN_HEIGHT, hint.height()))
 
     def update_status(self, data: dict):
-        from core.semantic_colors import chrome
         c_key = data.get("color", "amber")
-        role_map = {"green": "statusSuccess", "amber": "statusWarning", "red": "statusError", "blue": "statusInfo"}
-        color = COLOR_MAP.get(c_key, chrome("text_muted"))
         status = data.get("status", "Unknown")
         self._status_lbl.setText(status)
-        set_role(self._status_lbl, role_map.get(c_key, "muted"))
-        self.setStyleSheet(f"QFrame {{ border-left: 4px solid {color}; }}")
+        _set_prop(self, "severity", c_key)
+        _set_prop(self._status_lbl, "severity", c_key)
 
         # Clear and rebuild detail rows
         while self._details_layout.count():
@@ -391,7 +432,9 @@ class _StatusCard(QFrame):
 
         for k, v in data.get("details", []):
             row = QHBoxLayout()
-            k_lbl = QLabel(f"{k}:")
+            row.setContentsMargins(0, 3, 0, 3)
+            row.setSpacing(8)
+            k_lbl = QLabel(f"{k}")
             set_role(k_lbl, "muted")
             v_lbl = QLabel(str(v))
             row.addWidget(k_lbl)
@@ -400,6 +443,8 @@ class _StatusCard(QFrame):
             container = QWidget()
             container.setLayout(row)
             self._details_layout.addWidget(container)
+        if self.layout() is not None:
+            self.layout().invalidate()
         self.updateGeometry()          # the rows changed, so the needed height did
 
 
@@ -517,7 +562,8 @@ class PendingBar(QFrame):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setObjectName("secPendingBar")
+        self.setFrameShape(QFrame.Shape.NoFrame)
         # A bar added to a QVBoxLayout with no stretch factor and nothing
         # Expanding takes an equal share of the surplus height -- the d57cdf2
         # trap. Fixed vertically: it is a bar, not a pane.
@@ -525,7 +571,8 @@ class PendingBar(QFrame):
                            QSizePolicy.Policy.Fixed)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(14, 8, 14, 8)
+        row.setSpacing(8)
         self.summary_label = QLabel("")
         row.addWidget(self.summary_label, 1)
 
@@ -534,6 +581,7 @@ class PendingBar(QFrame):
         self.discard_button = QPushButton("Discard")
         self.discard_button.clicked.connect(self.discard_requested)
         self.apply_button = QPushButton("Apply")
+        self.apply_button.setObjectName("secPrimaryBtn")
         self.apply_button.clicked.connect(self.apply_requested)
         for button in (self.review_button, self.discard_button,
                        self.apply_button):
@@ -576,11 +624,14 @@ class ReviewDialog(QDialog):
         self._changeset = changeset
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
         heading = QLabel(self._heading_text())
         heading.setWordWrap(True)
         layout.addWidget(heading)
 
         self._details = QPlainTextEdit(self.details_text())
+        self._details.setObjectName("mono")
         self._details.setReadOnly(True)
         layout.addWidget(self._details, 1)
 
@@ -589,6 +640,7 @@ class ReviewDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         self.apply_button = QPushButton("Apply these changes")
+        self.apply_button.setObjectName("secPrimaryBtn")
         self.apply_button.setDefault(True)
         self.apply_button.clicked.connect(self.accept)
         buttons.addWidget(cancel)
@@ -673,11 +725,14 @@ class ResultDialog(QDialog):
         self._result = result
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
         summary = QLabel(self.summary_text())
         summary.setWordWrap(True)
         layout.addWidget(summary)
 
         self._details = QPlainTextEdit(self.details_text())
+        self._details.setObjectName("mono")
         self._details.setReadOnly(True)
         layout.addWidget(self._details, 1)
 
@@ -766,7 +821,7 @@ def _step_text(step: Dict) -> str:
 
 
 class _CategoryTab(QWidget):
-    """One `Category`, drawn as a scrolling column of `ControlCard`s.
+    """One `Category`, drawn as a scrolling 2-column grid of `ControlCard`s.
 
     Holds no reading logic of its own -- the pane reads, and hands the values
     down. What it does own is the "as of" line, because a pane that shows a
@@ -774,24 +829,38 @@ class _CategoryTab(QWidget):
     from twenty minutes ago.
     """
 
+    _COLS = 2
+
     def __init__(self, category, controls, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.category = category
         self.controls = sorted(controls, key=lambda c: c.title.lower())
         self.cards: Dict[str, ControlCard] = {}
+        self._ordered_cards: List[ControlCard] = []
         self.built = False
         self.loaded = False
         self.reading = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
+        root.setContentsMargins(0, 6, 0, 0)
+        root.setSpacing(8)
 
-        header = QHBoxLayout()
+        header_bar = QFrame()
+        header_bar.setObjectName("secCategoryBar")
+        header_bar.setFrameShape(QFrame.Shape.NoFrame)
+        header = QHBoxLayout(header_bar)
+        header.setContentsMargins(12, 7, 12, 7)
+        header.setSpacing(10)
         self._status = QLabel("Not read yet")
+        set_role(self._status, "muted")
+        self._summary_stats = QLabel(f"{len(self.controls)} controls")
+        set_role(self._summary_stats, "muted")
         self._count = QLabel("")
+        set_role(self._count, "statusInfo")
         header.addWidget(self._status, 1)
+        header.addWidget(self._summary_stats)
         header.addWidget(self._count)
-        root.addLayout(header)
+        root.addWidget(header_bar)
 
         # The page is permanent and empty; the cards go into it on first show.
         # Never removeTab/insertTab to swap in a lazily built widget -- doing
@@ -799,9 +868,22 @@ class _CategoryTab(QWidget):
         # handler that asked for the build.
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._inner = QWidget()
-        self._column = QVBoxLayout(self._inner)
-        self._column.setContentsMargins(0, 0, 0, 0)
+        self._outer = QVBoxLayout(self._inner)
+        self._outer.setContentsMargins(2, 2, 6, 12)
+        self._outer.setSpacing(0)
+        self._grid = QGridLayout()
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(10)
+        self._grid.setVerticalSpacing(10)
+        for col in range(self._COLS):
+            self._grid.setColumnStretch(col, 1)
+        self._outer.addLayout(self._grid)
+        # Without this the cards share the surplus height equally and every
+        # one of them stretches -- the d57cdf2 layout trap. The stretch takes
+        # the leftover space instead.
+        self._outer.addStretch(1)
         self._scroll.setWidget(self._inner)
         root.addWidget(self._scroll, 1)
         explain(self, intro=help_info.category_intro(category))
@@ -817,21 +899,36 @@ class _CategoryTab(QWidget):
         if self.built:
             return
         self.built = True
-        for control in self.controls:
+        for idx, control in enumerate(self.controls):
             card = ControlCard(control)
             card.staged.connect(on_staged)
             self.cards[control.id] = card
-            self._column.addWidget(card)
-        # Without this the cards share the surplus height equally and every
-        # one of them stretches -- the d57cdf2 layout trap. The stretch takes
-        # the leftover space instead.
-        self._column.addStretch(1)
+            self._ordered_cards.append(card)
+            self._grid.addWidget(card, idx // self._COLS, idx % self._COLS)
+
+    def reflow_visible(self, visible_ids: set) -> int:
+        """Show only matching cards and pack them cleanly into the 2-column grid."""
+        if not self.built:
+            return 0
+        while self._grid.count():
+            self._grid.takeAt(0)
+        shown = 0
+        for card in self._ordered_cards:
+            on = card._control.id in visible_ids
+            card.setVisible(on)
+            if on:
+                self._grid.addWidget(card, shown // self._COLS, shown % self._COLS)
+                shown += 1
+        return shown
 
     def set_status(self, text: str) -> None:
         self._status.setText(text)
 
+    def set_summary_stats(self, text: str) -> None:
+        self._summary_stats.setText(text)
+
     def set_match_count(self, shown: int, total: int) -> None:
-        self._count.setText("" if shown == total else f"{shown} of {total}")
+        self._count.setText("" if shown == total else f"Showing {shown} of {total}")
 
 
 class SecurityDashboardModule(BaseModule):
@@ -898,22 +995,46 @@ class SecurityDashboardModule(BaseModule):
     def create_widget(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(10)
 
         # Error banner
         self._error_banner = ErrorBanner()
         self._error_banner.hide()
         layout.addWidget(self._error_banner)
 
-        # Header
+        # Hero Posture Header Card
+        hero = QFrame()
+        hero.setObjectName("secHeroHeader")
+        hero.setFrameShape(QFrame.Shape.NoFrame)
+        hero_outer = QVBoxLayout(hero)
+        hero_outer.setContentsMargins(16, 12, 16, 10)
+        hero_outer.setSpacing(8)
+
         header_row = QHBoxLayout()
+        header_row.setSpacing(10)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(3)
+        title_line = QHBoxLayout()
+        title_line.setSpacing(10)
         self._banner = QLabel("Security Status")
-        font = self._banner.font()
-        font.setBold(True)
-        pt = font.pointSize()
-        if pt > 0:
-            font.setPointSize(pt + 2)
-        self._banner.setFont(font)
+        self._banner.setObjectName("secHeroTitle")
+        self._posture_pill = QLabel("Checking…")
+        self._posture_pill.setObjectName("secPosturePill")
+        _set_prop(self._posture_pill, "severity", "info")
+        title_line.addWidget(self._banner)
+        title_line.addWidget(self._posture_pill)
+        title_line.addStretch(1)
+        title_col.addLayout(title_line)
+
+        self._hero_meta = QLabel(
+            f"Windows Security Posture  •  {len(self.catalog)} catalog controls"
+        )
+        self._hero_meta.setObjectName("secHeroSubtitle")
+        title_col.addWidget(self._hero_meta)
+        header_row.addLayout(title_col, 1)
+
         baseline_btn = QPushButton("Baselines…")
         baseline_btn.setToolTip(
             "Stage the difference between this machine and a baseline. "
@@ -922,29 +1043,38 @@ class SecurityDashboardModule(BaseModule):
         profile_btn = QPushButton("Profile…")
         profile_btn.setMenu(self._build_profile_menu())
         refresh_btn = QPushButton("Refresh")
+        refresh_btn.setObjectName("secPrimaryBtn")
         refresh_btn.clicked.connect(self._manual_refresh)
-        self._progress = QProgressBar()
-        self._progress.setRange(0, 0)
-        self._progress.setFixedHeight(4)
-        self._progress.hide()
-        header_row.addWidget(self._banner, 1)
         header_row.addWidget(baseline_btn)
         header_row.addWidget(profile_btn)
         header_row.addWidget(refresh_btn)
-        layout.addLayout(header_row)
-        layout.addWidget(self._progress)
+        hero_outer.addLayout(header_row)
+
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 0)
+        self._progress.setFixedHeight(3)
+        self._progress.hide()
+        hero_outer.addWidget(self._progress)
+        layout.addWidget(hero)
 
         # Said once, up front. Per-control "Requires administrator" is true
         # but scattered over seven tabs, and someone reading a partial view
         # should be told it is partial before they trust it.
         note = self._elevation_note()
         if note:
+            notice_box = QFrame()
+            notice_box.setObjectName("secNoticeBanner")
+            notice_box.setFrameShape(QFrame.Shape.NoFrame)
+            notice_lay = QHBoxLayout(notice_box)
+            notice_lay.setContentsMargins(12, 8, 12, 8)
             self._elevation_label = QLabel(note)
             self._elevation_label.setWordWrap(True)
-            set_role(self._elevation_label, "statusWarning")
-            layout.addWidget(self._elevation_label)
+            notice_lay.addWidget(self._elevation_label)
+            layout.addWidget(notice_box)
 
-        layout.addWidget(self._build_filter_bar())
+        self._filter_bar_widget = self._build_filter_bar()
+        self._filter_bar_widget.hide()
+        layout.addWidget(self._filter_bar_widget)
 
         # One tab per catalog category, plus Overview and the event log.
         # "Controls" and "Advanced" are gone: they were a grab bag of twenty
@@ -994,15 +1124,23 @@ class SecurityDashboardModule(BaseModule):
 
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(6, 10, 8, 12)
+        layout.setSpacing(12)
 
-        # Core security grid (2x2)
+        # Core security section header
+        core_hdr = QHBoxLayout()
         core_label = QLabel("Core Security")
-        set_role(core_label, "heading")
-        layout.addWidget(core_label)
+        core_label.setObjectName("secSectionTitle")
+        self._core_tally = QLabel("")
+        self._core_tally.setObjectName("secSectionMeta")
+        core_hdr.addWidget(core_label)
+        core_hdr.addStretch(1)
+        core_hdr.addWidget(self._core_tally)
+        layout.addLayout(core_hdr)
 
         grid = QGridLayout()
-        grid.setSpacing(12)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
         self._defender_card = _StatusCard("\U0001f6e1 Windows Defender")
         self._firewall_card = _StatusCard("\U0001f525 Firewall")
         self._bitlocker_card = _StatusCard("\U0001f4be BitLocker")
@@ -1011,15 +1149,24 @@ class SecurityDashboardModule(BaseModule):
         grid.addWidget(self._firewall_card, 0, 1)
         grid.addWidget(self._bitlocker_card, 1, 0)
         grid.addWidget(self._boot_card, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         layout.addLayout(grid)
 
-        # Additional checks grid
+        # Additional protections section header
+        adv_hdr = QHBoxLayout()
         adv_label = QLabel("Additional Protections")
-        set_role(adv_label, "heading")
-        layout.addWidget(adv_label)
+        adv_label.setObjectName("secSectionTitle")
+        self._adv_tally = QLabel("")
+        self._adv_tally.setObjectName("secSectionMeta")
+        adv_hdr.addWidget(adv_label)
+        adv_hdr.addStretch(1)
+        adv_hdr.addWidget(self._adv_tally)
+        layout.addLayout(adv_hdr)
 
         grid2 = QGridLayout()
-        grid2.setSpacing(12)
+        grid2.setHorizontalSpacing(12)
+        grid2.setVerticalSpacing(12)
         self._uac_card = _StatusCard("\U0001f6e1 UAC")
         self._smartscreen_card = _StatusCard("\U0001f4e7 SmartScreen")
         self._hvci_card = _StatusCard("\U0001f512 HVCI / Memory Integrity")
@@ -1040,6 +1187,8 @@ class SecurityDashboardModule(BaseModule):
         grid2.addWidget(self._winhello_card, 3, 1)
         grid2.addWidget(self._smbv1_card, 4, 0)
         grid2.addWidget(self._tamper_card, 4, 1)
+        grid2.setColumnStretch(0, 1)
+        grid2.setColumnStretch(1, 1)
         layout.addLayout(grid2)
 
         layout.addStretch()
@@ -1098,18 +1247,32 @@ class SecurityDashboardModule(BaseModule):
             self._applocker_card.update_status(data.get("applocker", {}))
             self._winhello_card.update_status(data.get("windows_hello", {}))
 
-            # Overall banner
-            all_data = [data["defender"], data["firewall"],
-                        data["bitlocker"], data["secure_boot_tpm"]]
-            colors = [d.get("color", "amber") for d in all_data]
+            # Overall banner & posture KPIs
+            core_data = [data["defender"], data["firewall"],
+                         data["bitlocker"], data["secure_boot_tpm"]]
+            adv_data = [data["uac"], data["smartscreen"], data["hvci"],
+                        data["credential_guard"], data["lsass_protection"],
+                        data["tamper_protection"], data["rdp"], data["smbv1"],
+                        data.get("applocker", {}), data.get("windows_hello", {})]
+            core_ok = sum(1 for d in core_data if d.get("color") == "green")
+            adv_ok = sum(1 for d in adv_data if d.get("color") == "green")
+            colors = [d.get("color", "amber") for d in core_data]
             if all(c == "green" for c in colors):
-                overall, role = "Secure", "statusSuccess"
+                overall, sev = "Secure", "success"
             elif any(c == "red" for c in colors):
-                overall, role = "Issues Detected", "statusError"
+                overall, sev = "Issues Detected", "error"
             else:
-                overall, role = "Warnings", "statusWarning"
-            self._banner.setText(f"Security Status — {overall}")
-            set_role(self._banner, role)
+                overall, sev = "Warnings", "warning"
+            self._banner.setText("Security Status")
+            self._posture_pill.setText(overall)
+            _set_prop(self._posture_pill, "severity", sev)
+            self._hero_meta.setText(
+                f"Core: {core_ok}/{len(core_data)} healthy  •  "
+                f"Protections: {adv_ok}/{len(adv_data)} healthy  •  "
+                f"{len(self.catalog)} catalog controls"
+            )
+            self._core_tally.setText(f"{core_ok} of {len(core_data)} healthy")
+            self._adv_tally.setText(f"{adv_ok} of {len(adv_data)} healthy")
 
         def on_error(err):
             if not _widget_valid(self._banner):
@@ -1118,8 +1281,9 @@ class SecurityDashboardModule(BaseModule):
             emsg = str(err[1]) if isinstance(err, tuple) else str(err)
             self._error_banner.set_error(f"Failed to load security status: {emsg}")
             self._error_banner.show()
-            self._banner.setText("Security Status — Error")
-            set_role(self._banner, "statusError")
+            self._banner.setText("Security Status")
+            self._posture_pill.setText("Error")
+            _set_prop(self._posture_pill, "severity", "error")
 
         worker.signals.result.connect(on_result)
         worker.signals.error.connect(on_error)
@@ -1252,6 +1416,9 @@ class SecurityDashboardModule(BaseModule):
         Not on build: seven tabs read at construction is the whole
         catalog, 15.8s of it, to draw one visible pane.
         """
+        tab = self._category_tabs.get(self._tab_names.get(index))
+        if hasattr(self, "_filter_bar_widget") and _widget_valid(self._filter_bar_widget):
+            self._filter_bar_widget.setVisible(tab is not None)
         if self._tabs.tabText(index) == "History":
             self._load_history()
             return
@@ -1263,7 +1430,6 @@ class SecurityDashboardModule(BaseModule):
             if not self._app_control.loaded:
                 self._app_control.load()
             return
-        tab = self._category_tabs.get(self._tab_names.get(index))
         if tab is not None:
             self._read_category(tab)
 
@@ -1311,29 +1477,33 @@ class SecurityDashboardModule(BaseModule):
     # ── Catalog-driven category tabs ──────────────────────────────────────
 
     def _build_filter_bar(self) -> QWidget:
-        bar = QWidget()
+        bar = QFrame()
+        bar.setObjectName("secFilterBar")
+        bar.setFrameShape(QFrame.Shape.NoFrame)
         row = QHBoxLayout(bar)
-        row.setContentsMargins(0, 0, 0, 0)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(8)
 
         self._filter_box = QLineEdit()
         self._filter_box.setPlaceholderText(
-            "Filter controls — matches the name, the description and why it "
-            "matters")
+            "Filter controls by name, description, or security impact…")
         self._filter_box.setClearButtonEnabled(True)
         self._filter_box.textChanged.connect(self._apply_filter)
         row.addWidget(self._filter_box, 1)
 
-        self._only_problems = QCheckBox("Only problems")
+        self._only_problems = QPushButton("Only problems")
         self._only_problems.setToolTip(
             "Controls whose reading differs from what the catalog recommends. "
             "A control the catalog has no opinion about is never a problem, "
             "and neither is one that could not be read.")
-        self._only_changed = QCheckBox("Only staged")
-        self._only_actionable = QCheckBox("Only changeable")
-        for box in (self._only_problems, self._only_changed,
-                    self._only_actionable):
-            box.stateChanged.connect(self._apply_filter)
-            row.addWidget(box)
+        self._only_changed = QPushButton("Only staged")
+        self._only_actionable = QPushButton("Only changeable")
+        for chip in (self._only_problems, self._only_changed,
+                     self._only_actionable):
+            chip.setObjectName("filterChip")
+            chip.setCheckable(True)
+            chip.toggled.connect(self._apply_filter)
+            row.addWidget(chip)
         return bar
 
     def _build_category_tab(self, category) -> QWidget:
@@ -1411,16 +1581,31 @@ class SecurityDashboardModule(BaseModule):
         if not _widget_valid(tab):
             return
         self._readings.update(readings)
+        compliant = 0
+        attention = 0
         for control_id, value in readings.items():
             card = tab.cards.get(control_id)
             if card is not None:
                 card.set_reading(value)
+                meaning = card._reading_meaning()
+                if meaning == "success":
+                    compliant += 1
+                elif meaning == "warning":
+                    attention += 1
         tab.loaded = True
         unread = sum(1 for v in readings.values() if v is None)
         stamp = datetime.now().strftime("%H:%M:%S")
         tab.set_status(
             f"Read at {stamp}"
             + (f" — {unread} could not be read" if unread else ""))
+        summary_parts = []
+        if compliant:
+            summary_parts.append(f"{compliant} compliant")
+        if attention:
+            summary_parts.append(f"{attention} attention")
+        if unread:
+            summary_parts.append(f"{unread} unknown")
+        tab.set_summary_stats("  •  ".join(summary_parts) if summary_parts else f"{len(tab.controls)} controls")
         self._apply_filter()
 
     def _on_category_error(self, err, tab) -> None:
@@ -1474,11 +1659,7 @@ class SecurityDashboardModule(BaseModule):
             only_changed=self._only_changed.isChecked(),
             only_actionable=self._only_actionable.isChecked())}
         for tab in self._category_tabs.values():
-            shown = 0
-            for control_id, card in tab.cards.items():
-                on = control_id in visible
-                card.setVisible(on)
-                shown += 1 if on else 0
+            shown = tab.reflow_visible(visible)
             tab.set_match_count(shown, len(tab.cards))
 
     # ── Staging ───────────────────────────────────────────────────────────
@@ -1704,9 +1885,17 @@ class SecurityDashboardModule(BaseModule):
     def _build_history_tab(self) -> QWidget:
         page = QWidget()
         column = QVBoxLayout(page)
+        column.setContentsMargins(0, 6, 0, 0)
+        column.setSpacing(8)
 
-        row = QHBoxLayout()
+        bar = QFrame()
+        bar.setObjectName("secCategoryBar")
+        bar.setFrameShape(QFrame.Shape.NoFrame)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(12, 7, 12, 7)
+        row.setSpacing(8)
         self._history_status = QLabel("Not loaded yet")
+        set_role(self._history_status, "muted")
         reload_button = QPushButton("Reload")
         reload_button.clicked.connect(self._load_history)
         self._revert_button = QPushButton("Revert the selected batch")
@@ -1715,11 +1904,14 @@ class SecurityDashboardModule(BaseModule):
         row.addWidget(self._history_status, 1)
         row.addWidget(reload_button)
         row.addWidget(self._revert_button)
-        column.addLayout(row)
+        column.addWidget(bar)
 
         self._history_table = QTableWidget(0, 4)
         self._history_table.setHorizontalHeaderLabels(
             ["When", "What", "Changes", "State"])
+        self._history_table.verticalHeader().setVisible(False)
+        self._history_table.setAlternatingRowColors(True)
+        self._history_table.setShowGrid(False)
         self._history_table.horizontalHeader().setStretchLastSection(False)
         for c in range(4):
             self._history_table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)

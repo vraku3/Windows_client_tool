@@ -1228,7 +1228,12 @@ class NetworkDiagnosticsModule(CompositeModule):
     def __init__(self):
         super().__init__()
         from modules.hosts_editor.hosts_editor_module import HostsEditorModule
+        from modules.network_diagnostics.dns_privacy_module import DnsPrivacyModule
+        from modules.network_diagnostics.gaming_network_module import GamingNetworkModule
+        from modules.network_diagnostics.lan_utilities_module import LanUtilitiesModule
         from modules.network_diagnostics.network_health_module import NetworkHealthModule
+        from modules.network_diagnostics.nic_stack_module import NicStackModule
+        from modules.network_diagnostics.socket_forensics_module import SocketForensicsModule
         from modules.network_extras.net_extras_module import NetExtrasModule
         from modules.remote_tools.remote_module import RemoteToolsModule
         from modules.shared_resources.shares_module import SharesModule
@@ -1236,6 +1241,11 @@ class NetworkDiagnosticsModule(CompositeModule):
 
         self.children = [
             NetworkHealthModule(),
+            GamingNetworkModule(),
+            DnsPrivacyModule(),
+            NicStackModule(),
+            SocketForensicsModule(),
+            LanUtilitiesModule(),
             NetworkToolsModule(),
             WifiAnalyzerModule(),
             HostsEditorModule(),

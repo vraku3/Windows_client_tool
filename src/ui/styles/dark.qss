@@ -783,3 +783,248 @@ QPushButton#compactBtn {
     max-height: 24px;
     font-size: 11px;
 }
+
+/* ---- Security Dashboard visual overhaul -------------------------------- */
+QFrame#secHeroHeader {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+}
+QFrame#secHeroHeader QLabel {
+    background: transparent;
+}
+QLabel#secHeroTitle {
+    color: #e6edf3;
+    font-size: 17px;
+    font-weight: bold;
+}
+QLabel#secHeroSubtitle {
+    color: #9ea7b3;
+    font-size: 11px;
+}
+QLabel#secPosturePill {
+    border-radius: 11px;
+    padding: 3px 11px;
+    font-size: 11px;
+    font-weight: bold;
+    background-color: #21262d;
+    color: #9ea7b3;
+    border: 1px solid #30363d;
+}
+QLabel#secPosturePill[severity="success"] {
+    background-color: #12261e;
+    color: #3fb950;
+    border: 1px solid #238636;
+}
+QLabel#secPosturePill[severity="warning"] {
+    background-color: #2b2111;
+    color: #e3b341;
+    border: 1px solid #9e6a03;
+}
+QLabel#secPosturePill[severity="error"] {
+    background-color: #2d1417;
+    color: #f85149;
+    border: 1px solid #da3633;
+}
+QLabel#secPosturePill[severity="info"] {
+    background-color: #122238;
+    color: #58a6ff;
+    border: 1px solid #1f6feb;
+}
+
+QFrame#secNoticeBanner {
+    background-color: #2b2111;
+    border: 1px solid #6e4c13;
+    border-left: 4px solid #e3b341;
+    border-radius: 6px;
+}
+QFrame#secNoticeBanner QLabel {
+    background: transparent;
+    color: #e3b341;
+    font-size: 12px;
+}
+
+QFrame#secFilterBar, QFrame#secCategoryBar {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+}
+QFrame#secFilterBar QLabel, QFrame#secCategoryBar QLabel {
+    background: transparent;
+}
+
+QLabel#secSectionTitle {
+    color: #e6edf3;
+    font-size: 13px;
+    font-weight: bold;
+    padding-top: 4px;
+}
+QLabel#secSectionMeta {
+    color: #9ea7b3;
+    font-size: 11px;
+    padding-top: 4px;
+}
+
+/* Overview status cards */
+QFrame#secStatusCard {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 4px solid #3b434d;
+    border-radius: 8px;
+}
+QFrame#secStatusCard:hover {
+    border-color: #484f58;
+    background-color: #1a2029;
+}
+QFrame#secStatusCard[severity="green"] { border-left: 4px solid #3fb950; }
+QFrame#secStatusCard[severity="amber"] { border-left: 4px solid #e3b341; }
+QFrame#secStatusCard[severity="red"]   { border-left: 4px solid #f85149; }
+QFrame#secStatusCard[severity="blue"]  { border-left: 4px solid #58a6ff; }
+QFrame#secStatusCard QLabel, QFrame#secStatusCard QWidget {
+    background: transparent;
+}
+QLabel#secCardTitle {
+    color: #e6edf3;
+    font-size: 13px;
+    font-weight: bold;
+}
+QLabel#secStatusPill {
+    border-radius: 10px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: bold;
+    background-color: #21262d;
+    color: #9ea7b3;
+}
+QLabel#secStatusPill[severity="green"] {
+    background-color: #12261e;
+    color: #3fb950;
+}
+QLabel#secStatusPill[severity="amber"] {
+    background-color: #2b2111;
+    color: #e3b341;
+}
+QLabel#secStatusPill[severity="red"] {
+    background-color: #2d1417;
+    color: #f85149;
+}
+QLabel#secStatusPill[severity="blue"] {
+    background-color: #122238;
+    color: #58a6ff;
+}
+QFrame#secCardDivider {
+    background-color: #262c36;
+    max-height: 1px;
+    min-height: 1px;
+    border: none;
+}
+
+/* Catalog control cards */
+QFrame#secControlCard {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-left: 3px solid #3b434d;
+    border-radius: 8px;
+}
+QFrame#secControlCard:hover {
+    border-color: #484f58;
+    background-color: #191f28;
+}
+QFrame#secControlCard[state="success"] { border-left: 3px solid #3fb950; }
+QFrame#secControlCard[state="warning"] { border-left: 3px solid #e3b341; }
+QFrame#secControlCard[state="info"]    { border-left: 3px solid #58a6ff; }
+QFrame#secControlCard[staged="true"] {
+    border: 1px solid #1f6feb;
+    border-left: 4px solid #58a6ff;
+    background-color: #131d2e;
+}
+QFrame#secControlCard QLabel {
+    background: transparent;
+}
+QLabel#controlDescription {
+    color: #9ea7b3;
+    font-size: 12px;
+}
+QLabel#controlReason {
+    color: #8b949e;
+    font-size: 11px;
+}
+QLabel#secReadOnlyTag {
+    background-color: #21262d;
+    color: #9ea7b3;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 1px 7px;
+    font-size: 10px;
+}
+QPushButton#secActionBtn {
+    padding: 4px 12px;
+    min-height: 24px;
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+/* Pending changes dock */
+QFrame#secPendingBar {
+    background-color: #122238;
+    border: 1px solid #1f6feb;
+    border-left: 4px solid #58a6ff;
+    border-radius: 8px;
+}
+QFrame#secPendingBar QLabel {
+    background: transparent;
+    color: #e6edf3;
+    font-weight: bold;
+}
+
+/* App Control & Triage KPI tiles / panels */
+QFrame#secKpiTile {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+}
+QFrame#secKpiTile QLabel {
+    background: transparent;
+}
+QLabel#secKpiLabel {
+    color: #9ea7b3;
+    font-size: 11px;
+}
+QLabel#secKpiValue {
+    color: #e6edf3;
+    font-size: 14px;
+    font-weight: bold;
+}
+QFrame#secPanelCard {
+    background-color: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+}
+QFrame#secPanelCard QLabel {
+    background: transparent;
+}
+QFrame#secInfoStrip {
+    background-color: #122238;
+    border: 1px solid #1f3b5c;
+    border-left: 3px solid #58a6ff;
+    border-radius: 6px;
+}
+QFrame#secInfoStrip QLabel {
+    background: transparent;
+}
+QPushButton#secPrimaryBtn {
+    background-color: #1f6feb;
+    color: #ffffff;
+    border: 1px solid #388bfd;
+    border-radius: 6px;
+    padding: 5px 14px;
+    font-weight: bold;
+}
+QPushButton#secPrimaryBtn:hover {
+    background-color: #388bfd;
+}
+QPushButton#secPrimaryBtn:disabled {
+    background-color: #21262d;
+    color: #6e7681;
+    border-color: #30363d;
+}

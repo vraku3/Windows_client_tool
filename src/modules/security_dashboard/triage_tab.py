@@ -15,7 +15,7 @@ from typing import List, Optional
 
 from PyQt6.QtCore import Qt, QThreadPool
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QHeaderView, QLabel,
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
                              QProgressBar, QPushButton, QSplitter, QTextBrowser, QTreeWidget,
                              QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -44,18 +44,33 @@ class TriageTab(QWidget):
         self._result: Optional[it.Triage] = None
         self.loaded = False
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.addLayout(self._build_bar())
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+
+        bar_frame = QFrame(self)
+        bar_frame.setObjectName("secCategoryBar")
+        bar_frame.setFrameShape(QFrame.Shape.NoFrame)
+        bar_frame.setLayout(self._build_bar())
+        lay.addWidget(bar_frame)
+
         self._progress = QProgressBar(self)
         self._progress.setFixedHeight(3)
         self._progress.setRange(0, 0)
         self._progress.hide()
         lay.addWidget(self._progress)
+
+        info_strip = QFrame(self)
+        info_strip.setObjectName("secInfoStrip")
+        info_strip.setFrameShape(QFrame.Shape.NoFrame)
+        info_lay = QHBoxLayout(info_strip)
+        info_lay.setContentsMargins(12, 8, 12, 8)
         self._summary = QLabel("Reads the Security, System, Defender, PowerShell and Task "
-                               "Scheduler logs for signs of intrusion and change.", self)
+                               "Scheduler logs for signs of intrusion and change.", info_strip)
         self._summary.setWordWrap(True)
         set_role(self._summary, "statusInfo")
-        lay.addWidget(self._summary)
+        info_lay.addWidget(self._summary)
+        lay.addWidget(info_strip)
+
         split = QSplitter(Qt.Orientation.Vertical, self)
         self._tree = QTreeWidget(self)
         self._tree.setColumnCount(4)
@@ -71,6 +86,7 @@ class TriageTab(QWidget):
         self._tree.setAlternatingRowColors(True)
         self._tree.currentItemChanged.connect(lambda *_: self._show_detail())
         self._detail = QTextBrowser(self)
+        self._detail.setObjectName("detailPane")
         self._detail.setPlaceholderText("Select a finding to see what it means and where to fix it.")
         split.addWidget(self._tree)
         split.addWidget(self._detail)
@@ -81,21 +97,24 @@ class TriageTab(QWidget):
 
     def _build_bar(self) -> QHBoxLayout:
         bar = QHBoxLayout()
+        bar.setContentsMargins(12, 7, 12, 7)
+        bar.setSpacing(8)
         self._days = QComboBox(self)
         for days, label in _DAYS:
             self._days.addItem(label, days)
         self._days.setCurrentIndex(2)
         self._days.currentIndexChanged.connect(lambda _i: self.load())
         refresh = QPushButton("Refresh", self)
+        refresh.setObjectName("secPrimaryBtn")
         refresh.clicked.connect(self.load)
         self._copy = QPushButton("Copy report", self)
         self._copy.setEnabled(False)
         self._copy.clicked.connect(self._copy_report)
         bar.addWidget(QLabel("Window:", self))
         bar.addWidget(self._days)
-        bar.addWidget(refresh)
-        bar.addWidget(self._copy)
         bar.addStretch(1)
+        bar.addWidget(self._copy)
+        bar.addWidget(refresh)
         return bar
 
     # ---- loading ------------------------------------------------------------------------------

@@ -55,60 +55,61 @@ class AppControlTab(QWidget):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(2, 8, 2, 4)
+        layout.setSpacing(10)
 
-        # 1. Status Overview Card
-        status_frame = QFrame(self)
-        status_frame.setFrameShape(QFrame.Shape.StyledPanel)
-        status_lay = QGridLayout(status_frame)
-        status_lay.setContentsMargins(12, 10, 12, 10)
-        status_lay.setSpacing(10)
+        # 1. Three-column KPI Status Strip
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(10)
 
-        # SAC Status
-        sac_title = QLabel("Smart App Control (SAC):", status_frame)
-        font = sac_title.font()
-        font.setBold(True)
-        sac_title.setFont(font)
-        self._sac_badge = QLabel("Reading...", status_frame)
+        def _make_kpi(caption: str):
+            tile = QFrame(self)
+            tile.setObjectName("secKpiTile")
+            tile.setFrameShape(QFrame.Shape.NoFrame)
+            v = QVBoxLayout(tile)
+            v.setContentsMargins(14, 10, 14, 10)
+            v.setSpacing(4)
+            cap = QLabel(caption, tile)
+            cap.setObjectName("secKpiLabel")
+            val = QLabel("Reading…", tile)
+            val.setObjectName("secKpiValue")
+            val.setWordWrap(True)
+            v.addWidget(cap)
+            v.addWidget(val)
+            return tile, val
+
+        sac_tile, self._sac_badge = _make_kpi("Smart App Control (SAC)")
         set_role(self._sac_badge, "statusInfo")
-        status_lay.addWidget(sac_title, 0, 0)
-        status_lay.addWidget(self._sac_badge, 0, 1)
-
-        # PS Language Mode
-        ps_title = QLabel("PowerShell Language Mode:", status_frame)
-        ps_title.setFont(font)
-        self._ps_badge = QLabel("Reading...", status_frame)
+        ps_tile, self._ps_badge = _make_kpi("PowerShell Language Mode")
         set_role(self._ps_badge, "statusInfo")
-        status_lay.addWidget(ps_title, 0, 2)
-        status_lay.addWidget(self._ps_badge, 0, 3)
+        pol_tile, self._pol_label = _make_kpi("Active WDAC Policies")
 
-        # Active Policies
-        pol_title = QLabel("Active WDAC Policies:", status_frame)
-        pol_title.setFont(font)
-        self._pol_label = QLabel("Reading...", status_frame)
-        status_lay.addWidget(pol_title, 1, 0)
-        status_lay.addWidget(self._pol_label, 1, 1, 1, 3)
-
-        layout.addWidget(status_frame)
+        kpi_row.addWidget(sac_tile, 1)
+        kpi_row.addWidget(ps_tile, 1)
+        kpi_row.addWidget(pol_tile, 2)
+        layout.addLayout(kpi_row)
 
         # 2. File Cloud Trust Inspector Card
         trust_frame = QFrame(self)
-        trust_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        trust_frame.setObjectName("secPanelCard")
+        trust_frame.setFrameShape(QFrame.Shape.NoFrame)
         trust_lay = QVBoxLayout(trust_frame)
-        trust_lay.setContentsMargins(12, 10, 12, 10)
-        trust_lay.setSpacing(6)
+        trust_lay.setContentsMargins(14, 12, 14, 12)
+        trust_lay.setSpacing(8)
 
-        trust_header = QLabel("Check File Cloud Trust (Defender & SAC)", trust_frame)
-        trust_header.setFont(font)
+        trust_header = QLabel("File Cloud Trust Inspector (Defender & SAC)", trust_frame)
+        trust_header.setObjectName("secCardTitle")
         trust_lay.addWidget(trust_header)
 
         picker_row = QHBoxLayout()
+        picker_row.setSpacing(8)
         self._file_edit = QLineEdit(trust_frame)
-        self._file_edit.setPlaceholderText("Enter or browse executable file path to inspect...")
-        browse_btn = QPushButton("Browse...", trust_frame)
+        self._file_edit.setPlaceholderText("Enter or browse executable file path to inspect…")
+        self._file_edit.setClearButtonEnabled(True)
+        browse_btn = QPushButton("Browse…", trust_frame)
         browse_btn.clicked.connect(self._browse_file)
         self._check_btn = QPushButton("Check Cloud Trust", trust_frame)
+        self._check_btn.setObjectName("secPrimaryBtn")
         self._check_btn.clicked.connect(self._check_trust)
 
         picker_row.addWidget(self._file_edit, 1)
@@ -117,27 +118,31 @@ class AppControlTab(QWidget):
         trust_lay.addLayout(picker_row)
 
         self._trust_result_lbl = QLabel("Select an executable or library to evaluate its reputation in the Microsoft Cloud.", trust_frame)
+        set_role(self._trust_result_lbl, "muted")
         self._trust_result_lbl.setWordWrap(True)
         trust_lay.addWidget(self._trust_result_lbl)
 
         layout.addWidget(trust_frame)
 
         # 3. Code Integrity Blocks Section
-        table_header_row = QHBoxLayout()
-        blocks_title = QLabel("Recent Code Integrity & SAC Block Events", self)
-        blocks_title.setFont(font)
-        table_header_row.addWidget(blocks_title)
+        bar = QFrame(self)
+        bar.setObjectName("secCategoryBar")
+        bar.setFrameShape(QFrame.Shape.NoFrame)
+        table_header_row = QHBoxLayout(bar)
+        table_header_row.setContentsMargins(12, 7, 12, 7)
+        table_header_row.setSpacing(8)
+        blocks_title = QLabel("Recent Code Integrity & SAC Block Events", bar)
+        blocks_title.setObjectName("secCardTitle")
+        table_header_row.addWidget(blocks_title, 1)
 
-        refresh_btn = QPushButton("Refresh Events", self)
+        refresh_btn = QPushButton("Refresh Events", bar)
         refresh_btn.clicked.connect(self.load)
         table_header_row.addWidget(refresh_btn)
 
-        copy_btn = QPushButton("Copy Selected Details", self)
+        copy_btn = QPushButton("Copy Selected Details", bar)
         copy_btn.clicked.connect(self._copy_selected_detail)
         table_header_row.addWidget(copy_btn)
-
-        table_header_row.addStretch(1)
-        layout.addLayout(table_header_row)
+        layout.addWidget(bar)
 
         self._progress = QProgressBar(self)
         self._progress.setFixedHeight(3)
@@ -150,6 +155,8 @@ class AppControlTab(QWidget):
 
         self._table = QTableWidget(0, 5, self)
         self._table.setHorizontalHeaderLabels(["Timestamp", "Event ID", "Calling Process", "Target File", "Policy"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.setShowGrid(False)
         for i in range(5):
             self._table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
         self._table.setColumnWidth(0, 160)
@@ -165,6 +172,7 @@ class AppControlTab(QWidget):
         splitter.addWidget(self._table)
 
         self._detail_view = QTextBrowser(self)
+        self._detail_view.setObjectName("detailPane")
         self._detail_view.setPlaceholderText("Select a blocked event to see its hash, policy GUID, and explanation.")
         splitter.addWidget(self._detail_view)
 

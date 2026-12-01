@@ -20,18 +20,18 @@ QMainWindow {
 }
 
 QTabWidget::pane {
-    border: 1px solid #cbc6bc;
-    border-radius: 6px;
+    border: 1px solid #d2cdc2;
+    border-radius: 8px;
     background-color: #f4f2ed;
 }
 
 QTabBar::tab {
-    background-color: #e1ded6;
+    background-color: transparent;
     color: #59544c;
     padding: 8px 16px;
-    margin-right: 2px;
-    border: 1px solid #cbc6bc;
-    border-bottom: none;
+    margin-right: 4px;
+    border: none;
+    border-bottom: 2px solid transparent;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
 }
@@ -46,47 +46,46 @@ QTabBar::tab:selected {
 QToolBar {
     background-color: #f4f2ed;
     border: none;
-    border-bottom: 1px solid #cbc6bc;
-    spacing: 4px;
-    padding: 3px 6px;
+    border-bottom: 1px solid #d2cdc2;
+    spacing: 5px;
+    padding: 4px 8px;
 }
 
 QStatusBar {
-    background-color: #e1ded6;
+    background-color: #e3e0d8;
     color: #59544c;
-    border-top: 1px solid #cbc6bc;
+    border-top: 1px solid #d2cdc2;
 }
 
 QLineEdit {
-    background-color: #f4f2ed;
+    background-color: #fbfaf7;
     color: #23211e;
-    border: 1px solid #bdb7ab;
-    padding: 5px 9px;
-    border-radius: 6px;
+    border: 1px solid #c2bdb2;
+    padding: 5px 10px;
+    border-radius: 7px;
 }
 
 QLineEdit:focus {
     border: 1px solid #1d5491;
-    background-color: #f4f2ed;
+    background-color: #fbfaf7;
 }
 
-/* Secondary / default buttons: crisp white surface with subtle border
-   (primary CTAs use #accentButton or #secPrimaryBtn in solid Fluent Blue). */
+/* Secondary / default buttons: tactile warm paper with crisp hairline border */
 QPushButton {
     background-color: #f4f2ed;
     color: #23211e;
-    border: 1px solid #bdb7ab;
+    border: 1px solid #c2bdb2;
     padding: 6px 14px;
-    border-radius: 6px;
+    border-radius: 7px;
 }
 
 QPushButton:hover {
-    background-color: #e5e2da;
-    border-color: #9c9589;
+    background-color: #e6e3db;
+    border-color: #9e978b;
 }
 
 QPushButton:pressed {
-    background-color: #d7d2c8;
+    background-color: #dcd8ce;
     border-color: #867f74;
 }
 
@@ -283,15 +282,18 @@ QScrollArea {
 
 /* ---- Sidebar / lists ---- */
 QListWidget {
-    background-color: #f4f2ed;
+    background-color: #e6e3db;
     border: none;
-    border-right: 1px solid #cbc6bc;
+    border-right: 1px solid #d2cdc2;
     outline: none;
+    padding: 4px 2px;
 }
 
 QListWidget::item {
-    padding: 9px 14px;
-    border-left: 3px solid transparent;
+    padding: 8px 13px;
+    margin: 2px 6px;
+    border-left: none;
+    border-radius: 7px;
     color: #33302b;
 }
 
@@ -303,7 +305,7 @@ QListWidget::item:selected {
 }
 
 QListWidget::item:hover:!selected {
-    background-color: #edf2f8;
+    background-color: #dbd7ce;
     color: #23211e;
 }
 

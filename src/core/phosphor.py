@@ -95,7 +95,23 @@ def recolour_qss(dark_qss: str, theme: str) -> str:
             return mix(bg, fg, target)
         return mix(bg, fg, ramp_position(original))
 
-    return _HEX.sub(swap, dark_qss)
+    remapped = _HEX.sub(swap, dark_qss)
+    crt_identity = f"""
+/* === AUTHENTIC CRT PHOSPHOR TERMINAL IDENTITY ({theme}) === */
+QWidget {{ font-family: "Cascadia Mono", "Consolas", monospace; }}
+QPushButton, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTableView, QTreeView, QTabWidget::pane {{
+    border-radius: 2px;
+}}
+QTabBar::tab {{ border-top-left-radius: 2px; border-top-right-radius: 2px; }}
+QPushButton#accentButton, QPushButton#secPrimaryBtn {{
+    background-color: {mix(bg, fg, 0.85)}; color: {bg}; border: 1px solid {fg}; font-weight: bold; border-radius: 2px;
+}}
+QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {{
+    background-color: {fg}; color: {bg};
+}}
+QLineEdit:focus, QComboBox:hover {{ border: 1px solid {fg}; }}
+"""
+    return f"{remapped}\n{crt_identity}"
 
 
 def palettes(theme: str) -> Tuple[Dict[str, str], Dict[str, str], str]:

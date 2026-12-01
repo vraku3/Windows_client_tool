@@ -96,20 +96,134 @@ def recolour_qss(dark_qss: str, theme: str) -> str:
         return mix(bg, fg, ramp_position(original))
 
     remapped = _HEX.sub(swap, dark_qss)
+    surface = mix(bg, fg, 0.07)
+    elevated = mix(bg, fg, 0.12)
+    sel_bg = mix(bg, fg, 0.16)
+    border = mix(bg, fg, 0.30)
+    border_hi = mix(bg, fg, 0.52)
+    text_hi = mix(bg, fg, 0.96)
+    text_dim = mix(bg, fg, 0.68)
+    btn_fill = mix(bg, fg, 0.88)
     crt_identity = f"""
-/* === AUTHENTIC CRT PHOSPHOR TERMINAL IDENTITY ({theme}) === */
+/* =========================================================================
+   AUTHENTIC CRT PHOSPHOR TERMINAL / OSCILLOSCOPE IDENTITY ({theme.upper()})
+   ========================================================================= */
 QWidget {{ font-family: "Cascadia Mono", "Consolas", monospace; }}
-QPushButton, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTableView, QTreeView, QTabWidget::pane {{
-    border-radius: 2px;
+QMenuBar, QToolBar {{
+    background-color: {bg}; border-bottom: 1px solid {border}; padding: 3px 8px;
 }}
-QTabBar::tab {{ border-top-left-radius: 2px; border-top-right-radius: 2px; }}
+QMenuBar::item:selected {{ background-color: {sel_bg}; color: {fg}; }}
+QToolButton {{ border-radius: 2px; padding: 4px 9px; border: 1px solid transparent; }}
+QToolButton:hover {{ background-color: {elevated}; border-color: {fg}; color: {fg}; }}
+QToolButton:checked {{ background-color: {sel_bg}; border-color: {fg}; color: {fg}; }}
+QStatusBar {{ background-color: {bg}; color: {text_dim}; border-top: 1px solid {border}; }}
+QMenu {{ background-color: {surface}; border: 1px solid {border_hi}; border-radius: 2px; padding: 4px; }}
+QMenu::item {{ padding: 5px 18px 5px 10px; border-radius: 1px; }}
+QMenu::item:selected {{ background-color: {fg}; color: {bg}; font-weight: bold; }}
+QMenu::separator {{ height: 1px; background-color: {border}; margin: 4px 6px; }}
+
+/* Machined CRT Buttons */
+QPushButton {{
+    background-color: {elevated}; color: {text_hi}; border: 1px solid {border};
+    border-radius: 2px; padding: 5px 14px;
+}}
+QPushButton:hover {{ background-color: {sel_bg}; border-color: {fg}; color: {fg}; }}
+QPushButton:pressed {{ background-color: {bg}; border-color: {fg}; }}
+QPushButton:disabled {{ background-color: {bg}; color: {mix(bg, fg, 0.35)}; border-color: {mix(bg, fg, 0.18)}; }}
 QPushButton#accentButton, QPushButton#secPrimaryBtn {{
-    background-color: {mix(bg, fg, 0.85)}; color: {bg}; border: 1px solid {fg}; font-weight: bold; border-radius: 2px;
+    background-color: {btn_fill}; color: {bg}; border: 1px solid {fg}; font-weight: bold; border-radius: 2px; padding: 5px 16px;
 }}
 QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {{
     background-color: {fg}; color: {bg};
 }}
-QLineEdit:focus, QComboBox:hover {{ border: 1px solid {fg}; }}
+QPushButton#chip, QPushButton#filterChip {{
+    background-color: {surface}; color: {text_dim}; border: 1px solid {border}; border-radius: 2px; padding: 4px 11px;
+}}
+QPushButton#chip:hover, QPushButton#filterChip:hover {{ border-color: {fg}; color: {fg}; }}
+QPushButton#chip:checked, QPushButton#filterChip:checked {{
+    background-color: {fg}; color: {bg}; border-color: {fg}; font-weight: bold;
+}}
+QPushButton#toolCardHeader {{
+    background-color: {surface}; color: {text_hi}; border: 1px solid {border}; border-radius: 2px; padding: 7px 12px;
+}}
+QPushButton#toolCardHeader:hover {{ border-color: {fg}; background-color: {elevated}; }}
+QPushButton#sidebarGroupHeader {{ color: {border_hi}; font-size: 10px; font-weight: bold; padding: 10px 12px 4px 12px; }}
+QPushButton#sidebarGroupHeader:hover {{ color: {fg}; }}
+
+/* Phosphor-Lit Inputs & Indicators */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit {{
+    background-color: {bg}; color: {text_hi}; border: 1px solid {border}; border-radius: 2px; padding: 5px 9px;
+}}
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:hover, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 1px solid {fg};
+}}
+QComboBox QAbstractItemView {{
+    background-color: {surface}; color: {text_hi}; border: 1px solid {fg}; border-radius: 2px;
+    selection-background-color: {fg}; selection-color: {bg};
+}}
+QCheckBox::indicator, QRadioButton::indicator {{
+    background-color: {bg}; border: 1px solid {border_hi}; border-radius: 2px;
+}}
+QRadioButton::indicator {{ border-radius: 8px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {fg}; }}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background-color: {fg}; border-color: {fg}; }}
+
+/* Terminal Tabs, Sidebar & Tables */
+QTabWidget::pane {{ border: 1px solid {border}; border-radius: 2px; background-color: {bg}; }}
+QTabBar::tab {{
+    background-color: {surface}; color: {text_dim}; border: 1px solid {border}; border-bottom: none;
+    border-top-left-radius: 2px; border-top-right-radius: 2px; padding: 6px 14px; margin-right: 2px;
+}}
+QTabBar::tab:selected {{
+    background-color: {bg}; color: {fg}; font-weight: bold; border-top: 2px solid {fg}; border-bottom: 1px solid {bg};
+}}
+QTabBar::tab:hover:!selected {{ background-color: {elevated}; color: {fg}; }}
+QListWidget {{ background-color: {bg}; border-right: 1px solid {border}; padding: 4px 0; }}
+QListWidget::item {{ padding: 8px 14px; border-left: 4px solid transparent; color: {text_dim}; }}
+QListWidget::item:selected {{ background-color: {sel_bg}; border-left: 4px solid {fg}; color: {fg}; font-weight: bold; }}
+QListWidget::item:hover:!selected {{ background-color: {surface}; color: {text_hi}; }}
+QHeaderView::section {{
+    background-color: {surface}; color: {fg}; font-weight: bold;
+    border-bottom: 1px solid {border_hi}; border-right: 1px solid {border}; padding: 5px 9px;
+}}
+QHeaderView::section:hover {{ background-color: {sel_bg}; }}
+QTableView, QTreeView, QListView {{
+    background-color: {bg}; alternate-background-color: {surface}; border: 1px solid {border}; border-radius: 2px;
+    selection-background-color: {sel_bg}; selection-color: {fg};
+}}
+
+/* Terminal Cards, GroupBox & Command Palette */
+QGroupBox {{ border: 1px solid {border}; border-radius: 2px; margin-top: 14px; padding: 10px 9px 9px 9px; color: {fg}; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 6px; color: {fg}; }}
+QSplitter::handle {{ background-color: {border}; }}
+QSplitter::handle:hover {{ background-color: {fg}; }}
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#glanceTile, QFrame#controlPanelCard,
+QFrame#secKpiTile, QFrame#secStatusCard, QFrame#secControlCard, QFrame#secPanelCard,
+QFrame#secFilterBar, QFrame#secCategoryBar, QFrame#secHeroHeader, QFrame#paSampleCard,
+QFrame#paFindingCard, QFrame#paSummaryBanner, QFrame#recoCard, QFrame#tweakRow {{
+    background-color: {surface}; border: 1px solid {border}; border-radius: 2px;
+}}
+QFrame#controlPanelCard:hover, QFrame#secStatusCard:hover, QFrame#secControlCard:hover,
+QFrame#paSampleCard:hover, QFrame#tweakRow:hover, QFrame#secKpiTile[clickable="true"]:hover {{
+    background-color: {elevated}; border-color: {fg};
+}}
+QWidget#detailPane {{
+    background-color: {surface}; color: {text_hi}; border: 1px solid {border}; border-radius: 2px; padding: 7px;
+}}
+QDialog#commandPalette {{ background-color: {bg}; border: 1px solid {fg}; border-radius: 2px; }}
+QDialog#commandPalette QLineEdit {{ background-color: {surface}; border-bottom: 1px solid {border_hi}; padding: 10px 14px; }}
+
+/* CRT Progress, Sliders, Inverted Tooltips & Scrollbars */
+QProgressBar {{ background-color: {bg}; border: 1px solid {border}; border-radius: 2px; }}
+QProgressBar::chunk {{ background-color: {fg}; border-radius: 1px; }}
+QSlider::groove:horizontal {{ background: {border}; height: 3px; border-radius: 1px; }}
+QSlider::handle:horizontal {{ background: {fg}; border: 1px solid {bg}; width: 12px; height: 14px; margin: -6px 0; border-radius: 1px; }}
+QSlider::sub-page:horizontal {{ background: {fg}; }}
+QToolTip {{ background-color: {fg}; color: {bg}; border: 1px solid {fg}; border-radius: 2px; padding: 5px 9px; font-weight: bold; }}
+QScrollBar:vertical {{ width: 7px; }}
+QScrollBar:horizontal {{ height: 7px; }}
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{ background: {border_hi}; border-radius: 1px; }}
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background: {fg}; }}
 """
     return f"{remapped}\n{crt_identity}"
 

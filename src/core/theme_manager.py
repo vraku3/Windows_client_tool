@@ -58,11 +58,37 @@ class ThemeManager(QObject):
             if app:
                 app.setPalette(self._build_palette(theme))
                 app.setStyleSheet(stylesheet)
+                self._sync_windows_titlebars(theme)
             self._current_theme = theme
             logger.info("Applied theme: %s", theme)
             self.theme_changed.emit(theme)
         else:
             logger.error("Failed to load theme '%s' from %s", theme, qss_path)
+
+    @staticmethod
+    def _sync_windows_titlebars(theme: str) -> None:
+        """Sync Windows 11 native title bar dark/light mode via DWMWA_USE_IMMERSIVE_DARK_MODE."""
+        try:
+            import ctypes
+            import sys
+            if sys.platform != "win32":
+                return
+            app = QApplication.instance()
+            if app is None:
+                return
+            dwmapi = ctypes.windll.dwmapi
+            use_dark = ctypes.c_int(0 if theme == "light" else 1)
+            for w in app.topLevelWidgets():
+                if w.isWindow() and w.isVisible():
+                    try:
+                        hwnd = int(w.winId())
+                        if hwnd:
+                            # Attribute 20 (Win11 / Win10 20H1+)
+                            dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(use_dark), ctypes.sizeof(use_dark))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     @staticmethod
     def _build_palette(theme: str) -> QPalette:
@@ -74,23 +100,25 @@ class ThemeManager(QObject):
 
         pal = QPalette()
         is_light = theme == "light"
-        btn_bg = "#e8e8e8" if is_light else "#21262d"
-        highlight = "#0063b1" if is_light else "#1f6feb"
-        disabled_text = "#7a7a7a" if is_light else "#6e7681"
+        btn_bg = "#ffffff" if is_light else "#21262d"
+        highlight = "#0969da" if is_light else "#1f6feb"
+        disabled_text = "#8c98a8" if is_light else "#6e7681"
+        base_col = chr_p["surface"] if is_light else bg
+        alt_col = bg if is_light else chr_p["surface"]
 
         roles = (
             (QPalette.ColorRole.Window, bg),
             (QPalette.ColorRole.WindowText, chr_p["text"]),
-            (QPalette.ColorRole.Base, bg),
-            (QPalette.ColorRole.AlternateBase, chr_p["surface"]),
+            (QPalette.ColorRole.Base, base_col),
+            (QPalette.ColorRole.AlternateBase, alt_col),
             (QPalette.ColorRole.Text, chr_p["text"]),
             (QPalette.ColorRole.Button, btn_bg),
             (QPalette.ColorRole.ButtonText, chr_p["text"]),
-            (QPalette.ColorRole.BrightText, "#ffffff" if not is_light else "#000000"),
+            (QPalette.ColorRole.BrightText, "#ffffff" if not is_light else "#16202a"),
             (QPalette.ColorRole.Highlight, highlight),
             (QPalette.ColorRole.HighlightedText, "#ffffff"),
-            (QPalette.ColorRole.ToolTipBase, chr_p["surface"]),
-            (QPalette.ColorRole.ToolTipText, chr_p["text"]),
+            (QPalette.ColorRole.ToolTipBase, "#16202a" if is_light else chr_p["surface"]),
+            (QPalette.ColorRole.ToolTipText, "#f3f6fa" if is_light else chr_p["text"]),
             (QPalette.ColorRole.PlaceholderText, chr_p["text_muted"]),
             (QPalette.ColorRole.Link, sem_p["info"]),
             (QPalette.ColorRole.LinkVisited, sem_p["match"]),

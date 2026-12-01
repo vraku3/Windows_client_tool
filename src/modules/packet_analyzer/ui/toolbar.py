@@ -93,7 +93,9 @@ class PacketToolbar(QWidget):
     start_capture_requested = pyqtSignal()
     stop_capture_requested = pyqtSignal()
     open_file_requested = pyqtSignal()
-    export_requested = pyqtSignal(str)  # "pcapng" | "pcap" | "csv" | "json" | "text"
+    merge_file_requested = pyqtSignal()
+    export_requested = pyqtSignal(str)  # "pcapng" | "pcap" | "csv" | "json" | "text" | "html"
+    copy_summary_llm_requested = pyqtSignal()
     load_sample_requested = pyqtSignal(str)  # sample_id
     clear_requested = pyqtSignal()
     time_mode_changed = pyqtSignal(str)
@@ -134,6 +136,18 @@ class PacketToolbar(QWidget):
         self._bpf_input.setAccessibleName("BPF Capture Filter Input")
         row1.addWidget(self._bpf_input)
 
+        self._autostop_combo = QComboBox()
+        self._autostop_combo.addItem("Stop: Manual", (0, 100_000))
+        self._autostop_combo.addItem("Stop: 15s", (15, 100_000))
+        self._autostop_combo.addItem("Stop: 30s", (30, 100_000))
+        self._autostop_combo.addItem("Stop: 60s", (60, 100_000))
+        self._autostop_combo.addItem("Stop: 5 min", (300, 100_000))
+        self._autostop_combo.addItem("Stop: 5k pkts", (0, 5_000))
+        self._autostop_combo.addItem("Stop: 25k pkts", (0, 25_000))
+        self._autostop_combo.setToolTip("Automatically stop live capture after a duration or packet count")
+        self._autostop_combo.setAccessibleName("Auto-Stop Capture Limit")
+        row1.addWidget(self._autostop_combo)
+
         self._backend_pill = QLabel("Engine: Probing...")
         self._backend_pill.setObjectName("paMatchPill")
         self._backend_pill.setToolTip(
@@ -149,14 +163,21 @@ class PacketToolbar(QWidget):
         self._open_btn.clicked.connect(self.open_file_requested.emit)
         row1.addWidget(self._open_btn)
 
+        self._merge_btn = QPushButton("Merge")
+        self._merge_btn.setObjectName("compactBtn")
+        self._merge_btn.setToolTip("Merge another .pcap/.pcapng file chronologically into the current capture")
+        self._merge_btn.clicked.connect(self.merge_file_requested.emit)
+        row1.addWidget(self._merge_btn)
+
         self._export_btn = QToolButton()
         self._export_btn.setText("Export ▾")
         self._export_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._export_btn.setToolTip("Save displayed or all packets as PCAPNG, PCAP, CSV, JSON, or Plain Text (Ctrl+S)")
+        self._export_btn.setToolTip("Save displayed or all packets as PCAPNG, PCAP, CSV, JSON, Plain Text, or HTML Report (Ctrl+S)")
         exp_menu = QMenu(self._export_btn)
         for fmt, label, tip in (
             ("pcapng", "Save as PCAPNG (Wireshark native + comments)", "Save capture in PCAPNG format preserving packet comments and PktMon drop tags"),
             ("pcap", "Save as Classic PCAP", "Save capture in legacy libpcap format"),
+            ("html", "Export Interactive HTML Diagnostic Report", "Export a self-contained HTML report with KPIs, findings, top processes, and latencies"),
             ("csv", "Export Packet List as CSV", "Export packet summaries to a spreadsheet-friendly CSV file"),
             ("json", "Export Packet List as JSON", "Export packet summaries as structured JSON"),
             ("text", "Export Packet List as Plain Text", "Export formatted packet table as a text report"),
@@ -166,6 +187,17 @@ class PacketToolbar(QWidget):
             act.triggered.connect(lambda _c=False, f=fmt: self.export_requested.emit(f))
         self._export_btn.setMenu(exp_menu)
         row1.addWidget(self._export_btn)
+
+        self._llm_sum_btn = QPushButton("Summary → LLM")
+        self._llm_sum_btn.setObjectName("compactBtn")
+        self._llm_sum_btn.setToolTip("Copy a compact executive summary of the entire capture (findings, top processes, latencies) for an LLM")
+        self._llm_sum_btn.clicked.connect(self.copy_summary_llm_requested.emit)
+        row1.addWidget(self._llm_sum_btn)
+
+        self._anon_chk = QCheckBox("Anonymize LLM")
+        self._anon_chk.setChecked(False)
+        self._anon_chk.setToolTip("Mask private LAN IPs (192.168.x.x -> LAN_HOST_1), MAC suffixes, and Authorization/Cookie headers when copying for LLM")
+        row1.addWidget(self._anon_chk)
 
         self._sample_btn = QToolButton()
         self._sample_btn.setText("Load Example ▾")
@@ -226,6 +258,16 @@ class PacketToolbar(QWidget):
     def bpf_filter(self) -> str:
         return self._bpf_input.text().strip()
 
+    def auto_stop_limits(self) -> tuple[int, int]:
+        """Return `(max_seconds, max_packets)` selected in the Auto-Stop dropdown."""
+        data = self._autostop_combo.currentData()
+        if isinstance(data, tuple) and len(data) == 2:
+            return int(data[0]), int(data[1])
+        return 0, 100_000
+
+    def anonymize_llm(self) -> bool:
+        return self._anon_chk.isChecked()
+
     def set_backend_info(self, info: BackendInfo, elevated: bool) -> None:
         self._backend_pill.setText(f"Engine: {info.display_name}")
         self._backend_pill.setToolTip(
@@ -244,6 +286,7 @@ class PacketToolbar(QWidget):
         self._capturing = active
         self._iface_combo.setEnabled(not active)
         self._bpf_input.setEnabled(not active)
+        self._autostop_combo.setEnabled(not active)
         if active:
             self._capture_btn.setText("■ Stop Capture")
             self._capture_btn.setEnabled(True)

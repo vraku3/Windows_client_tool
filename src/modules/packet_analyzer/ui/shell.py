@@ -29,6 +29,7 @@ from modules.packet_analyzer.analysis.stats import (
     compute_endpoints,
     compute_flow_sequence,
     compute_io_buckets,
+    compute_packet_size_distribution,
     compute_process_stats,
     compute_protocol_hierarchy,
     compute_service_response_times,
@@ -45,11 +46,14 @@ from modules.packet_analyzer.dissect.tshark_bridge import (
 )
 from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
 from modules.packet_analyzer.export.exporters import (
+    anonymize_llm_text,
     export_csv,
+    export_html_report,
     export_json,
     export_pcap,
     export_pcapng,
     export_text,
+    format_capture_summary_for_llm,
     format_finding_for_llm,
     format_packet_for_llm,
     format_stream_for_llm,
@@ -220,7 +224,9 @@ class PacketAnalyzerShell(QWidget):
         self.toolbar.start_capture_requested.connect(self.start_live_capture)
         self.toolbar.stop_capture_requested.connect(self.stop_live_capture)
         self.toolbar.open_file_requested.connect(self.open_capture_dialog)
+        self.toolbar.merge_file_requested.connect(self.merge_capture_dialog)
         self.toolbar.export_requested.connect(self.export_dialog)
+        self.toolbar.copy_summary_llm_requested.connect(self._copy_capture_summary_for_llm)
         self.toolbar.load_sample_requested.connect(self.load_sample_trace)
         self.toolbar.clear_requested.connect(self.clear_all)
         self.toolbar.time_mode_changed.connect(self.packet_model.set_time_mode)
@@ -236,6 +242,8 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.toggle_time_ref_requested.connect(self._toggle_time_ref)
         self.packet_list.edit_comment_requested.connect(self._edit_comment)
         self.packet_list.copy_for_llm_requested.connect(self._copy_packet_for_llm)
+        self.packet_list.jump_error_requested.connect(self._jump_error)
+        self.packet_list.go_to_packet_requested.connect(self._go_to_packet_dialog)
 
         self.summary_banner.follow_stream_requested.connect(self._follow_stream)
         self.summary_banner.filter_conversation_requested.connect(self._apply_filter_and_show_packets)
@@ -334,6 +342,7 @@ class PacketAnalyzerShell(QWidget):
             compute_service_response_times(self.store),
             compute_flow_sequence(self.store),
             compute_process_stats(self.store),
+            compute_packet_size_distribution(self.store),
         )
         self.packet_model.refresh_colors()
 
@@ -506,26 +515,48 @@ class PacketAnalyzerShell(QWidget):
         if store_idx < 0 or store_idx >= len(self.store):
             return
         bundle = format_packet_for_llm(self.store, store_idx, findings=self._findings)
+        if self.toolbar.anonymize_llm():
+            bundle = anonymize_llm_text(bundle)
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
+        anon_tag = " [Anonymized]" if self.toolbar.anonymize_llm() else ""
         self._status_lbl.setText(
-            f"Copied Frame #{store_idx + 1} (Summary + Protocol Tree + Findings + Hex/ASCII) to clipboard for LLM."
+            f"Copied Frame #{store_idx + 1}{anon_tag} (~{len(bundle) // 4} tokens) to clipboard for LLM."
         )
 
     def _copy_finding_for_llm(self, finding: ExpertFinding) -> None:
         bundle = format_finding_for_llm(finding, self.store)
+        if self.toolbar.anonymize_llm():
+            bundle = anonymize_llm_text(bundle)
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
-        self._status_lbl.setText(f"Copied Finding '{finding.title}' to clipboard for LLM.")
+        self._status_lbl.setText(f"Copied Finding '{finding.title}' (~{len(bundle) // 4} tokens) to clipboard for LLM.")
 
     def _copy_stream_for_llm(self, stream) -> None:
         bundle = format_stream_for_llm(stream, self.store)
+        if self.toolbar.anonymize_llm():
+            bundle = anonymize_llm_text(bundle)
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
-        self._status_lbl.setText(f"Copied Stream #{stream.stream_id} ({stream.protocol}) to clipboard for LLM.")
+        self._status_lbl.setText(f"Copied Stream #{stream.stream_id} (~{len(bundle) // 4} tokens) to clipboard for LLM.")
+
+    def _copy_capture_summary_for_llm(self) -> None:
+        if len(self.store) == 0:
+            self._status_lbl.setText("Load or capture packets first before copying a capture summary.")
+            return
+        bundle = format_capture_summary_for_llm(
+            self.store, self._findings, anonymize=self.toolbar.anonymize_llm()
+        )
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        anon_tag = " [Anonymized]" if self.toolbar.anonymize_llm() else ""
+        self._status_lbl.setText(
+            f"Copied Full Capture Summary{anon_tag} (~{len(bundle) // 4} tokens) to clipboard for LLM."
+        )
 
     # ------------------------------------------------------------------
     # Sample Traces, Open, Export, Clear
@@ -554,6 +585,35 @@ class PacketAnalyzerShell(QWidget):
         if path:
             self._open_capture_path(path)
 
+    def merge_capture_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Merge Packet Capture Chronologically",
+            "",
+            "Packet Captures (*.pcapng *.pcap *.cap);;All Files (*.*)",
+        )
+        if not path:
+            return
+        try:
+            new_raws = list(read_capture_file(path))
+            existing = [
+                RawPacket(
+                    timestamp=self.store.timestamps[i],
+                    raw_bytes=self.store.raw_frames[i],
+                    orig_length=self.store.lengths[i],
+                    link_type=self.store.link_types[i],
+                    comment=self.store.comments.get(i, ""),
+                    drop_reason=self.store.drop_reasons.get(i, ""),
+                    process_pid=self.store.process_pids[i],
+                    process_name=self.store.process_names[i],
+                )
+                for i in range(len(self.store))
+            ]
+            merged = sorted(existing + new_raws, key=lambda r: r.timestamp)
+            self.load_raw_packets(merged, f"Merged + {Path(path).name}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Could Not Merge Capture", str(exc))
+
     def export_dialog(self, fmt: str) -> None:
         if len(self.store) == 0:
             self._status_lbl.setText("Nothing to export — load or capture packets first.")
@@ -561,6 +621,7 @@ class PacketAnalyzerShell(QWidget):
         ext_map = {
             "pcapng": ("capture.pcapng", "PCAPNG Capture (*.pcapng)"),
             "pcap": ("capture.pcap", "Classic PCAP (*.pcap)"),
+            "html": ("packet_report.html", "HTML Diagnostic Report (*.html)"),
             "csv": ("packets.csv", "CSV Spreadsheet (*.csv)"),
             "json": ("packets.json", "JSON Data (*.json)"),
             "text": ("packets.txt", "Text Report (*.txt)"),
@@ -571,6 +632,10 @@ class PacketAnalyzerShell(QWidget):
             return
         vis = [i for i in self.packet_model.visible_indices() if i not in self.store.ignored]
         try:
+            if fmt == "html":
+                export_html_report(path, self.store, self._findings)
+                self._status_lbl.setText(f"Exported HTML Diagnostic Report to {Path(path).name}.")
+                return
             fn = {
                 "pcapng": export_pcapng,
                 "pcap": export_pcap,
@@ -615,7 +680,13 @@ class PacketAnalyzerShell(QWidget):
         self.toolbar.set_capturing(True)
 
         backend = self.capture_manager.create_backend()
-        options = CaptureOptions(interface=iface, bpf_filter=self.toolbar.bpf_filter())
+        max_sec, max_pkts = self.toolbar.auto_stop_limits()
+        options = CaptureOptions(
+            interface=iface,
+            bpf_filter=self.toolbar.bpf_filter(),
+            max_seconds=max_sec,
+            max_packets=max_pkts,
+        )
 
         def _run(worker) -> str:
             def _on_batch(raws: list[RawPacket]) -> None:

@@ -150,6 +150,37 @@ KNOWN_DOH_SERVERS: dict[str, str] = {
     "208.67.220.220": "OpenDNS",
 }
 
+# Well-known public cloud / CDN / gaming IPv4 prefixes (zero network lookups)
+_KNOWN_CIDR_OWNERS: tuple[tuple[ipaddress.IPv4Network, str], ...] = tuple(
+    (ipaddress.ip_network(cidr), label)
+    for cidr, label in (
+        ("1.1.1.0/24", "Cloudflare"),
+        ("1.0.0.0/24", "Cloudflare"),
+        ("104.16.0.0/12", "Cloudflare CDN"),
+        ("162.158.0.0/15", "Cloudflare / Discord"),
+        ("172.64.0.0/13", "Cloudflare CDN"),
+        ("8.8.8.0/24", "Google"),
+        ("8.8.4.0/24", "Google"),
+        ("142.250.0.0/15", "Google / YouTube"),
+        ("172.217.0.0/16", "Google / YouTube"),
+        ("216.58.192.0/19", "Google / YouTube"),
+        ("23.192.0.0/11", "Akamai CDN"),
+        ("23.32.0.0/11", "Akamai CDN"),
+        ("104.64.0.0/10", "Akamai CDN"),
+        ("13.64.0.0/11", "Microsoft Azure"),
+        ("20.0.0.0/11", "Microsoft Azure"),
+        ("40.64.0.0/10", "Microsoft 365 / Azure"),
+        ("52.96.0.0/12", "Microsoft 365"),
+        ("151.101.0.0/16", "Fastly CDN"),
+        ("155.133.224.0/19", "Valve / Steam"),
+        ("162.254.192.0/21", "Valve / Steam"),
+        ("3.0.0.0/9", "Amazon AWS"),
+        ("18.128.0.0/9", "Amazon AWS"),
+        ("52.0.0.0/11", "Amazon AWS"),
+        ("54.64.0.0/11", "Amazon AWS"),
+    )
+)
+
 
 class NameResolver:
     """Learns IP -> hostname passively from DNS answers and TLS SNI (zero network traffic)."""
@@ -165,7 +196,18 @@ class NameResolver:
             self._ip_to_name[ip] = hostname
 
     def resolve_ip(self, ip: str) -> Optional[str]:
-        return self._ip_to_name.get(ip)
+        hit = self._ip_to_name.get(ip)
+        if hit is not None:
+            return hit
+        if ip and "." in ip and not ip.startswith(("10.", "192.168.", "127.", "169.254.")):
+            try:
+                addr = ipaddress.IPv4Address(ip)
+                for net, owner in _KNOWN_CIDR_OWNERS:
+                    if addr in net:
+                        return owner
+            except ValueError:
+                pass
+        return None
 
     def resolve_mac_vendor(self, mac: str) -> Optional[str]:
         if not mac or len(mac) < 8:

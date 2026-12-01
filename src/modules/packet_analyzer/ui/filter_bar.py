@@ -128,6 +128,7 @@ class SmartFilterBar(QWidget):
     def __init__(self, store: PacketStore, parent=None) -> None:
         super().__init__(parent)
         self._store = store
+        self._history: list[str] = []
         self._popup = _AutocompletePopup(self)
         self._popup.item_chosen.connect(self._insert_completion)
         self._validate_timer = QTimer(self)
@@ -190,6 +191,15 @@ class SmartFilterBar(QWidget):
         self._presets_btn.setMenu(menu)
         top.addWidget(self._presets_btn)
 
+        self._history_btn = QToolButton()
+        self._history_btn.setText("History ▾")
+        self._history_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._history_btn.setToolTip("Recall one of your last 15 applied display filters")
+        self._history_menu = QMenu(self._history_btn)
+        self._history_btn.setMenu(self._history_menu)
+        self._rebuild_history_menu()
+        top.addWidget(self._history_btn)
+
         self._match_pill = QLabel("0 / 0 packets")
         self._match_pill.setObjectName("paMatchPill")
         self._match_pill.setToolTip("Number of packets matching the current display filter out of total captured packets")
@@ -232,10 +242,33 @@ class SmartFilterBar(QWidget):
             pct = (shown / total) * 100.0
             self._match_pill.setText(f"{shown:,} / {total:,} ({pct:.1f}%)")
 
+    def _record_history(self, expr: str) -> None:
+        expr = expr.strip()
+        if not expr:
+            return
+        if expr in self._history:
+            self._history.remove(expr)
+        self._history.insert(0, expr)
+        self._history = self._history[:15]
+        self._rebuild_history_menu()
+
+    def _rebuild_history_menu(self) -> None:
+        self._history_menu.clear()
+        if not self._history:
+            empty = self._history_menu.addAction("(No recent filters yet)")
+            empty.setEnabled(False)
+            empty.setToolTip("Apply any display filter to populate history")
+            return
+        for expr in self._history:
+            act = self._history_menu.addAction(expr)
+            act.setToolTip(f"Re-apply filter: {expr}")
+            act.triggered.connect(lambda _c=False, e=expr: self.set_and_apply(e))
+
     def set_and_apply(self, expr: str) -> None:
         self._popup.hide()
         self._input.setText(expr)
         self._run_validation(show_popup=False)
+        self._record_history(expr)
         self.filter_applied.emit(expr.strip())
 
     def clear_filter(self) -> None:
@@ -306,6 +339,7 @@ class SmartFilterBar(QWidget):
         text = self._input.text().strip()
         res = validate_filter(text, len(text), store=self._store)
         if res.valid:
+            self._record_history(text)
             self.filter_applied.emit(text)
 
     def eventFilter(self, obj, event) -> bool:

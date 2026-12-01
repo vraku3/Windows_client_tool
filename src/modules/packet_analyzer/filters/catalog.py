@@ -124,6 +124,8 @@ FILTER_FIELDS: tuple[FieldMeta, ...] = (
     FieldMeta("tcp.analysis.duplicate_ack", "bool", "TCP Analysis", "Receiver repeatedly ACKed the same byte (missing packet signal)", _BOOL_OPS, ("tcp.analysis.duplicate_ack",)),
     FieldMeta("tcp.analysis.out_of_order", "bool", "TCP Analysis", "TCP segment arrived out of sequence", _BOOL_OPS, ("tcp.analysis.out_of_order",)),
     FieldMeta("tcp.analysis.zero_window", "bool", "TCP Analysis", "Receiver advertised a 0-byte buffer (app/PC stalled)", _BOOL_OPS, ("tcp.analysis.zero_window",)),
+    FieldMeta("tcp.analysis.initial_rtt", "float", "TCP Analysis", "Measured TCP 3-way handshake round-trip latency in seconds", _FLOAT_OPS, ("tcp.analysis.initial_rtt > 0.1",)),
+    FieldMeta("tcp.analysis.keep_alive", "bool", "TCP Analysis", "TCP Keep-Alive probe maintaining an idle connection", _BOOL_OPS, ("tcp.analysis.keep_alive",)),
     FieldMeta("expert.severity", "str", "Expert", "Highest automated finding level (error, warning, note, chat)", _STR_OPS, ('expert.severity == "error"',)),
     FieldMeta("pktmon.drop", "bool", "Windows", "Packet was dropped inside the Windows network stack / Firewall (PktMon)", _BOOL_OPS, ("pktmon.drop",)),
     FieldMeta("process.name", "str", "Windows", "Windows executable owning this packet's socket (e.g. chrome.exe)", _STR_OPS, ('process.name contains "chrome"',)),
@@ -161,6 +163,9 @@ SHORTCUT_MACROS: tuple[ShortcutMacro, ...] = (
     ShortcutMacro("multicast", "ip.is_multicast == 1", "LAN multicast traffic (mDNS, SSDP, LLMNR)", "Network", "multicast"),
     ShortcutMacro("unencrypted", "http || dns", "Cleartext protocols where payloads are readable", "Security", "unencrypted"),
     ShortcutMacro("drops", "pktmon.drop", "Packets dropped by Windows Firewall / WFP (PktMon)", "Windows", "drops"),
+    ShortcutMacro("keepalive", "tcp.analysis.keep_alive", "TCP Keep-Alive probes keeping idle connections alive", "TCP", "keepalive"),
+    ShortcutMacro("tiny", "frame.len < 64", "Tiny packets under 64 bytes (pure ACKs, Keep-Alives, ARP)", "Quick", "tiny"),
+    ShortcutMacro("jumbo", "frame.len > 1400", "Large/MTU-sized packets over 1400 bytes (bulk downloads, video, TSO)", "Quick", "jumbo"),
 )
 
 SHORTCUT_MAP: dict[str, ShortcutMacro] = {s.name: s for s in SHORTCUT_MACROS}

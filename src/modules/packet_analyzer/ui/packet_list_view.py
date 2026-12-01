@@ -17,12 +17,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from modules.packet_analyzer.export.exporters import (
+    format_bytes_as_base64,
+    format_bytes_as_c_array,
+    format_bytes_as_python,
+)
 from modules.packet_analyzer.store.packet_store import PacketStore
 from modules.packet_analyzer.ui.packet_model import PacketTableModel
 
 
 class PacketListContainer(QWidget):
-    """Wraps the virtualized Packet TableView and an optional Wireshark-style Find Bar."""
+    """Wraps the virtualized Packet TableView, Quick Navigation strip, and Find Bar."""
 
     packet_selected = pyqtSignal(int)  # store_idx (-1 if none)
     follow_stream_requested = pyqtSignal(int)
@@ -32,6 +37,8 @@ class PacketListContainer(QWidget):
     toggle_time_ref_requested = pyqtSignal(int)
     edit_comment_requested = pyqtSignal(int)
     copy_for_llm_requested = pyqtSignal(int)
+    jump_error_requested = pyqtSignal(int)  # +1 or -1
+    go_to_packet_requested = pyqtSignal()
 
     def __init__(self, store: PacketStore, model: PacketTableModel, parent=None) -> None:
         super().__init__(parent)
@@ -41,6 +48,26 @@ class PacketListContainer(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+
+        # Quick Navigation Strip (1-click First/Last/Prev Error/Next Error/Go To/Find)
+        nav = QHBoxLayout()
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(4)
+        for text, tip, cb in (
+            ("⏮ First", "Jump to the first visible packet", self._jump_first),
+            ("⏭ Last", "Jump to the last visible packet", self._jump_last),
+            ("◀ Prev Error", "Jump to previous error or warning packet (Shift+F8)", lambda: self.jump_error_requested.emit(-1)),
+            ("Next Error ▶", "Jump to next error or warning packet (F8)", lambda: self.jump_error_requested.emit(1)),
+            ("Go To #", "Jump to a specific frame number (Ctrl+G)", self.go_to_packet_requested.emit),
+            ("🔍 Find", "Search packets by text or hex bytes (Ctrl+F)", self.show_find_bar),
+        ):
+            b = QPushButton(text)
+            b.setObjectName("compactBtn")
+            b.setToolTip(tip)
+            b.clicked.connect(cb)
+            nav.addWidget(b)
+        nav.addStretch(1)
+        layout.addLayout(nav)
 
         # Hidden-by-default Find Packet bar (Ctrl+F)
         self._find_bar = QWidget(self)
@@ -134,6 +161,17 @@ class PacketListContainer(QWidget):
         self._find_bar.setVisible(True)
         self._find_input.setFocus()
         self._find_input.selectAll()
+
+    def _jump_first(self) -> None:
+        if self._model.rowCount() > 0:
+            self.table.selectRow(0)
+            self.table.scrollToTop()
+
+    def _jump_last(self) -> None:
+        n = self._model.rowCount()
+        if n > 0:
+            self.table.selectRow(n - 1)
+            self.table.scrollToBottom()
 
     def hide_find_bar(self) -> None:
         self._find_bar.setVisible(False)
@@ -247,10 +285,20 @@ class PacketListContainer(QWidget):
         act_copy_llm.setToolTip(
             "Copy the full packet (summary, plain-English explanation, all protocol fields, findings, and Hex/ASCII dump) formatted for an LLM"
         )
+        bytes_menu = menu.addMenu("Copy Raw Bytes As...")
+        act_hex = bytes_menu.addAction("Hex String")
+        act_hex.setToolTip("Copy raw packet bytes as a space-separated hex string")
+        act_py = bytes_menu.addAction("Python bytes (b\"...\")")
+        act_py.setToolTip("Copy raw packet bytes as a Python bytes literal")
+        act_c = bytes_menu.addAction("C Byte Array")
+        act_c.setToolTip("Copy raw packet bytes as a C unsigned char array")
+        act_b64 = bytes_menu.addAction("Base64")
+        act_b64.setToolTip("Copy raw packet bytes encoded as Base64")
 
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen is None:
             return
+        raw = self._store.raw_frames[s_idx]
         if chosen == act_follow and sid >= 0:
             self.follow_stream_requested.emit(sid)
         elif chosen == act_src:
@@ -271,6 +319,22 @@ class PacketListContainer(QWidget):
             self.edit_comment_requested.emit(s_idx)
         elif chosen == act_copy_llm:
             self.copy_for_llm_requested.emit(s_idx)
+        elif chosen == act_hex:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(" ".join(f"{b:02x}" for b in raw))
+        elif chosen == act_py:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(format_bytes_as_python(raw))
+        elif chosen == act_c:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(format_bytes_as_c_array(raw))
+        elif chosen == act_b64:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(format_bytes_as_base64(raw))
         elif chosen == act_copy:
             cb = QApplication.clipboard()
             if cb is not None:

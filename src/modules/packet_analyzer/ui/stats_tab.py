@@ -17,6 +17,7 @@ from modules.packet_analyzer.analysis.stats import (
     EndpointRow,
     FlowStep,
     IoBucket,
+    PacketSizeBucket,
     ProcessStatRow,
     ProtocolStatRow,
     ServiceResponseRow,
@@ -237,6 +238,19 @@ class StatisticsTab(QWidget):
             "Windows processes ranked by network bandwidth (double-click any row to filter Packets by that process)",
         )
 
+        self._size_tbl = _make_table(
+            [
+                ("Size Range", "Wire packet length bucket"),
+                ("Packets", "Number of packets in this size range"),
+                ("% Packets", "Share of total packets"),
+                ("Min (B)", "Smallest packet in this bucket"),
+                ("Avg (B)", "Average packet size in this bucket"),
+                ("Max (B)", "Largest packet in this bucket"),
+            ],
+            "Packet Size Distribution Table",
+            "Wireshark-style Packet Lengths distribution (spot small ACK floods vs full-MTU bulk transfers)",
+        )
+
         # Wire double-click -> instant filter / jump in Packets tab
         self._proto_tbl.cellDoubleClicked.connect(self._on_proto_dblclick)
         self._conv_tbl.cellDoubleClicked.connect(self._on_conv_dblclick)
@@ -249,6 +263,7 @@ class StatisticsTab(QWidget):
             (self._conv_tbl, "Conversations", "Endpoint-to-endpoint traffic breakdown (double-click to filter stream)"),
             (self._ep_tbl, "Endpoints", "Unique IP/MAC hosts with resolved hostnames and OUI vendors (double-click to filter)"),
             (self._proc_tbl, "By Process", "Windows apps ranked by network usage and errors (double-click to filter)"),
+            (self._size_tbl, "Packet Lengths", "Packet size distribution across standard MTU buckets"),
             (self._srt_tbl, "Service Response Time", "DNS, HTTP, and SMB2 min/avg/p95/max latency in ms"),
             (self._flow_tbl, "Flow Sequence", "Step-by-step packet sequence diagram (double-click to jump to frame)"),
         ):
@@ -302,6 +317,7 @@ class StatisticsTab(QWidget):
         srt: list[ServiceResponseRow],
         flow: list[FlowStep],
         processes: list[ProcessStatRow] | None = None,
+        sizes: list[PacketSizeBucket] | None = None,
     ) -> None:
         self._conv_rows = conversations
         self._io_graph.set_buckets(buckets)
@@ -350,3 +366,10 @@ class StatisticsTab(QWidget):
             )
             for c, v in enumerate(vals):
                 self._proc_tbl.setItem(r, c, QTableWidgetItem(v))
+
+        size_list = sizes or []
+        self._size_tbl.setRowCount(len(size_list))
+        for r, sz in enumerate(size_list):
+            vals = (sz.label, str(sz.packets), f"{sz.pct_packets:.1f}%", str(sz.min_len), f"{sz.avg_len:.1f}", str(sz.max_len))
+            for c, v in enumerate(vals):
+                self._size_tbl.setItem(r, c, QTableWidgetItem(v))

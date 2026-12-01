@@ -282,3 +282,50 @@ def test_icmp_embedded_packet_dedup_process_stats_and_llm_helpers():
     streams = build_streams(store)
     s_md = format_stream_for_llm(streams[0], store)
     assert "## Reassembled Conversation Turns" in s_md
+
+
+def test_mega_upgrade_pack_cdn_owners_anonymize_html_report_and_size_buckets(tmp_path):
+    from modules.packet_analyzer.analysis.stats import compute_packet_size_distribution
+    from modules.packet_analyzer.export.exporters import (
+        anonymize_llm_text,
+        export_html_report,
+        format_bytes_as_base64,
+        format_bytes_as_c_array,
+        format_bytes_as_python,
+        format_capture_summary_for_llm,
+    )
+    from modules.packet_analyzer.store.resolvers import NameResolver
+
+    # 1. Known CDN / Cloud IP owner tagging
+    res = NameResolver()
+    assert res.resolve_ip("142.251.155.119") == "Google / YouTube"
+    assert res.resolve_ip("23.212.59.154") == "Akamai CDN"
+    assert res.resolve_ip("104.18.22.10") == "Cloudflare CDN"
+
+    # 2. Privacy scrub / anonymize for LLM
+    raw_txt = "192.168.3.84 -> 192.168.3.149 MAC 9c:6b:00:95:79:e7\nAuthorization: Basic secret123"
+    scrubbed = anonymize_llm_text(raw_txt)
+    assert "192.168.3.84" not in scrubbed
+    assert "LAN_HOST_1" in scrubbed
+    assert "9c:6b:00:XX:XX:XX" in scrubbed
+    assert "secret123" not in scrubbed
+
+    # 3. Full Capture Summary for LLM + HTML Report + Packet Size Distribution + Dev Copy formats
+    store, findings = _load_sample("all_in_one")
+    summary = format_capture_summary_for_llm(store, findings, anonymize=True)
+    assert "## Top Windows Processes by Bandwidth" in summary
+    assert "192.168.1.10" not in summary
+
+    html_p = tmp_path / "report.html"
+    export_html_report(html_p, store, findings)
+    html_txt = html_p.read_text(encoding="utf-8")
+    assert "Packet Analyzer Diagnostic Report" in html_txt
+    assert "Packet Size Distribution" in html_txt
+
+    buckets = compute_packet_size_distribution(store)
+    assert sum(b.packets for b in buckets) == len(store)
+
+    sample_b = b"\xde\xad\xbe\xef"
+    assert "\\xde\\xad" in format_bytes_as_python(sample_b)
+    assert "0xde, 0xad" in format_bytes_as_c_array(sample_b)
+    assert format_bytes_as_base64(sample_b) == "3q2+7w=="

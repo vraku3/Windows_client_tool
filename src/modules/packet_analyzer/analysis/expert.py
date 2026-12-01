@@ -85,6 +85,7 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
     tcp_last_seg: dict[tuple[int, str, int], tuple[int, int, float]] = {}  # (seq, plen, ts)
     tcp_last_ack: dict[tuple[int, str, int], tuple[int, int]] = {}  # (ack_num, repeat_count)
     tcp_syn_seen: dict[tuple[int, str, int], list[int]] = defaultdict(list)
+    tcp_syn_ts: dict[int, float] = {}
     tcp_synack_seen: set[int] = set()
 
     # DNS query tracker: (txid, qname) -> (idx, ts)
@@ -144,8 +145,12 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
 
             if (flags & TCP_SYN) and not (flags & TCP_ACK):
                 tcp_syn_seen[dir_key].append(frame_no)
+                tcp_syn_ts.setdefault(sid, ts)
             elif (flags & TCP_SYN) and (flags & TCP_ACK):
                 tcp_synack_seen.add(sid)
+                if sid in tcp_syn_ts:
+                    irtt = max(0.0, ts - tcp_syn_ts[sid])
+                    store.set_app_meta_value(i, "tcp.analysis.initial_rtt", irtt)
 
             # Zero window (non-SYN/RST)
             if win == 0 and not (flags & (TCP_SYN | TCP_RST)):
@@ -170,6 +175,11 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
                     and abs(ts - prev_seg[2]) < 0.001
                 )
                 tcp_last_seg[dir_key] = (seq, plen, ts)
+
+                if is_keepalive:
+                    store.set_app_meta_value(i, "tcp.analysis.keep_alive", True)
+                    if "[TCP Keep-Alive]" not in store.infos[i]:
+                        store.infos[i] = f"[TCP Keep-Alive] {store.infos[i]}"
 
                 if not is_keepalive and not is_stack_dup:
                     prev_max = tcp_max_seq.get(dir_key)

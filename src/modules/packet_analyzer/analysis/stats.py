@@ -89,6 +89,16 @@ class ProcessStatRow:
     errors: int
 
 
+@dataclass(frozen=True, slots=True)
+class PacketSizeBucket:
+    label: str
+    packets: int
+    pct_packets: float
+    min_len: int
+    avg_len: float
+    max_len: int
+
+
 def compute_protocol_hierarchy(store: PacketStore) -> list[ProtocolStatRow]:
     n = len(store)
     if n == 0:
@@ -329,3 +339,38 @@ def compute_process_stats(store: PacketStore) -> list[ProcessStatRow]:
     ]
     rows.sort(key=lambda r: (-r.bytes, -r.packets, r.process_name))
     return rows
+
+
+_SIZE_BUCKETS: tuple[tuple[str, int, int], ...] = (
+    ("0 - 63 B (Tiny / ACKs)", 0, 63),
+    ("64 - 127 B (Small / DNS)", 64, 127),
+    ("128 - 255 B", 128, 255),
+    ("256 - 511 B", 256, 511),
+    ("512 - 1023 B", 512, 1023),
+    ("1024 - 1518 B (Full MTU)", 1024, 1518),
+    ("> 1518 B (Jumbo / TSO)", 1519, 10**9),
+)
+
+
+def compute_packet_size_distribution(store: PacketStore) -> list[PacketSizeBucket]:
+    """Wireshark-style Packet Lengths distribution across standard size buckets."""
+    n = len(store)
+    if n == 0:
+        return []
+    out: list[PacketSizeBucket] = []
+    for label, lo, hi in _SIZE_BUCKETS:
+        vals = [ln for ln in store.lengths if lo <= ln <= hi]
+        if vals:
+            out.append(
+                PacketSizeBucket(
+                    label=label,
+                    packets=len(vals),
+                    pct_packets=(len(vals) / n) * 100.0,
+                    min_len=min(vals),
+                    avg_len=sum(vals) / len(vals),
+                    max_len=max(vals),
+                )
+            )
+        else:
+            out.append(PacketSizeBucket(label=label, packets=0, pct_packets=0.0, min_len=0, avg_len=0.0, max_len=0))
+    return out

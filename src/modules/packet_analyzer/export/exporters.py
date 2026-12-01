@@ -1,12 +1,22 @@
 """Exporters: PCAPNG (with comments), PCAP, CSV, JSON, Text Summary, Stream, and HTTP Objects."""
 from __future__ import annotations
 
+import base64
 import csv
 from datetime import datetime
+import html
 import json
 from pathlib import Path
+import re
 from typing import Iterable, Optional
 
+from modules.packet_analyzer.analysis.stats import (
+    compute_conversations,
+    compute_packet_size_distribution,
+    compute_process_stats,
+    compute_protocol_hierarchy,
+    compute_service_response_times,
+)
 from modules.packet_analyzer.analysis.streams import format_hex_dump
 from modules.packet_analyzer.capture.base import RawPacket
 from modules.packet_analyzer.capture.pcap_io import write_pcap_file, write_pcapng_file
@@ -377,3 +387,192 @@ def format_stream_for_llm(stream: StreamData, store: Optional[PacketStore] = Non
         "Please analyze this network stream, explain what the client and server are doing, highlight any errors/latency/security issues, and advise what to check or fix.",
     ])
     return "\n".join(lines)
+
+
+def anonymize_llm_text(text: str) -> str:
+    """Mask private LAN IPv4 addresses, MAC addresses, and Authorization/Cookie headers for privacy."""
+    ip_map: dict[str, str] = {}
+
+    def _sub_ip(m: re.Match) -> str:
+        ip = m.group(0)
+        if ip not in ip_map:
+            ip_map[ip] = f"LAN_HOST_{len(ip_map) + 1}"
+        return ip_map[ip]
+
+    # Mask RFC1918 private IPv4s (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+    text = re.sub(
+        r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b",
+        _sub_ip,
+        text,
+    )
+    # Mask MAC addresses (preserve 3-byte OUI vendor prefix, redact device suffix)
+    text = re.sub(
+        r"\b([0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}):[0-9a-fA-F]{2}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\b",
+        r"\1:XX:XX:XX",
+        text,
+    )
+    # Redact HTTP Authorization & Cookie values
+    text = re.sub(r"(?i)(Authorization\s*:\s*)([^\r\n]+)", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)(Cookie\s*:\s*)([^\r\n]+)", r"\1[REDACTED]", text)
+    return text
+
+
+def format_capture_summary_for_llm(
+    store: PacketStore,
+    findings: list[ExpertFinding],
+    anonymize: bool = False,
+) -> str:
+    """Produce a compact executive Markdown digest of the entire capture for LLM triage."""
+    n = len(store)
+    total_bytes = sum(store.lengths)
+    dur = (store.timestamps[-1] - store.first_timestamp) if n >= 2 else 0.0
+    errs = sum(1 for f in findings if f.severity == "error")
+    warns = sum(1 for f in findings if f.severity == "warning")
+
+    lines = [
+        "# Full Windows Capture Executive Summary (For LLM Analysis)",
+        "",
+        "## Overview",
+        f"- **Total Packets**: `{n:,}` | **Total Bytes**: `{total_bytes:,}` ({total_bytes / 1024.0:.1f} KB) | **Duration**: `{dur:.2f}s`",
+        f"- **Automated Findings**: `{errs}` Errors, `{warns}` Warnings, `{len(findings)}` Total",
+    ]
+
+    if findings:
+        lines.extend(["", "## Detected Findings (Top 15)"])
+        for f in findings[:15]:
+            lines.append(
+                f"- **[{f.severity.upper()} | {f.category}] {f.title}** ({len(f.packet_numbers)} frames, filter `{f.filter_expr}`): {f.what_happened}"
+            )
+
+    procs = compute_process_stats(store)
+    if procs:
+        lines.extend(["", "## Top Windows Processes by Bandwidth"])
+        for p in procs[:10]:
+            lines.append(
+                f"- `{p.process_name}` (PID {p.pids}): `{p.packets:,}` pkts, `{p.bytes:,}` B ({p.pct_bytes:.1f}%), `{p.streams}` streams, `{p.errors}` errors"
+            )
+
+    protos = compute_protocol_hierarchy(store)
+    if protos:
+        lines.extend(["", "## Protocol Breakdown"])
+        for pr in protos[:10]:
+            lines.append(f"- `{pr.protocol}`: `{pr.packets:,}` pkts ({pr.pct_packets:.1f}%), `{pr.bytes:,}` B ({pr.pct_bytes:.1f}%)")
+
+    srt = compute_service_response_times(store)
+    if srt:
+        lines.extend(["", "## Service Response Times (Latency)"])
+        for s in srt:
+            lines.append(f"- **{s.service}**: {s.count} samples — min `{s.min_ms:.1f}ms`, avg `{s.avg_ms:.1f}ms`, p95 `{s.p95_ms:.1f}ms`, max `{s.max_ms:.1f}ms`")
+
+    convs = compute_conversations(store)
+    if convs:
+        lines.extend(["", "## Top Conversations"])
+        for cv in convs[:8]:
+            ep_a = f"{cv.addr_a}:{cv.port_a}" if cv.port_a >= 0 else cv.addr_a
+            ep_b = f"{cv.addr_b}:{cv.port_b}" if cv.port_b >= 0 else cv.addr_b
+            proc = f" [{cv.process_name}]" if cv.process_name else ""
+            lines.append(f"- `{ep_a}` <-> `{ep_b}` ({cv.protocol}{proc}): `{cv.packets}` pkts, `{cv.bytes:,}` B, `{cv.duration_s:.2f}s`")
+
+    lines.extend([
+        "",
+        "Please review this Windows PC network capture summary, tell me what looks normal vs concerning, and prioritize any troubleshooting steps.",
+    ])
+    out = "\n".join(lines)
+    return anonymize_llm_text(out) if anonymize else out
+
+
+def export_html_report(path: str | Path, store: PacketStore, findings: list[ExpertFinding]) -> None:
+    """Export a standalone, self-contained HTML diagnostic report."""
+    n = len(store)
+    total_bytes = sum(store.lengths)
+    dur = (store.timestamps[-1] - store.first_timestamp) if n >= 2 else 0.0
+    errs = sum(1 for f in findings if f.severity == "error")
+    warns = sum(1 for f in findings if f.severity == "warning")
+
+    protos = compute_protocol_hierarchy(store)
+    procs = compute_process_stats(store)
+    sizes = compute_packet_size_distribution(store)
+    srt = compute_service_response_times(store)
+
+    def _rows(items: list[tuple]) -> str:
+        return "".join(
+            "<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>"
+            for row in items
+        )
+
+    findings_html = "".join(
+        f"<div class='card sev-{html.escape(f.severity)}'>"
+        f"<h3>[{html.escape(f.severity.upper())} | {html.escape(f.category)}] {html.escape(f.title)}</h3>"
+        f"<p><b>What happened:</b> {html.escape(f.what_happened)}</p>"
+        f"<p><b>Why it matters:</b> {html.escape(f.why_it_matters)}</p>"
+        f"<p><b>How to fix:</b> {html.escape(f.how_to_fix)}</p>"
+        f"<p class='muted'>Filter: <code>{html.escape(f.filter_expr)}</code> | Frames: {len(f.packet_numbers)}</p>"
+        f"</div>"
+        for f in findings
+    ) or "<p class='muted'>No findings detected.</p>"
+
+    doc = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>WinClientTool Packet Analyzer Report</title>
+<style>
+body {{ font-family: Segoe UI, system-ui, sans-serif; background:#0d1117; color:#e6edf3; margin:24px; line-height:1.5; }}
+h1, h2 {{ color:#58a6ff; }}
+.kpis {{ display:flex; gap:14px; flex-wrap:wrap; margin:16px 0; }}
+.kpi {{ background:#161b22; border:1px solid #30363d; border-radius:8px; padding:12px 18px; min-width:160px; }}
+.kpi .val {{ font-size:22px; font-weight:700; }}
+.card {{ background:#161b22; border:1px solid #30363d; border-left:4px solid #58a6ff; border-radius:8px; padding:12px 16px; margin:10px 0; }}
+.sev-error {{ border-left-color:#f85149; }}
+.sev-warning {{ border-left-color:#e3b341; }}
+.muted {{ color:#9ea7b3; font-size:12px; }}
+table {{ border-collapse:collapse; width:100%; background:#161b22; margin:10px 0 22px; }}
+th, td {{ border:1px solid #30363d; padding:7px 10px; text-align:left; font-size:13px; }}
+th {{ background:#1f242c; color:#e6edf3; }}
+code {{ background:#21262d; padding:2px 5px; border-radius:4px; }}
+</style></head><body>
+<h1>WinClientTool — Packet Analyzer Diagnostic Report</h1>
+<p class="muted">Generated {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+<div class="kpis">
+  <div class="kpi"><div class="muted">Packets</div><div class="val">{n:,}</div></div>
+  <div class="kpi"><div class="muted">Volume</div><div class="val">{total_bytes / 1024.0:.1f} KB</div></div>
+  <div class="kpi"><div class="muted">Duration</div><div class="val">{dur:.2f}s</div></div>
+  <div class="kpi"><div class="muted">Errors</div><div class="val" style="color:#f85149;">{errs}</div></div>
+  <div class="kpi"><div class="muted">Warnings</div><div class="val" style="color:#e3b341;">{warns}</div></div>
+</div>
+<h2>Automated Findings ({len(findings)})</h2>
+{findings_html}
+<h2>Top Windows Processes</h2>
+<table><tr><th>Process</th><th>PIDs</th><th>Packets</th><th>Bytes</th><th>% Bytes</th><th>Streams</th><th>Errors</th></tr>
+{_rows([(p.process_name, p.pids, p.packets, f"{p.bytes:,}", f"{p.pct_bytes:.1f}%", p.streams, p.errors) for p in procs[:20]])}
+</table>
+<h2>Protocol Breakdown</h2>
+<table><tr><th>Protocol</th><th>Packets</th><th>% Packets</th><th>Bytes</th><th>% Bytes</th></tr>
+{_rows([(p.protocol, p.packets, f"{p.pct_packets:.1f}%", f"{p.bytes:,}", f"{p.pct_bytes:.1f}%") for p in protos])}
+</table>
+<h2>Packet Size Distribution</h2>
+<table><tr><th>Size Range</th><th>Packets</th><th>%</th><th>Min</th><th>Avg</th><th>Max</th></tr>
+{_rows([(s.label, s.packets, f"{s.pct_packets:.1f}%", s.min_len, f"{s.avg_len:.1f}", s.max_len) for s in sizes])}
+</table>
+<h2>Service Response Times</h2>
+<table><tr><th>Service</th><th>Samples</th><th>Min (ms)</th><th>Avg (ms)</th><th>P95 (ms)</th><th>Max (ms)</th></tr>
+{_rows([(s.service, s.count, f"{s.min_ms:.1f}", f"{s.avg_ms:.1f}", f"{s.p95_ms:.1f}", f"{s.max_ms:.1f}") for s in srt])}
+</table>
+</body></html>"""
+    Path(path).write_text(doc, encoding="utf-8")
+
+
+def format_bytes_as_python(raw: bytes) -> str:
+    return "payload = (\n" + "\n".join(
+        f'    b"{"".join(f"\\x{b:02x}" for b in raw[i : i + 16])}"' for i in range(0, len(raw), 16)
+    ) + "\n)"
+
+
+def format_bytes_as_c_array(raw: bytes) -> str:
+    rows = [
+        "    " + ", ".join(f"0x{b:02x}" for b in raw[i : i + 12])
+        for i in range(0, len(raw), 12)
+    ]
+    return f"const unsigned char packet[{len(raw)}] = {{\n" + ",\n".join(rows) + "\n};"
+
+
+def format_bytes_as_base64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")

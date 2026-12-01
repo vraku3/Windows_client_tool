@@ -223,3 +223,28 @@ def test_format_packet_for_llm_includes_summary_layers_findings_and_hex():
     assert "## Decoded Protocol Layers & Fields" in md
     assert "## Raw Packet Bytes (Hex + ASCII)" in md
     assert "0000  " in md
+
+
+def test_tcp_keepalive_and_pktmon_microsecond_duplicates_not_flagged_as_retrans():
+    from modules.packet_analyzer.capture.base import RawPacket
+    from modules.packet_analyzer.examples.generator import _tcp
+    from modules.packet_analyzer.store.models import TCP_ACK, TCP_PSH
+
+    store = PacketStore()
+    t0 = 1733000000.0
+    # 1. TCP Keep-Alive pair (1-byte 0x00, [ACK] only, 45s apart) + 3us PktMon duplicate
+    ka_frame = _tcp("192.168.3.84", "23.212.59.154", 58631, 443, TCP_ACK, seq=1481264337, ack=146264063, win=253, payload=b"\x00")
+    # 2. Normal PSH+ACK data frame logged twice 5us apart by PktMon stack layers
+    data_frame = _tcp("192.168.3.84", "23.212.59.154", 58632, 443, TCP_PSH | TCP_ACK, seq=5000, ack=100, payload=b"HELLO_WORLD")
+    raws = [
+        RawPacket(t0, ka_frame, len(ka_frame), 1),
+        RawPacket(t0 + 0.000003, ka_frame, len(ka_frame), 1),
+        RawPacket(t0 + 45.001, ka_frame, len(ka_frame), 1),
+        RawPacket(t0 + 1.0, data_frame, len(data_frame), 1),
+        RawPacket(t0 + 1.000005, data_frame, len(data_frame), 1),
+    ]
+    store.append_batch([fast_dissect(r) for r in raws])
+    findings = analyze_store(store)
+    ids = {f.finding_id for f in findings}
+    assert "tcp.retrans" not in ids
+    assert "tcp.fast_retrans" not in ids

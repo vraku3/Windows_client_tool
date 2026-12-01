@@ -17,6 +17,8 @@ from modules.packet_analyzer.store.models import (
     EXPERT_MASK_ZERO_WINDOW,
     ExpertFinding,
     TCP_ACK,
+    TCP_FIN,
+    TCP_PSH,
     TCP_RST,
     TCP_SYN,
 )
@@ -77,9 +79,10 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
     pktmon_reasons: set[str] = set()
 
     # Tracking state
-    # TCP per (stream_id, src, src_port): highest_seq_end, seen_seqs, last_ack, dup_ack_count
+    # TCP per (stream_id, src, src_port): highest_seq_end, seen_seqs, last_seg, last_ack
     tcp_max_seq: dict[tuple[int, str, int], int] = {}
     tcp_seen_seq: dict[tuple[int, str, int], set[int]] = defaultdict(set)
+    tcp_last_seg: dict[tuple[int, str, int], tuple[int, int, float]] = {}  # (seq, plen, ts)
     tcp_last_ack: dict[tuple[int, str, int], tuple[int, int]] = {}  # (ack_num, repeat_count)
     tcp_syn_seen: dict[tuple[int, str, int], list[int]] = defaultdict(list)
     tcp_synack_seen: set[int] = set()
@@ -151,26 +154,44 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
 
             # Retransmission & Out-of-order on segments carrying payload
             if plen > 0 and not (flags & TCP_SYN):
-                prev_max = tcp_max_seq.get(dir_key)
-                if seq in tcp_seen_seq[dir_key]:
-                    # Check if reverse direction had >= 3 dup ACKs -> Fast Retransmission
-                    rev_key = (sid, dst, dp)
-                    rev_ack = tcp_last_ack.get(rev_key, (0, 0))
-                    if rev_ack[1] >= 3 and rev_ack[0] == seq:
-                        tcp_fast_retrans.append(frame_no)
-                        store.set_expert_mask(
-                            i, EXPERT_MASK_ERROR | EXPERT_MASK_RETRANS | EXPERT_MASK_FAST_RETRANS
-                        )
-                    else:
-                        tcp_retrans.append(frame_no)
-                        store.set_expert_mask(i, EXPERT_MASK_ERROR | EXPERT_MASK_RETRANS)
-                elif prev_max is not None and seq < prev_max:
-                    tcp_ooo.append(frame_no)
-                    store.set_expert_mask(i, EXPERT_MASK_WARNING | EXPERT_MASK_OUT_OF_ORDER)
-                tcp_seen_seq[dir_key].add(seq)
-                end_seq = seq + plen
-                if prev_max is None or end_seq > prev_max:
-                    tcp_max_seq[dir_key] = end_seq
+                # 1. Detect Wireshark-style TCP Keep-Alive: [ACK] only (no PSH/FIN/RST), 1-byte 0x00 payload
+                is_keepalive = (
+                    plen == 1
+                    and (flags & TCP_ACK)
+                    and not (flags & (TCP_PSH | TCP_FIN | TCP_RST))
+                    and store.raw_frames[i].endswith(b"\x00")
+                )
+                # 2. Suppress PktMon intra-stack duplicate captures (< 1 ms apart, identical seq & len)
+                prev_seg = tcp_last_seg.get(dir_key)
+                is_stack_dup = (
+                    prev_seg is not None
+                    and prev_seg[0] == seq
+                    and prev_seg[1] == plen
+                    and abs(ts - prev_seg[2]) < 0.001
+                )
+                tcp_last_seg[dir_key] = (seq, plen, ts)
+
+                if not is_keepalive and not is_stack_dup:
+                    prev_max = tcp_max_seq.get(dir_key)
+                    if seq in tcp_seen_seq[dir_key]:
+                        # Check if reverse direction had >= 3 dup ACKs -> Fast Retransmission
+                        rev_key = (sid, dst, dp)
+                        rev_ack = tcp_last_ack.get(rev_key, (0, 0))
+                        if rev_ack[1] >= 3 and rev_ack[0] == seq:
+                            tcp_fast_retrans.append(frame_no)
+                            store.set_expert_mask(
+                                i, EXPERT_MASK_ERROR | EXPERT_MASK_RETRANS | EXPERT_MASK_FAST_RETRANS
+                            )
+                        else:
+                            tcp_retrans.append(frame_no)
+                            store.set_expert_mask(i, EXPERT_MASK_ERROR | EXPERT_MASK_RETRANS)
+                    elif prev_max is not None and seq < prev_max:
+                        tcp_ooo.append(frame_no)
+                        store.set_expert_mask(i, EXPERT_MASK_WARNING | EXPERT_MASK_OUT_OF_ORDER)
+                    tcp_seen_seq[dir_key].add(seq)
+                    end_seq = seq + plen
+                    if prev_max is None or end_seq > prev_max:
+                        tcp_max_seq[dir_key] = end_seq
 
             # Pure ACK duplicate ACK tracking
             if (flags & TCP_ACK) and plen == 0 and not (flags & (TCP_SYN | TCP_RST)):

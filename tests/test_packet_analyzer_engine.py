@@ -210,14 +210,16 @@ def test_streams_http_objects_stats_and_exporters(tmp_path):
 
 
 def test_format_packet_for_llm_includes_summary_layers_findings_and_hex():
-    store, findings = _load_sample("gaming_udp")
-    # Find the ICMP Destination Unreachable / MTU packet
-    icmp_idx = next(i for i in range(len(store)) if store.protocols[i] == "ICMP")
-    md = format_packet_for_llm(store, icmp_idx, findings=findings)
-    assert f"Frame #{icmp_idx + 1}" in md
+    store, findings = _load_sample("tcp_loss")
+    retrans_idx = next(i for i in range(len(store)) if store.expert_masks[i])
+    md = format_packet_for_llm(store, retrans_idx, findings=findings)
+    assert f"Frame #{retrans_idx + 1}" in md
     assert "## Plain-English Interpretation" in md
     assert "## Automated Findings Triggered on This Frame" in md
+    assert "## Conversation Context (Surrounding Packets)" in md
+    assert ">>> #" in md
+    assert "Hardware (MAC / Vendor)" in md
+    assert "Ports / Services" in md
     assert "## Decoded Protocol Layers & Fields" in md
-    assert "icmp.type" in md
     assert "## Raw Packet Bytes (Hex + ASCII)" in md
     assert "0000  " in md

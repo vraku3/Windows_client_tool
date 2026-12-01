@@ -144,13 +144,51 @@ def export_http_object(path: str | Path, obj: ExtractedHttpObject) -> None:
     Path(path).write_bytes(obj.body)
 
 
-def _append_field_lines(lines: list[str], fields: tuple[ProtocolField, ...], indent: int = 2) -> None:
+_VERBOSE_LAYERS = frozenset({"dns", "mdns", "llmnr", "nbns", "http", "tls", "dhcp", "arp", "icmp", "icmpv6", "smb2", "quic", "ssdp"})
+
+
+def _append_field_lines(
+    lines: list[str],
+    fields: tuple[ProtocolField, ...],
+    include_desc: bool = False,
+    indent: int = 0,
+) -> None:
     pad = " " * indent
     for f in fields:
-        desc = f" — {f.description}" if f.description else ""
-        lines.append(f"{pad}- **{f.display_name}** (`{f.name}`): `{f.value}`{desc}")
+        desc = f" — {f.description}" if (include_desc and f.description) else ""
+        lines.append(f"{pad}- `{f.name}` ({f.display_name}): `{f.value}`{desc}")
         if f.children:
-            _append_field_lines(lines, f.children, indent=indent + 2)
+            _append_field_lines(lines, f.children, include_desc=include_desc, indent=indent + 2)
+
+
+def _collect_conversation_context(
+    store: PacketStore, idx: int, before: int = 5, after: int = 2
+) -> list[int]:
+    """Return nearby packet indices from the same stream or same IP pair."""
+    sid = store.stream_ids[idx]
+    pair = {store.srcs[idx], store.dsts[idx]}
+    n = len(store)
+
+    prev_idxs: list[int] = []
+    for i in range(idx - 1, -1, -1):
+        if (sid >= 0 and store.stream_ids[i] == sid) or (
+            sid < 0 and {store.srcs[i], store.dsts[i]} == pair
+        ):
+            prev_idxs.append(i)
+            if len(prev_idxs) >= before:
+                break
+    prev_idxs.reverse()
+
+    next_idxs: list[int] = []
+    for i in range(idx + 1, n):
+        if (sid >= 0 and store.stream_ids[i] == sid) or (
+            sid < 0 and {store.srcs[i], store.dsts[i]} == pair
+        ):
+            next_idxs.append(i)
+            if len(next_idxs) >= after:
+                break
+
+    return prev_idxs + [idx] + next_idxs
 
 
 def format_packet_for_llm(
@@ -158,8 +196,9 @@ def format_packet_for_llm(
     idx: int,
     findings: Optional[Iterable[ExpertFinding]] = None,
 ) -> str:
-    """Format a complete packet (metadata, plain-English summary, findings, full protocol tree,
-    and Hex+ASCII dump) as structured Markdown ready to paste into an LLM for analysis.
+    """Format a complete packet (metadata, resolved vendors/services, conversation context,
+    plain-English summary, findings, compact protocol tree, and Hex+ASCII dump) as structured
+    Markdown ready to paste into an LLM for analysis.
     """
     pkt = store.get_record(idx)
     layers = store.get_layers(idx)
@@ -175,15 +214,34 @@ def format_packet_for_llm(
     src_str = f"{pkt.src} ({src_name})" if src_name else pkt.src
     dst_str = f"{pkt.dst} ({dst_name})" if dst_name else pkt.dst
 
+    # Resolve MAC hardware vendors & port service names
+    meta = pkt.app_meta or {}
+    src_mac = str(meta.get("eth.src", ""))
+    dst_mac = str(meta.get("eth.dst", ""))
+    src_vendor = store.resolver.resolve_mac_vendor(src_mac) if src_mac else None
+    dst_vendor = store.resolver.resolve_mac_vendor(dst_mac) if dst_mac else None
+    src_svc = store.resolver.resolve_port(pkt.src_port) if pkt.src_port >= 0 else None
+    dst_svc = store.resolver.resolve_port(pkt.dst_port) if pkt.dst_port >= 0 else None
+
     lines: list[str] = [
         f"# Packet Analysis Request — Frame #{pkt.frame_number}",
         "",
         "## Summary",
         f"- **Line**: `#{pkt.frame_number} {pkt.src} -> {pkt.dst} [{pkt.protocol}] {pkt.info}`",
         f"- **Time**: `{rel_t:.6f}s` relative (`{wall_t}`)",
-        f"- **Source -> Destination**: `{src_str}` -> `{dst_str}`",
-        f"- **Protocol Stack**: `{pkt.protocols_stack}` (Length: `{pkt.length}` bytes, Stream: `{pkt.stream_id if pkt.stream_id >= 0 else 'N/A'}`)",
+        f"- **Endpoints**: `{src_str}` -> `{dst_str}`",
     ]
+    if pkt.src_port >= 0 or pkt.dst_port >= 0:
+        sp_txt = f"{pkt.src_port} ({src_svc})" if src_svc else str(pkt.src_port)
+        dp_txt = f"{pkt.dst_port} ({dst_svc})" if dst_svc else str(pkt.dst_port)
+        lines.append(f"- **Ports / Services**: `{sp_txt}` -> `{dp_txt}`")
+    if src_mac or dst_mac:
+        sm_txt = f"{src_mac} ({src_vendor})" if src_vendor else src_mac
+        dm_txt = f"{dst_mac} ({dst_vendor})" if dst_vendor else dst_mac
+        lines.append(f"- **Hardware (MAC / Vendor)**: `{sm_txt}` -> `{dm_txt}`")
+    lines.append(
+        f"- **Protocol Stack**: `{pkt.protocols_stack}` (Length: `{pkt.length}` B, Stream: `{pkt.stream_id if pkt.stream_id >= 0 else 'N/A'}`)"
+    )
     if pkt.process_name:
         lines.append(f"- **Windows Process**: `{pkt.process_name}` (PID `{pkt.process_pid}`)")
     if pkt.drop_reason:
@@ -194,8 +252,7 @@ def format_packet_for_llm(
     lines.extend([
         "",
         "## Plain-English Interpretation",
-        f"**{headline}**",
-        detail,
+        f"**{headline}** — {detail}",
     ])
 
     if findings:
@@ -208,20 +265,38 @@ def format_packet_for_llm(
                 lines.append(f"  - *Why it matters*: {f.why_it_matters}")
                 lines.append(f"  - *Suggested fix*: {f.how_to_fix}")
 
+    # Conversation context (nearby packets in same stream or IP pair)
+    ctx_idxs = _collect_conversation_context(store, idx)
+    if len(ctx_idxs) > 1:
+        lines.extend(["", "## Conversation Context (Surrounding Packets)", "```text"])
+        t0 = store.first_timestamp
+        for ci in ctx_idxs:
+            marker = ">>>" if ci == idx else "   "
+            ct = store.timestamps[ci] - t0
+            lines.append(
+                f"{marker} #{ci + 1:<5} +{ct:8.4f}s  {store.srcs[ci]} -> {store.dsts[ci]}  "
+                f"[{store.protocols[ci]}] {store.infos[ci]}"
+            )
+        lines.append("```")
+
     lines.extend(["", "## Decoded Protocol Layers & Fields"])
     for layer in layers:
-        lines.append(f"### {layer.display_name} (`{layer.name}`, offset {layer.byte_offset}, {layer.byte_length} bytes)")
-        lines.append(f"*{layer.summary}*")
+        lines.append(f"### {layer.display_name} (`{layer.name}`, offset {layer.byte_offset}, {layer.byte_length} B) — {layer.summary}")
         if layer.fields:
-            _append_field_lines(lines, layer.fields, indent=0)
-        lines.append("")
+            _append_field_lines(
+                lines,
+                layer.fields,
+                include_desc=(layer.name in _VERBOSE_LAYERS),
+                indent=0,
+            )
 
     lines.extend([
+        "",
         "## Raw Packet Bytes (Hex + ASCII)",
         "```text",
         format_hex_dump(pkt.raw_bytes, max_bytes=16384),
         "```",
         "",
-        "Please analyze this captured Windows network packet, explain what is happening, whether it indicates a problem, and what I should check or fix.",
+        "Please analyze this captured Windows network packet (and its surrounding conversation context), explain what is happening, whether it indicates a problem, and what I should check or fix.",
     ])
     return "\n".join(lines)

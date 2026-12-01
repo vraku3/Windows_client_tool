@@ -75,6 +75,11 @@ OUI_VENDORS: dict[str, str] = {
     "E4:5F:01": "Raspberry Pi",
     "F0:9F:C2": "Ubiquiti",
     "F8:E4:3B": "ASIX USB Ethernet",
+    "AC:67:84": "Espressif / IoT",
+    "A4:77:33": "Google Cast / Nest",
+    "F4:F5:D8": "Google Cast / Nest",
+    "54:60:09": "Google Cast / Nest",
+    "00:17:88": "Philips Hue",
     "AA:BB:CC": "Synthetic Lab NIC",
     "DE:AD:BE": "Rogue / Unknown Device",
 }
@@ -123,10 +128,14 @@ IANA_PORTS: dict[int, str] = {
     5986: "winrm-tls",
     6379: "redis",
     7680: "win-do",
+    8008: "google-cast-http",
+    8009: "google-cast-tls",
     8080: "http-alt",
+    8123: "home-assistant",
     8443: "https-alt",
     19302: "stun-google",
     27015: "steam-game",
+    32400: "plex",
     51820: "wireguard",
 }
 

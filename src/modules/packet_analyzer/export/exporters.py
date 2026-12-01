@@ -664,6 +664,64 @@ def export_all_http_objects(folder: str | Path, objects: list[ExtractedHttpObjec
     return saved
 
 
+LLM_PROMPT_PRESETS: dict[str, tuple[str, str]] = {
+    "general": (
+        "General Triage",
+        "Please analyze this Windows network capture data, explain what is happening in plain English, and tell me what to check or fix.",
+    ),
+    "simple": (
+        "Explain Simply (Beginner)",
+        "Please explain what is happening here in very simple, beginner-friendly terms without jargon, and tell me if anything is broken.",
+    ),
+    "gaming": (
+        "Gaming Latency & Jitter",
+        "Focus on gaming/VoIP performance: identify any packet loss, retransmissions, bufferbloat, NAT/STUN issues, or background Windows apps causing lag spikes, and suggest exact fixes.",
+    ),
+    "security": (
+        "Security & Privacy Audit",
+        "Focus on security: flag any suspicious scans, cleartext credentials, legacy TLS, rogue DHCP/ARP, or unexpected outbound connections, and suggest concrete hardening steps.",
+    ),
+    "firewall": (
+        "Windows Firewall / Router Fix",
+        "Focus on connectivity blocks: tell me the exact Windows Defender Firewall rule, router port-forward, or DNS change needed to fix the blocked traffic shown here.",
+    ),
+}
+
+
+def apply_llm_prompt_preset(markdown_text: str, preset_id: str) -> str:
+    """Append or tailor the closing LLM instruction according to the chosen preset."""
+    if not preset_id or preset_id == "general":
+        return markdown_text
+    _, instruction = LLM_PROMPT_PRESETS.get(preset_id, LLM_PROMPT_PRESETS["general"])
+    return f"{markdown_text}\n\n---\n**Analysis Focus ({LLM_PROMPT_PRESETS.get(preset_id, ('Custom', ''))[0]}):** {instruction}"
+
+
+def format_notes_timeline_for_llm(store: PacketStore, anonymize: bool = False) -> str:
+    """Export all Marked (★) and Commented (✎) frames as a Markdown incident timeline."""
+    indices = sorted(set(store.marked) | set(store.comments.keys()))
+    if not indices:
+        return "# Packet Incident Timeline\n\n(No marked or commented packets yet.)"
+    t0 = store.first_timestamp
+    lines = [
+        f"# Packet Incident Timeline ({len(indices)} Annotated Frames)",
+        "",
+        "| Frame | Time (s) | Source -> Destination | Protocol | Process | Note / Status |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for idx in indices:
+        if not (0 <= idx < len(store)):
+            continue
+        rel = store.timestamps[idx] - t0
+        tag = ("★ " if idx in store.marked else "") + (store.comments.get(idx, "") or store.infos[idx][:90])
+        proc = store.process_names[idx] or "-"
+        lines.append(
+            f"| #{idx + 1} | {rel:.4f} | `{store.srcs[idx]} -> {store.dsts[idx]}` | "
+            f"{store.protocols[idx]} | `{proc}` | {tag.replace('|', '/')} |"
+        )
+    text = "\n".join(lines)
+    return anonymize_llm_text(text) if anonymize else text
+
+
 def format_packet_diff_for_llm(
     store: PacketStore, idx_a: int, idx_b: int, anonymize: bool = False
 ) -> str:

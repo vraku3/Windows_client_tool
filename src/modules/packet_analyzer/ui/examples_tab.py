@@ -26,6 +26,7 @@ class ExamplesGuideTab(QWidget):
     """Interactive built-in sample traces + searchable Filter & Shortcut Cheat Sheet."""
 
     load_sample_requested = pyqtSignal(str)
+    export_sample_requested = pyqtSignal(str)
     try_filter_requested = pyqtSignal(str)
 
     def __init__(self, parent=None) -> None:
@@ -70,6 +71,12 @@ class ExamplesGuideTab(QWidget):
             load_btn.setToolTip(f"Load the '{spec.title}' sample capture into the Packets & Findings tabs")
             load_btn.clicked.connect(lambda _c=False, sid=spec.id: self.load_sample_requested.emit(sid))
             top.addWidget(load_btn)
+
+            exp_btn = QPushButton("Save .pcapng")
+            exp_btn.setObjectName("compactBtn")
+            exp_btn.setToolTip(f"Export the '{spec.title}' sample trace as a real .pcapng file to open in Wireshark or share")
+            exp_btn.clicked.connect(lambda _c=False, sid=spec.id: self.export_sample_requested.emit(sid))
+            top.addWidget(exp_btn)
             clay.addLayout(top)
 
             d_lbl = QLabel(spec.description)
@@ -148,6 +155,19 @@ class ExamplesGuideTab(QWidget):
         self._err_result.setObjectName("controlDescription")
         self._err_result.setWordWrap(True)
         rlay.addWidget(self._err_result)
+
+        ports_hdr = QLabel("Gaming & Windows Quick Port Reference")
+        ports_hdr.setObjectName("secSectionTitle")
+        rlay.addWidget(ports_hdr)
+
+        ports_ref = QLabel(
+            "DNS: UDP/TCP 53  |  DHCP: UDP 67/68  |  HTTP/HTTPS/QUIC: 80/443  |  SMB/NAS: TCP 445  |  "
+            "RDP: TCP/UDP 3389  |  NTP: UDP 123  |  STUN/Discord Voice: UDP 3478, 50000-65535  |  "
+            "Steam: UDP 27000-27036  |  Valorant: UDP 7000-8000  |  Xbox/CoD: UDP 3074  |  WireGuard: UDP 51820"
+        )
+        ports_ref.setObjectName("controlReason")
+        ports_ref.setWordWrap(True)
+        rlay.addWidget(ports_ref)
 
         splitter.addWidget(right)
         splitter.setSizes([500, 500])

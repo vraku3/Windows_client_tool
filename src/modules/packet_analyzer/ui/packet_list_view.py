@@ -44,6 +44,7 @@ class PacketListContainer(QWidget):
     jump_error_requested = pyqtSignal(int)  # +1 or -1
     go_to_packet_requested = pyqtSignal()
     copy_filtered_llm_requested = pyqtSignal()
+    show_notes_requested = pyqtSignal()
     show_properties_requested = pyqtSignal()
     show_shortcuts_requested = pyqtSignal()
 
@@ -71,6 +72,7 @@ class PacketListContainer(QWidget):
             ("Go To #", "Jump to a specific frame number (Ctrl+G)", self.go_to_packet_requested.emit),
             ("🔍 Find", "Search packets by text or hex bytes (Ctrl+F)", self.show_find_bar),
             ("Filtered → LLM", "Copy the top 30 currently displayed packets as a Markdown table for an LLM", self.copy_filtered_llm_requested.emit),
+            ("Notes ★", "Open Packet Notes & Bookmarks Drawer listing all marked and commented frames", self.show_notes_requested.emit),
             ("Properties", "Show Capture File Properties (duration, avg Mbps, link type, totals)", self.show_properties_requested.emit),
             ("Shortcuts (F1)", "Show all Packet Analyzer keyboard shortcuts", self.show_shortcuts_requested.emit),
         ):
@@ -83,6 +85,12 @@ class PacketListContainer(QWidget):
         self._autoscroll_chk.setChecked(True)
         self._autoscroll_chk.setToolTip("Automatically scroll to newest packets during live capture (uncheck to freeze view)")
         nav.addWidget(self._autoscroll_chk)
+
+        self._relaxed_chk = QCheckBox("Relaxed Rows")
+        self._relaxed_chk.setChecked(False)
+        self._relaxed_chk.setToolTip("Switch between compact (22px) and comfortable (28px) row height")
+        self._relaxed_chk.toggled.connect(self._on_density_toggled)
+        nav.addWidget(self._relaxed_chk)
         nav.addStretch(1)
         layout.addLayout(nav)
 
@@ -161,6 +169,8 @@ class PacketListContainer(QWidget):
         if hh is not None:
             hh.setStretchLastSection(True)
             hh.setHighlightSections(False)
+            hh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            hh.customContextMenuRequested.connect(self._on_header_context_menu)
         self.table.setColumnWidth(0, 62)   # No.
         self.table.setColumnWidth(1, 95)   # Time
         self.table.setColumnWidth(2, 175)  # Source
@@ -203,7 +213,26 @@ class PacketListContainer(QWidget):
             self.table.setFont(font)
             vh = self.table.verticalHeader()
             if vh is not None:
-                vh.setDefaultSectionSize(22)
+                vh.setDefaultSectionSize(28 if self._relaxed_chk.isChecked() else 22)
+
+    def _on_density_toggled(self, relaxed: bool) -> None:
+        vh = self.table.verticalHeader()
+        if vh is not None:
+            vh.setDefaultSectionSize(28 if relaxed else 22)
+
+    def _on_header_context_menu(self, pos) -> None:
+        hh = self.table.horizontalHeader()
+        if hh is None:
+            return
+        menu = QMenu(self)
+        for col in range(1, self._model.columnCount()):
+            title = str(self._model.headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or f"Col {col}")
+            act = menu.addAction(title)
+            act.setCheckable(True)
+            act.setChecked(not self.table.isColumnHidden(col))
+            act.setToolTip(f"Show or hide the '{title}' column")
+            act.toggled.connect(lambda checked, c=col: self.table.setColumnHidden(c, not checked))
+        menu.exec(hh.mapToGlobal(pos))
 
     def _jump_first(self) -> None:
         if self._model.rowCount() > 0:

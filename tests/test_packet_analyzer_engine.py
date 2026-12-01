@@ -408,3 +408,36 @@ def test_wave4_port_usage_and_packet_diff_llm():
     assert "# Packet Diff Request — Frame #1 vs Frame #2" in diff_md
     assert "Field" in diff_md
     assert "192.168.1.10" not in diff_md
+
+
+def test_wave5_service_filter_code_breakdown_llm_presets_and_notes():
+    from modules.packet_analyzer.analysis.stats import compute_dns_http_code_breakdown
+    from modules.packet_analyzer.export.exporters import (
+        apply_llm_prompt_preset,
+        format_notes_timeline_for_llm,
+    )
+    from modules.packet_analyzer.filters.engine import compile_filter
+
+    store, _ = _load_sample("all_in_one")
+
+    # 1. Service name filter (`service == "dns"` / `service == "http"`)
+    cf_dns = compile_filter('service == "dns"')
+    assert len(cf_dns.match_indices(store)) > 0
+
+    # 2. DNS & HTTP code breakdown
+    codes = compute_dns_http_code_breakdown(store)
+    protos = {c.protocol for c in codes}
+    assert "DNS" in protos and "HTTP" in protos
+
+    # 3. LLM prompt presets & Notes timeline
+    base = "# Summary"
+    gaming = apply_llm_prompt_preset(base, "gaming")
+    assert "Gaming Latency & Jitter" in gaming
+    assert apply_llm_prompt_preset(base, "general") == base
+
+    store.toggle_mark(0)
+    store.set_comment(1, "Investigating spike")
+    tl = format_notes_timeline_for_llm(store, anonymize=True)
+    assert "# Packet Incident Timeline (2 Annotated Frames)" in tl
+    assert "Investigating spike" in tl
+    assert "192.168.1.10" not in tl

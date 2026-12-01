@@ -10,13 +10,18 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QMessageBox,
+    QPushButton,
     QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -26,6 +31,7 @@ from core.widget_life import widget_is_valid
 from modules.packet_analyzer.analysis.expert import analyze_store
 from modules.packet_analyzer.analysis.stats import (
     compute_conversations,
+    compute_dns_http_code_breakdown,
     compute_endpoints,
     compute_flow_sequence,
     compute_io_buckets,
@@ -44,7 +50,7 @@ from modules.packet_analyzer.capture.backends import (
 )
 from modules.packet_analyzer.capture.base import CaptureOptions, RawPacket
 from modules.packet_analyzer.capture.interfaces import list_capture_interfaces
-from modules.packet_analyzer.capture.pcap_io import read_capture_file
+from modules.packet_analyzer.capture.pcap_io import read_capture_file, write_pcapng_file
 from modules.packet_analyzer.dissect.registry import deep_dissect, fast_dissect
 from modules.packet_analyzer.dissect.tshark_bridge import (
     dissect_packet_with_tshark,
@@ -53,6 +59,7 @@ from modules.packet_analyzer.dissect.tshark_bridge import (
 from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
 from modules.packet_analyzer.export.exporters import (
     anonymize_llm_text,
+    apply_llm_prompt_preset,
     export_csv,
     export_html_report,
     export_json,
@@ -62,6 +69,7 @@ from modules.packet_analyzer.export.exporters import (
     format_capture_summary_for_llm,
     format_filtered_view_for_llm,
     format_finding_for_llm,
+    format_notes_timeline_for_llm,
     format_packet_diff_for_llm,
     format_packet_for_llm,
     format_stream_for_llm,
@@ -201,10 +209,32 @@ class PacketAnalyzerShell(QWidget):
 
         root.addWidget(self.tabs, 1)
 
-        # 6. Bottom Status Strip
+        # 6. Bottom Status Strip + Clickable Health Pills
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(6)
         self._status_lbl = QLabel("Ready — click 'Load Example' to explore immediately, Open a PCAP/PCAPNG, or Start Live Capture.")
         self._status_lbl.setObjectName("secSectionMeta")
-        root.addWidget(self._status_lbl)
+        status_row.addWidget(self._status_lbl, 1)
+
+        self._err_pill = QPushButton("Errors: 0")
+        self._err_pill.setObjectName("compactBtn")
+        self._err_pill.setToolTip("Click to filter only error packets in this capture")
+        self._err_pill.clicked.connect(lambda: self._apply_filter_and_show_packets("errors"))
+        status_row.addWidget(self._err_pill)
+
+        self._warn_pill = QPushButton("Warnings: 0")
+        self._warn_pill.setObjectName("compactBtn")
+        self._warn_pill.setToolTip("Click to filter only warning packets (retransmissions, slow DNS, etc.)")
+        self._warn_pill.clicked.connect(lambda: self._apply_filter_and_show_packets("warnings"))
+        status_row.addWidget(self._warn_pill)
+
+        self._mark_pill = QPushButton("Marked: 0")
+        self._mark_pill.setObjectName("compactBtn")
+        self._mark_pill.setToolTip("Click to filter only packets you marked with Ctrl+M")
+        self._mark_pill.clicked.connect(lambda: self._apply_filter_and_show_packets("marked"))
+        status_row.addWidget(self._mark_pill)
+        root.addLayout(status_row)
 
         self._wire_signals()
         self._wire_shortcuts()
@@ -258,6 +288,7 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.jump_error_requested.connect(self._jump_error)
         self.packet_list.go_to_packet_requested.connect(self._go_to_packet_dialog)
         self.packet_list.copy_filtered_llm_requested.connect(self._copy_filtered_view_for_llm)
+        self.packet_list.show_notes_requested.connect(self._show_notes_dialog)
         self.packet_list.show_properties_requested.connect(self._show_capture_properties)
         self.packet_list.show_shortcuts_requested.connect(self._show_shortcuts_dialog)
 
@@ -283,6 +314,7 @@ class PacketAnalyzerShell(QWidget):
         self.stats_tab.jump_to_frame_requested.connect(self._jump_to_frame)
 
         self.examples_tab.load_sample_requested.connect(self.load_sample_trace)
+        self.examples_tab.export_sample_requested.connect(self._export_sample_pcapng)
         self.examples_tab.try_filter_requested.connect(self._apply_filter_and_show_packets)
 
         self._live_batch_ready.connect(self._on_live_batch)
@@ -301,6 +333,7 @@ class PacketAnalyzerShell(QWidget):
         QShortcut(QKeySequence("F8"), self, activated=lambda: self._jump_error(1))
         QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self._jump_error(-1))
         QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self._copy_current_for_llm)
+        QShortcut(QKeySequence("Ctrl+Shift+E"), self, activated=self._ask_about_top_error)
         QShortcut(QKeySequence("Ctrl+Shift+N"), self, activated=lambda: self._jump_marked(1))
         QShortcut(QKeySequence("Ctrl+Shift+P"), self, activated=lambda: self._jump_marked(-1))
         QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._zoom_fonts(1))
@@ -381,8 +414,17 @@ class PacketAnalyzerShell(QWidget):
             compute_packet_size_distribution(self.store),
             compute_resolved_addresses(self.store),
             compute_port_usage(self.store),
+            compute_dns_http_code_breakdown(self.store),
         )
         self.packet_model.refresh_colors()
+        self._update_health_pills()
+
+    def _update_health_pills(self) -> None:
+        errs = sum(1 for m in self.store.expert_masks if m & EXPERT_MASK_ERROR)
+        warns = sum(1 for m in self.store.expert_masks if m & EXPERT_MASK_WARNING)
+        self._err_pill.setText(f"Errors: {errs}")
+        self._warn_pill.setText(f"Warnings: {warns}")
+        self._mark_pill.setText(f"Marked: {len(self.store.marked)}")
 
     def apply_filter(self, expr: str) -> None:
         self._active_filter_expr = expr.strip()
@@ -518,6 +560,7 @@ class PacketAnalyzerShell(QWidget):
         row = self.packet_model.row_for_store_index(store_idx)
         if row >= 0:
             self.packet_model.notify_row_changed(row)
+        self._update_health_pills()
 
     def _toggle_current_ignore(self) -> None:
         idx = self.packet_list.current_store_index()
@@ -574,6 +617,7 @@ class PacketAnalyzerShell(QWidget):
         bundle = format_packet_for_llm(self.store, store_idx, findings=self._findings)
         if self.toolbar.anonymize_llm():
             bundle = anonymize_llm_text(bundle)
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
@@ -588,6 +632,7 @@ class PacketAnalyzerShell(QWidget):
         bundle = format_packet_diff_for_llm(
             self.store, idx_a, idx_b, anonymize=self.toolbar.anonymize_llm()
         )
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
@@ -609,15 +654,29 @@ class PacketAnalyzerShell(QWidget):
         bundle = format_finding_for_llm(finding, self.store)
         if self.toolbar.anonymize_llm():
             bundle = anonymize_llm_text(bundle)
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
         self._status_lbl.setText(f"Copied Finding '{finding.title}' (~{len(bundle) // 4} tokens) to clipboard for LLM.")
 
+    def _ask_about_top_error(self) -> None:
+        if not self._findings:
+            self._status_lbl.setText("No automated findings detected in the current capture.")
+            return
+        top = self._findings[0]
+        self._copy_finding_for_llm(top)
+        if top.frame_numbers:
+            self._jump_to_frame(top.frame_numbers[0])
+        self._status_lbl.setText(
+            f"Jumped to top finding '{top.title}' (Frame #{top.frame_numbers[0] if top.frame_numbers else 1}) and copied LLM bundle."
+        )
+
     def _copy_stream_for_llm(self, stream) -> None:
         bundle = format_stream_for_llm(stream, self.store)
         if self.toolbar.anonymize_llm():
             bundle = anonymize_llm_text(bundle)
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
@@ -630,6 +689,7 @@ class PacketAnalyzerShell(QWidget):
         bundle = format_capture_summary_for_llm(
             self.store, self._findings, anonymize=self.toolbar.anonymize_llm()
         )
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
@@ -649,12 +709,87 @@ class PacketAnalyzerShell(QWidget):
             filter_expr=self._active_filter_expr,
             anonymize=self.toolbar.anonymize_llm(),
         )
+        bundle = apply_llm_prompt_preset(bundle, self.toolbar.llm_preset())
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(bundle)
         self._status_lbl.setText(
             f"Copied {min(len(vis), 30)} filtered packets (~{len(bundle) // 4} tokens) to clipboard for LLM."
         )
+
+    def _show_notes_dialog(self) -> None:
+        indices = sorted(set(self.store.marked) | set(self.store.comments.keys()))
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Packet Notes & Bookmarks ({len(indices)})")
+        dlg.resize(780, 420)
+        lay = QVBoxLayout(dlg)
+
+        tbl = QTableWidget(len(indices), 5, dlg)
+        tbl.setCornerButtonEnabled(False)
+        tbl.setHorizontalHeaderLabels(["Frame", "Time (s)", "Endpoints", "Protocol", "Note / Bookmark"])
+        for c, tip in enumerate((
+            "Frame number (double-click row to jump)",
+            "Relative timestamp in seconds",
+            "Source -> Destination",
+            "Protocol",
+            "Bookmark star and user note",
+        )):
+            hi = tbl.horizontalHeaderItem(c)
+            if hi is not None:
+                hi.setToolTip(tip)
+        hh = tbl.horizontalHeader()
+        if hh is not None:
+            hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.setToolTip("Double-click any row to jump directly to that frame in the Packet List")
+
+        t0 = self.store.first_timestamp
+        for r, idx in enumerate(indices):
+            if not (0 <= idx < len(self.store)):
+                continue
+            note = ("★ " if idx in self.store.marked else "") + self.store.comments.get(idx, "")
+            vals = (
+                f"#{idx + 1}",
+                f"{self.store.timestamps[idx] - t0:.4f}",
+                f"{self.store.srcs[idx]} -> {self.store.dsts[idx]}",
+                self.store.protocols[idx],
+                note or self.store.infos[idx],
+            )
+            for c, v in enumerate(vals):
+                tbl.setItem(r, c, QTableWidgetItem(v))
+
+        def _jump_row(row: int, _col: int) -> None:
+            if 0 <= row < len(indices):
+                self._jump_to_frame(indices[row] + 1)
+                dlg.accept()
+
+        tbl.cellDoubleClicked.connect(_jump_row)
+        lay.addWidget(tbl, 1)
+
+        btn_row = QHBoxLayout()
+        copy_btn = QPushButton("Copy Incident Timeline for LLM")
+        copy_btn.setObjectName("secPrimaryBtn")
+        copy_btn.setToolTip("Copy all marked and commented packets as a Markdown timeline to the clipboard")
+
+        def _copy_tl() -> None:
+            md = format_notes_timeline_for_llm(self.store, anonymize=self.toolbar.anonymize_llm())
+            md = apply_llm_prompt_preset(md, self.toolbar.llm_preset())
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(md)
+            self._status_lbl.setText(f"Copied Incident Timeline ({len(indices)} frames) to clipboard for LLM.")
+
+        copy_btn.clicked.connect(_copy_tl)
+        btn_row.addWidget(copy_btn)
+        btn_row.addStretch(1)
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("compactBtn")
+        close_btn.setToolTip("Close the Packet Notes & Bookmarks drawer")
+        close_btn.clicked.connect(dlg.accept)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+        dlg.exec()
 
     def _show_capture_properties(self) -> None:
         n = len(self.store)
@@ -688,6 +823,7 @@ class PacketAnalyzerShell(QWidget):
             "F8 / Shift+F8     Jump to Next / Previous Error or Warning\n"
             "Ctrl+Shift+N / P  Jump to Next / Previous Marked Packet\n"
             "Ctrl+Shift+C      Copy Full Packet for LLM / AI\n"
+            "Ctrl+Shift+E      Jump to Top Error & Copy Finding for LLM\n"
             "Ctrl+M            Mark / Unmark Packet\n"
             "Ctrl+D            Ignore / Unignore Packet (excludes from export)\n"
             "Ctrl+T            Set / Clear Time Reference (*REF*)\n"
@@ -705,6 +841,20 @@ class PacketAnalyzerShell(QWidget):
         spec = next((s for s in SAMPLE_TRACES if s.id == sample_id), SAMPLE_TRACES[0])
         raws = spec.builder()
         self.load_raw_packets(raws, f"Example: {spec.title}")
+
+    def _export_sample_pcapng(self, sample_id: str) -> None:
+        spec = next((s for s in SAMPLE_TRACES if s.id == sample_id), SAMPLE_TRACES[0])
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Built-In Sample Trace", f"sample_{spec.id}.pcapng", "PCAPNG Capture (*.pcapng)"
+        )
+        if not path:
+            return
+        try:
+            raws = spec.builder()
+            write_pcapng_file(path, raws)
+            self._status_lbl.setText(f"Saved sample '{spec.title}' ({len(raws)} packets) to {Path(path).name}.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Could Not Save Sample", str(exc))
 
     def open_capture_file(self, path: str) -> None:
         """Public helper to open a capture file (used by --open-pcap CLI flag)."""
@@ -766,6 +916,7 @@ class PacketAnalyzerShell(QWidget):
             "pcapng": ("capture.pcapng", "PCAPNG Capture (*.pcapng)"),
             "pcap": ("capture.pcap", "Classic PCAP (*.pcap)"),
             "html": ("packet_report.html", "HTML Diagnostic Report (*.html)"),
+            "llm_md": ("packet_analysis_llm.md", "Markdown Report (*.md)"),
             "csv": ("packets.csv", "CSV Spreadsheet (*.csv)"),
             "json": ("packets.json", "JSON Data (*.json)"),
             "text": ("packets.txt", "Text Report (*.txt)"),
@@ -779,6 +930,14 @@ class PacketAnalyzerShell(QWidget):
             if fmt == "html":
                 export_html_report(path, self.store, self._findings)
                 self._status_lbl.setText(f"Exported HTML Diagnostic Report to {Path(path).name}.")
+                return
+            if fmt == "llm_md":
+                md = format_capture_summary_for_llm(
+                    self.store, self._findings, anonymize=self.toolbar.anonymize_llm()
+                )
+                md = apply_llm_prompt_preset(md, self.toolbar.llm_preset())
+                Path(path).write_text(md, encoding="utf-8")
+                self._status_lbl.setText(f"Exported LLM Markdown Bundle to {Path(path).name}.")
                 return
             fn = {
                 "pcapng": export_pcapng,
@@ -805,6 +964,7 @@ class PacketAnalyzerShell(QWidget):
         self.tabs.setTabText(1, "Findings & Diagnostics")
         self.streams_tab.set_data([], [])
         self.stats_tab.set_stats([], [], [], [], [], [])
+        self._update_health_pills()
         self._status_lbl.setText("Cleared capture buffer.")
 
     # ------------------------------------------------------------------

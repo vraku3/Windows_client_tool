@@ -58,6 +58,7 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
     http_slow: list[int] = []
     http_max_ms: float = 0.0
     cleartext_http: list[int] = []
+    cleartext_login: list[int] = []
 
     tls_fatal: list[int] = []
     tls_alert_descs: list[str] = []
@@ -266,7 +267,14 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
         if proto == "HTTP" and meta:
             if "http.request.method" in meta:
                 http_pending[sid] = (i, ts)
-                if meta.get("http.request.method") == "POST" or meta.get("http.has_auth"):
+                uri_low = str(meta.get("http.request.uri", "")).lower()
+                raw_low = store.raw_frames[i].lower()
+                is_auth_target = any(k in uri_low for k in ("/login", "/signin", "/auth", "/token", "/oauth"))
+                has_cred_body = (b"password=" in raw_low) or (b"authorization: basic" in raw_low)
+                if (meta.get("http.request.method") == "POST" and (is_auth_target or has_cred_body)) or meta.get("http.has_auth"):
+                    cleartext_login.append(frame_no)
+                    store.set_expert_mask(i, EXPERT_MASK_WARNING)
+                elif meta.get("http.request.method") == "POST":
                     cleartext_http.append(frame_no)
                     store.set_expert_mask(i, EXPERT_MASK_NOTE)
             elif "http.response.code" in meta:
@@ -497,6 +505,14 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
         "The service failed on the server side — not caused by your PC's network.",
         "Open Follow Stream on the failing HTTP flow to read the server's error response body.",
         http_5xx, "http.response.code >= 500",
+    )
+    _add(
+        "security.cleartext_login", "warning", "Security",
+        f"Cleartext HTTP Login / Credentials Detected ({len(cleartext_login)})",
+        "An unencrypted HTTP request sent credentials, an Authorization header, or a POST to a login/auth endpoint.",
+        "Anyone on the same Wi-Fi/LAN or ISP path can read passwords or session tokens in plain text.",
+        "Switch the site, router admin page, or app to HTTPS immediately and rotate any exposed passwords.",
+        cleartext_login, 'http.request.method == "POST"',
     )
     _add(
         "smb.error", "error", "SMB/Windows",

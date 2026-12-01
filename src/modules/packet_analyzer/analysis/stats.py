@@ -117,6 +117,16 @@ class PortUsageRow:
     pct_bytes: float
 
 
+@dataclass(frozen=True, slots=True)
+class CodeBreakdownRow:
+    protocol: str  # "DNS" | "HTTP"
+    code: str
+    meaning: str
+    count: int
+    pct: float
+    filter_expr: str
+
+
 def compute_protocol_hierarchy(store: PacketStore) -> list[ProtocolStatRow]:
     n = len(store)
     if n == 0:
@@ -458,4 +468,76 @@ def compute_port_usage(store: PacketStore) -> list[PortUsageRow]:
         for (port, tr), cnt in pkts.items()
     ]
     rows.sort(key=lambda r: (-r.bytes, -r.packets, r.port))
+    return rows
+
+
+_DNS_RCODE_LABELS: dict[int, tuple[str, str]] = {
+    0: ("NOERROR (0)", "Query succeeded"),
+    1: ("FORMERR (1)", "Format error in DNS query"),
+    2: ("SERVFAIL (2)", "DNS server failed to complete query"),
+    3: ("NXDOMAIN (3)", "Domain name does not exist"),
+    4: ("NOTIMP (4)", "Query type not implemented"),
+    5: ("REFUSED (5)", "DNS server refused the query"),
+}
+
+_HTTP_CODE_MEANINGS: dict[int, str] = {
+    200: "OK",
+    201: "Created",
+    204: "No Content",
+    206: "Partial Content",
+    301: "Moved Permanently",
+    302: "Found (Redirect)",
+    304: "Not Modified",
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    429: "Too Many Requests",
+    500: "Internal Server Error",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
+    504: "Gateway Timeout",
+}
+
+
+def compute_dns_http_code_breakdown(store: PacketStore) -> list[CodeBreakdownRow]:
+    """Summarize DNS RCODEs and HTTP status codes for quick error-rate triage."""
+    dns_counts: dict[int, int] = defaultdict(int)
+    http_counts: dict[int, int] = defaultdict(int)
+    for i in range(len(store)):
+        meta = store.app_meta[i]
+        if not meta:
+            continue
+        if store.protocols[i].upper() == "DNS" and meta.get("dns.flags.response"):
+            dns_counts[int(meta.get("dns.flags.rcode", 0))] += 1
+        elif store.protocols[i].upper() == "HTTP" and "http.response.code" in meta:
+            http_counts[int(meta["http.response.code"])] += 1
+
+    rows: list[CodeBreakdownRow] = []
+    dns_total = sum(dns_counts.values()) or 1
+    for rc, cnt in sorted(dns_counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        lbl, meaning = _DNS_RCODE_LABELS.get(rc, (f"RCODE {rc}", "DNS response code"))
+        rows.append(
+            CodeBreakdownRow(
+                protocol="DNS",
+                code=lbl,
+                meaning=meaning,
+                count=cnt,
+                pct=(cnt / dns_total) * 100.0,
+                filter_expr=f"dns.flags.rcode == {rc}",
+            )
+        )
+    http_total = sum(http_counts.values()) or 1
+    for code, cnt in sorted(http_counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        meaning = _HTTP_CODE_MEANINGS.get(code, f"{code // 100}xx HTTP response")
+        rows.append(
+            CodeBreakdownRow(
+                protocol="HTTP",
+                code=str(code),
+                meaning=meaning,
+                count=cnt,
+                pct=(cnt / http_total) * 100.0,
+                filter_expr=f"http.response.code == {code}",
+            )
+        )
     return rows

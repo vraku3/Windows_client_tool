@@ -327,6 +327,14 @@ def _get_field_values(store: PacketStore, idx: int, fname: str) -> list[Any]:
     # Ports
     if fname == "port":
         return [p for p in (store.src_ports[idx], store.dst_ports[idx]) if p >= 0]
+    if fname == "service":
+        svcs: list[str] = []
+        for p in (store.src_ports[idx], store.dst_ports[idx]):
+            if p >= 0:
+                name = store.resolver.resolve_port(p)
+                if name:
+                    svcs.append(name.lower())
+        return svcs
     if fname == "tcp.port":
         if store.ip_protos[idx] == 6:
             return [p for p in (store.src_ports[idx], store.dst_ports[idx]) if p >= 0]

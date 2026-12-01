@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from modules.packet_analyzer.analysis.stats import (
+    CodeBreakdownRow,
     ConversationRow,
     EndpointRow,
     FlowStep,
@@ -368,6 +369,19 @@ class StatisticsTab(QWidget):
             "TCP and UDP ports ranked by bandwidth (double-click any row to filter Packets by that port)",
         )
 
+        self._code_rows: list[CodeBreakdownRow] = []
+        self._code_tbl = _make_table(
+            [
+                ("Protocol", "DNS or HTTP"),
+                ("Code", "DNS RCODE or HTTP status code (double-click to filter)"),
+                ("Meaning", "Plain-English meaning of this response code"),
+                ("Count", "Number of responses with this code"),
+                ("% of Protocol", "Share of responses within this protocol"),
+            ],
+            "DNS and HTTP Response Codes Table",
+            "Quick summary of DNS RCODEs (NOERROR, NXDOMAIN, SERVFAIL) and HTTP status codes (200, 404, 500)",
+        )
+
         # Wire double-click -> instant filter / jump in Packets tab
         self._proto_tbl.cellDoubleClicked.connect(self._on_proto_dblclick)
         self._conv_tbl.cellDoubleClicked.connect(self._on_conv_dblclick)
@@ -376,6 +390,7 @@ class StatisticsTab(QWidget):
         self._flow_tbl.cellDoubleClicked.connect(self._on_flow_dblclick)
         self._resolved_tbl.cellDoubleClicked.connect(self._on_resolved_dblclick)
         self._port_tbl.cellDoubleClicked.connect(self._on_port_dblclick)
+        self._code_tbl.cellDoubleClicked.connect(self._on_code_dblclick)
 
         for widget, label, tip in (
             (self._proto_tbl, "Protocol Hierarchy", "Percentage of packets and bytes per protocol (double-click to filter)"),
@@ -383,6 +398,7 @@ class StatisticsTab(QWidget):
             (self._ep_tbl, "Endpoints", "Unique IP/MAC hosts with resolved hostnames and OUI vendors (double-click to filter)"),
             (self._proc_tbl, "By Process", "Windows apps ranked by network usage and errors (double-click to filter)"),
             (self._port_tbl, "Port Usage", "TCP/UDP ports ranked by bandwidth and packet count (double-click to filter)"),
+            (self._code_tbl, "DNS & HTTP Codes", "Breakdown of DNS RCODEs and HTTP status codes (double-click to filter)"),
             (self._size_tbl, "Packet Lengths", "Packet size distribution across standard MTU buckets"),
             (self._srt_tbl, "Service Response Time", "DNS, HTTP, and SMB2 min/avg/p95/max latency in ms"),
             (self._resolved_tbl, "Resolved Addresses", "All passively learned IP hostnames, CDN owners, and MAC OUI vendors"),
@@ -444,6 +460,10 @@ class StatisticsTab(QWidget):
         if it is not None and it.text().strip().isdigit():
             self.apply_filter_requested.emit(f"port == {it.text().strip()}")
 
+    def _on_code_dblclick(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._code_rows):
+            self.apply_filter_requested.emit(self._code_rows[row].filter_expr)
+
     def set_stats(
         self,
         buckets: list[IoBucket],
@@ -456,6 +476,7 @@ class StatisticsTab(QWidget):
         sizes: list[PacketSizeBucket] | None = None,
         resolved: list[ResolvedAddressRow] | None = None,
         ports: list[PortUsageRow] | None = None,
+        codes: list[CodeBreakdownRow] | None = None,
     ) -> None:
         self._conv_rows = conversations
         self._io_graph.set_buckets(buckets)
@@ -528,3 +549,10 @@ class StatisticsTab(QWidget):
             )
             for c, v in enumerate(vals):
                 self._port_tbl.setItem(r, c, QTableWidgetItem(v))
+
+        self._code_rows = list(codes or [])
+        self._code_tbl.setRowCount(len(self._code_rows))
+        for r, cd in enumerate(self._code_rows):
+            vals = (cd.protocol, cd.code, cd.meaning, str(cd.count), f"{cd.pct:.1f}%")
+            for c, v in enumerate(vals):
+                self._code_tbl.setItem(r, c, QTableWidgetItem(v))

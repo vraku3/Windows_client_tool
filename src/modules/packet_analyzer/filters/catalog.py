@@ -98,6 +98,7 @@ FILTER_FIELDS: tuple[FieldMeta, ...] = (
     FieldMeta("udp.dstport", "int", "UDP", "UDP destination port number", _INT_OPS, ("udp.dstport == 53",)),
     FieldMeta("udp.stream", "int", "UDP", "Unique conversation index assigned to each UDP flow", _INT_OPS, ("udp.stream == 0",)),
     FieldMeta("udp.length", "int", "UDP", "UDP header + payload length in bytes", _INT_OPS, ("udp.length > 1200",)),
+    FieldMeta("service", "str", "Simple", "IANA service name for either port (https, dns, smb, rdp, http, ntp, quic)", _STR_OPS, ('service == "https"', 'service == "dns"', 'service == "smb"')),
     # Layer 7 — DNS, HTTP, TLS, DHCP, SMB2
     FieldMeta("dns.id", "int", "DNS", "16-bit DNS transaction ID matching a query to its answer", _INT_OPS, ("dns.id == 0x1001",)),
     FieldMeta("dns.flags.response", "bool", "DNS", "0 = DNS Query (request), 1 = DNS Response (answer)", _BOOL_OPS, ("dns.flags.response == 0", "dns.flags.response == 1")),

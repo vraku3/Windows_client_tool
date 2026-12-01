@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 
 from modules.packet_analyzer.capture.base import BackendInfo, CaptureInterface
 from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
+from modules.packet_analyzer.export.exporters import LLM_PROMPT_PRESETS
 from modules.packet_analyzer.store.color_rules import DEFAULT_COLOR_RULES
 from modules.packet_analyzer.ui.packet_model import (
     TIME_MODE_DELTA_CAPTURED,
@@ -209,6 +210,7 @@ class PacketToolbar(QWidget):
             ("pcapng", "Save as PCAPNG (Wireshark native + comments)", "Save capture in PCAPNG format preserving packet comments and PktMon drop tags"),
             ("pcap", "Save as Classic PCAP", "Save capture in legacy libpcap format"),
             ("html", "Export Interactive HTML Diagnostic Report", "Export a self-contained HTML report with KPIs, findings, top processes, and latencies"),
+            ("llm_md", "Export LLM Diagnostic Bundle (.md)", "Save the full capture summary, findings, and process breakdown as a Markdown file for AI analysis"),
             ("csv", "Export Packet List as CSV", "Export packet summaries to a spreadsheet-friendly CSV file"),
             ("json", "Export Packet List as JSON", "Export packet summaries as structured JSON"),
             ("text", "Export Packet List as Plain Text", "Export formatted packet table as a text report"),
@@ -224,6 +226,13 @@ class PacketToolbar(QWidget):
         self._llm_sum_btn.setToolTip("Copy a compact executive summary of the entire capture (findings, top processes, latencies) for an LLM")
         self._llm_sum_btn.clicked.connect(self.copy_summary_llm_requested.emit)
         row1.addWidget(self._llm_sum_btn)
+
+        self._llm_preset_combo = QComboBox()
+        for pid, (plabel, _inst) in LLM_PROMPT_PRESETS.items():
+            self._llm_preset_combo.addItem(f"LLM: {plabel}", pid)
+        self._llm_preset_combo.setToolTip("Choose the analysis focus appended to every 'Copy for LLM' export")
+        self._llm_preset_combo.setAccessibleName("LLM Analysis Focus Preset")
+        row1.addWidget(self._llm_preset_combo)
 
         self._anon_chk = QCheckBox("Anonymize LLM")
         self._anon_chk.setChecked(False)
@@ -298,6 +307,9 @@ class PacketToolbar(QWidget):
 
     def anonymize_llm(self) -> bool:
         return self._anon_chk.isChecked()
+
+    def llm_preset(self) -> str:
+        return str(self._llm_preset_combo.currentData() or "general")
 
     def set_backend_info(self, info: BackendInfo, elevated: bool) -> None:
         self._backend_pill.setText(f"Engine: {info.display_name}")

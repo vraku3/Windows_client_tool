@@ -4,6 +4,7 @@ from __future__ import annotations
 from array import array
 import logging
 from pathlib import Path
+import time
 from typing import Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -125,6 +126,8 @@ class PacketAnalyzerShell(QWidget):
         self._capture_worker = None
         self._thread_pool = None
         self._workers: list = []
+        self._live_start_mono: float = 0.0
+        self._live_total_bytes: int = 0
         self.setAcceptDrops(True)
 
         root = QVBoxLayout(self)
@@ -160,11 +163,32 @@ class PacketAnalyzerShell(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setAccessibleName("Packet Analyzer Workspace Tabs")
 
-        # Tab 1: Packets (Plain-English Banner + Packet List + Protocol Tree / Hex Inspector)
+        # Tab 1: Packets (Onboarding Bar + Plain-English Banner + Packet List + Protocol Tree / Hex Inspector)
         packets_page = QWidget()
         pp_lay = QVBoxLayout(packets_page)
         pp_lay.setContentsMargins(4, 4, 4, 4)
         pp_lay.setSpacing(6)
+
+        self._empty_bar = QFrame(packets_page)
+        self._empty_bar.setObjectName("paSampleCard")
+        eb_row = QHBoxLayout(self._empty_bar)
+        eb_row.setContentsMargins(10, 6, 10, 6)
+        eb_row.setSpacing(8)
+        eb_title = QLabel("Quick Start — no packets loaded yet:")
+        eb_title.setObjectName("secCardTitle")
+        eb_row.addWidget(eb_title)
+        for btn_txt, btn_tip, btn_cb in (
+            ("▶ Start Live Capture", "Begin capturing live packets on the selected Windows adapter", self.start_live_capture),
+            ("📂 Open PCAP / PCAPNG", "Open an existing Wireshark or PktMon capture file from disk", self.open_capture_dialog),
+            ("🧪 Load All-in-One Example", "Load the built-in multi-protocol troubleshooting trace immediately", lambda: self.load_sample_trace("all_in_one")),
+        ):
+            qb = QPushButton(btn_txt)
+            qb.setObjectName("secPrimaryBtn" if "Example" in btn_txt else "compactBtn")
+            qb.setToolTip(btn_tip)
+            qb.clicked.connect(btn_cb)
+            eb_row.addWidget(qb)
+        eb_row.addStretch(1)
+        pp_lay.addWidget(self._empty_bar)
 
         self.summary_banner = PacketSummaryBanner(packets_page)
         pp_lay.addWidget(self.summary_banner)
@@ -285,6 +309,7 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.edit_comment_requested.connect(self._edit_comment)
         self.packet_list.copy_for_llm_requested.connect(self._copy_packet_for_llm)
         self.packet_list.copy_diff_llm_requested.connect(self._copy_packet_diff_for_llm)
+        self.packet_list.detach_packet_requested.connect(self._open_detached_packet_window)
         self.packet_list.jump_error_requested.connect(self._jump_error)
         self.packet_list.go_to_packet_requested.connect(self._go_to_packet_dialog)
         self.packet_list.copy_filtered_llm_requested.connect(self._copy_filtered_view_for_llm)
@@ -386,6 +411,7 @@ class PacketAnalyzerShell(QWidget):
         self.store.clear()
         batch = [fast_dissect(rp) for rp in raw_packets]
         self.store.append_batch(batch)
+        self._empty_bar.setVisible(len(self.store) == 0)
         self._recompute_analysis()
         self.filter_bar.clear_filter()
         self._status_lbl.setText(
@@ -545,6 +571,31 @@ class PacketAnalyzerShell(QWidget):
         layers = self.store.get_layers(store_idx)
         self.protocol_tree.set_layers(layers)
         self.hex_view.set_data(pkt.raw_bytes)
+
+    def _open_detached_packet_window(self, store_idx: int) -> None:
+        if not (0 <= store_idx < len(self.store)):
+            return
+        pkt = self.store.get_record(store_idx)
+        layers = self.store.get_layers(store_idx)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Frame #{store_idx + 1} — {pkt.protocol} ({pkt.src} -> {pkt.dst})")
+        dlg.resize(900, 600)
+        lay = QVBoxLayout(dlg)
+        banner = PacketSummaryBanner(dlg)
+        banner.set_packet(pkt, resolver=self.store.resolver)
+        lay.addWidget(banner)
+        split = QSplitter(Qt.Orientation.Horizontal, dlg)
+        ptree = ProtocolTreeWidget(split)
+        ptree.set_layers(layers)
+        hview = HexViewWidget(self._palette, split)
+        hview.set_data(pkt.raw_bytes)
+        ptree.byte_range_selected.connect(hview.set_highlight)
+        hview.byte_clicked.connect(ptree.select_byte_offset)
+        split.addWidget(ptree)
+        split.addWidget(hview)
+        split.setSizes([520, 380])
+        lay.addWidget(split, 1)
+        dlg.show()
 
     def _follow_stream(self, stream_id: int) -> None:
         self.tabs.setCurrentIndex(2)
@@ -964,6 +1015,7 @@ class PacketAnalyzerShell(QWidget):
         self.tabs.setTabText(1, "Findings & Diagnostics")
         self.streams_tab.set_data([], [])
         self.stats_tab.set_stats([], [], [], [], [], [])
+        self._empty_bar.setVisible(True)
         self._update_health_pills()
         self._status_lbl.setText("Cleared capture buffer.")
 
@@ -981,6 +1033,9 @@ class PacketAnalyzerShell(QWidget):
         self.store.clear()
         self.packet_model.reset_to_all()
         self.filter_bar.set_match_counts(0, 0)
+        self._live_start_mono = time.monotonic()
+        self._live_total_bytes = 0
+        self._empty_bar.setVisible(False)
         self.toolbar.set_capturing(True)
 
         backend = self.capture_manager.create_backend()
@@ -1037,6 +1092,7 @@ class PacketAnalyzerShell(QWidget):
         if not widget_is_valid(self):
             return
         start, end = self.store.append_batch(dissected_batch)
+        self._live_total_bytes += sum(self.store.lengths[i] for i in range(start, end))
         cf = self._compiled_filter
         if cf is None:
             self.packet_model.append_visible_range(start, end)
@@ -1045,7 +1101,14 @@ class PacketAnalyzerShell(QWidget):
             self.packet_model.append_visible_indices(matched)
         if self.packet_list.auto_scroll_enabled():
             self.packet_list.table.scrollToBottom()
-        self.filter_bar.set_match_counts(self.packet_model.rowCount(), len(self.store))
+        total_n = len(self.store)
+        self.filter_bar.set_match_counts(self.packet_model.rowCount(), total_n)
+        elapsed = max(0.1, time.monotonic() - self._live_start_mono)
+        pps = total_n / elapsed
+        kbps = (self._live_total_bytes / 1024.0) / elapsed
+        self._status_lbl.setText(
+            f"Capturing live: {total_n:,} packets | {pps:.1f} pkts/s | {kbps:.1f} KB/s ({self._live_total_bytes / 1024.0:.1f} KB total)"
+        )
 
     def _on_live_capture_ended(self, message: str) -> None:
         if not widget_is_valid(self):

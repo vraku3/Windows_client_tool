@@ -41,6 +41,7 @@ class PacketListContainer(QWidget):
     edit_comment_requested = pyqtSignal(int)
     copy_for_llm_requested = pyqtSignal(int)
     copy_diff_llm_requested = pyqtSignal(int, int)  # idx_a, idx_b
+    detach_packet_requested = pyqtSignal(int)  # store_idx
     jump_error_requested = pyqtSignal(int)  # +1 or -1
     go_to_packet_requested = pyqtSignal()
     copy_filtered_llm_requested = pyqtSignal()
@@ -151,6 +152,7 @@ class PacketListContainer(QWidget):
         self.table.setSortingEnabled(True)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._on_context_menu)
+        self.table.doubleClicked.connect(self._on_row_double_clicked)
         self.table.setAccessibleName("Captured Packets Table")
         self.table.setAccessibleDescription(
             "Virtualized list of captured or loaded network packets with protocol color coding."
@@ -267,6 +269,12 @@ class PacketListContainer(QWidget):
         else:
             self.packet_selected.emit(-1)
 
+    def _on_row_double_clicked(self, index) -> None:
+        if index.isValid():
+            s_idx = self._model.store_index_for_row(index.row())
+            if s_idx >= 0:
+                self.detach_packet_requested.emit(s_idx)
+
     def _find_step(self, direction: int) -> None:
         query = self._find_input.text().strip()
         row_count = self._model.rowCount()
@@ -348,6 +356,8 @@ class PacketListContainer(QWidget):
         act_hide_proto.setToolTip("Append exclusion to hide all packets of this protocol")
 
         menu.addSeparator()
+        act_detach = menu.addAction(f"Pop Out Frame #{s_idx + 1} in Floating Window")
+        act_detach.setToolTip("Open this packet in a separate floating window while you browse other packets")
         act_set_base = menu.addAction(f"Set Frame #{s_idx + 1} as Diff Baseline")
         act_set_base.setToolTip("Remember this packet so you can compare another packet against it for an LLM")
         act_diff_llm = None
@@ -410,6 +420,8 @@ class PacketListContainer(QWidget):
             self.append_filter_requested.emit("&&", f"!(ip.dst == {dst})")
         elif chosen == act_hide_proto:
             self.append_filter_requested.emit("&&", f"!({proto})")
+        elif chosen == act_detach:
+            self.detach_packet_requested.emit(s_idx)
         elif chosen == act_set_base:
             self._diff_baseline = s_idx
         elif act_diff_llm is not None and chosen == act_diff_llm:

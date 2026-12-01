@@ -614,18 +614,21 @@ def _build_suggestions(
                     return tuple(
                         CompletionItem(
                             insert_text=v,
-                            label=v,
+                            label=f"{v} ({cnt} pkts)",
                             kind="Value",
-                            description=f"Seen in current capture for {field_before}",
+                            description=f"Seen {cnt}x in current capture for {field_before}",
                         )
-                        for v in live_vals[:10]
+                        for v, cnt in live_vals[:12]
                     )
 
-    items: list[CompletionItem] = []
+    scored: list[tuple[int, int, CompletionItem]] = []
     # Shortcuts first (beginner-friendly)
     for sc in SHORTCUT_MACROS:
-        if not partial or partial in sc.name.lower() or partial in sc.description.lower():
-            items.append(
+        rank = _fuzzy_rank(partial, sc.name, sc.description)
+        if rank is not None:
+            scored.append((
+                rank,
+                0,
                 CompletionItem(
                     insert_text=sc.name,
                     label=sc.name,
@@ -633,39 +636,53 @@ def _build_suggestions(
                     description=sc.description,
                     example=sc.example,
                     canonical_hint=f"-> {sc.canonical}",
-                )
-            )
+                ),
+            ))
     # Full Wireshark fields
     for fm in FILTER_FIELDS:
-        if not partial or partial in fm.name.lower() or partial in fm.description.lower():
-            items.append(
+        rank = _fuzzy_rank(partial, fm.name, fm.description)
+        if rank is not None:
+            scored.append((
+                rank,
+                1,
                 CompletionItem(
                     insert_text=fm.name,
                     label=fm.name,
                     kind=f"Field ({fm.value_type})",
                     description=fm.description,
                     example=fm.examples[0] if fm.examples else fm.name,
-                )
-            )
-    # Sort exact prefix matches first
-    if partial:
-        items.sort(key=lambda c: (0 if c.label.lower().startswith(partial) else 1, c.label))
-    return tuple(items[:24])
+                ),
+            ))
+    scored.sort(key=lambda t: (t[0], t[1], t[2].label))
+    return tuple(t[2] for t in scored[:24])
 
 
-def _collect_live_values(store: PacketStore, fname: str) -> list[str]:
-    seen: list[str] = []
-    seen_set: set[str] = set()
-    limit = min(len(store), 500)
+def _fuzzy_rank(partial: str, name: str, description: str) -> Optional[int]:
+    if not partial:
+        return 0
+    nl = name.lower()
+    if nl.startswith(partial):
+        return 0
+    if partial in nl:
+        return 1
+    if partial in description.lower():
+        return 2
+    # Subsequence fuzzy match (e.g. "retr" -> "tcp.analysis.retransmission")
+    it = iter(nl)
+    if all(ch in it for ch in partial):
+        return 3
+    return None
+
+
+def _collect_live_values(store: PacketStore, fname: str) -> list[tuple[str, int]]:
+    counts: dict[str, int] = {}
+    limit = min(len(store), 1000)
     for i in range(limit):
         for v in _get_field_values(store, i, fname):
             s = str(v)
             if not s:
                 continue
             formatted = f'"{s}"' if (isinstance(v, str) and not re.match(r"^[0-9.:/]+$", s)) else s
-            if formatted not in seen_set:
-                seen_set.add(formatted)
-                seen.append(formatted)
-                if len(seen) >= 12:
-                    return seen
+            counts[formatted] = counts.get(formatted, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
     return seen

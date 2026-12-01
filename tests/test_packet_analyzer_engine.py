@@ -441,3 +441,28 @@ def test_wave5_service_filter_code_breakdown_llm_presets_and_notes():
     assert "# Packet Incident Timeline (2 Annotated Frames)" in tl
     assert "Investigating spike" in tl
     assert "192.168.1.10" not in tl
+
+
+def test_wave6_fuzzy_autocomplete_frequency_and_windows_context():
+    from modules.packet_analyzer.export.exporters import format_capture_summary_for_llm
+    from modules.packet_analyzer.filters.engine import validate_filter
+
+    store, findings = _load_sample("all_in_one")
+
+    # 1. Fuzzy autocomplete (`retr` -> `tcp.retrans` / `tcp.analysis.retransmission`)
+    sugg = validate_filter("retr", 4, store=store).suggestions
+    labels = [s.label for s in sugg]
+    assert any("retrans" in lb for lb in labels)
+
+    # 2. Value frequency counts in autocomplete (`ip.src == `)
+    val_sugg = validate_filter("ip.src == ", 10, store=store).suggestions
+    assert len(val_sugg) > 0
+    assert any("pkts)" in s.label for s in val_sugg)
+
+    # 3. Local Windows PC Context included in capture summary
+    summary = format_capture_summary_for_llm(store, findings, anonymize=False)
+    assert "Windows PC Context" in summary
+
+    # 4. UDP Gaming Stability Score present on all_in_one sample
+    jitter_f = [f for f in findings if f.finding_id == "udp.jitter"]
+    assert jitter_f and "Stability" in jitter_f[0].title

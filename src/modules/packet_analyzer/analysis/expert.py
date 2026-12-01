@@ -55,6 +55,7 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
 
     http_5xx: list[int] = []
     http_4xx: list[int] = []
+    http_3xx_by_host: dict[str, list[int]] = defaultdict(list)
     http_slow: list[int] = []
     http_max_ms: float = 0.0
     cleartext_http: list[int] = []
@@ -293,6 +294,8 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
                 elif code >= 400:
                     http_4xx.append(frame_no)
                     store.set_expert_mask(i, EXPERT_MASK_WARNING)
+                elif code in (301, 302, 307, 308):
+                    http_3xx_by_host[src].append(frame_no)
 
         # TLS
         if proto == "TLS" and meta:
@@ -578,13 +581,25 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
         "Compare TCP handshake latency vs HTTP response time to isolate server vs network delay.",
         http_slow, "http.time > 1.0",
     )
+    udp_stability = max(0, min(100, 100 - int(udp_max_gap_ms / 4.0) - len(udp_jitter_frames) * 3))
     _add(
         "udp.jitter", "warning", "UDP",
-        f"Real-Time UDP Jitter / Lag Spikes (max gap {udp_max_gap_ms:.0f} ms)",
-        f"A steady UDP stream (gaming/VoIP) experienced {len(udp_jitter_frames)} sudden timing gap(s) up to {udp_max_gap_ms:.0f} ms.",
+        f"Real-Time UDP Jitter / Lag Spikes (max gap {udp_max_gap_ms:.0f} ms | Stability {udp_stability}/100)",
+        f"A steady UDP stream (gaming/VoIP) experienced {len(udp_jitter_frames)} sudden timing gap(s) up to {udp_max_gap_ms:.0f} ms (Stability Score: {udp_stability}/100).",
         "Causes voice roboting/cutouts in Discord or micro-stutters/rubber-banding in online games.",
         "Switch from Wi-Fi to Ethernet, enable router QoS/SQM, and pause background downloads (Windows Update/Steam/OneDrive).",
         udp_jitter_frames, "udp && frame.time_delta > 0.05",
+    )
+    redirect_loop_frames = [fn for frames in http_3xx_by_host.values() if len(frames) >= 5 for fn in frames]
+    for fn in redirect_loop_frames:
+        store.set_expert_mask(fn - 1, EXPERT_MASK_WARNING)
+    _add(
+        "http.redirect_loop", "warning", "HTTP",
+        f"Possible HTTP Redirect Loop ({len(redirect_loop_frames)} 3xx redirects)",
+        "The same server returned 5 or more HTTP 301/302/307/308 redirects in quick succession.",
+        "Browsers abort with 'ERR_TOO_MANY_REDIRECTS' when cookies, HTTPS rules, or reverse proxies loop.",
+        "Open Follow Stream on the HTTP conversation to inspect the Location header chain and clear site cookies.",
+        redirect_loop_frames, "http.response.code >= 300 && http.response.code < 400",
     )
     _add(
         "smb.slow", "warning", "SMB/Windows",

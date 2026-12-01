@@ -418,6 +418,27 @@ def anonymize_llm_text(text: str) -> str:
     return text
 
 
+def _local_windows_network_context() -> str:
+    """Collect a zero-subprocess local PC network snapshot (hostname + local IPv4s)."""
+    try:
+        import socket
+        host = socket.gethostname()
+        ips: list[str] = []
+        try:
+            import psutil
+            for _nic, addrs in psutil.net_if_addrs().items():
+                for a in addrs:
+                    if getattr(a, "family", None) == socket.AF_INET and not a.address.startswith(("127.", "169.254.")):
+                        if a.address not in ips:
+                            ips.append(a.address)
+        except Exception:
+            pass
+        ip_str = ", ".join(ips[:4]) if ips else "unknown"
+        return f"Host `{host}` | Local IPv4(s): `{ip_str}`"
+    except Exception:
+        return ""
+
+
 def format_capture_summary_for_llm(
     store: PacketStore,
     findings: list[ExpertFinding],
@@ -429,6 +450,7 @@ def format_capture_summary_for_llm(
     dur = (store.timestamps[-1] - store.first_timestamp) if n >= 2 else 0.0
     errs = sum(1 for f in findings if f.severity == "error")
     warns = sum(1 for f in findings if f.severity == "warning")
+    local_ctx = _local_windows_network_context()
 
     lines = [
         "# Full Windows Capture Executive Summary (For LLM Analysis)",
@@ -437,6 +459,8 @@ def format_capture_summary_for_llm(
         f"- **Total Packets**: `{n:,}` | **Total Bytes**: `{total_bytes:,}` ({total_bytes / 1024.0:.1f} KB) | **Duration**: `{dur:.2f}s`",
         f"- **Automated Findings**: `{errs}` Errors, `{warns}` Warnings, `{len(findings)}` Total",
     ]
+    if local_ctx:
+        lines.append(f"- **Windows PC Context**: {local_ctx}")
 
     if findings:
         lines.extend(["", "## Detected Findings (Top 15)"])

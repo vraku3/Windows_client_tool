@@ -5,6 +5,7 @@ import html
 from typing import Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -227,11 +228,30 @@ class StreamsTab(QWidget):
         self._obj_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._obj_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._obj_table.setAccessibleName("Extracted HTTP Objects Table")
-        self._obj_table.setToolTip("Select an extracted HTTP object and click Save Selected Object to export it")
-        self._obj_table.currentCellChanged.connect(
-            lambda r, _c, _pr, _pc: self._save_obj_btn.setEnabled(0 <= r < len(self._http_objects))
-        )
-        op_lay.addWidget(self._obj_table, 1)
+        self._obj_table.setToolTip("Select an extracted HTTP object to preview it on the right or save it to disk")
+        self._obj_table.currentCellChanged.connect(self._on_obj_row_changed)
+
+        obj_split = QSplitter(Qt.Orientation.Horizontal)
+        obj_split.addWidget(self._obj_table)
+
+        preview_box = QWidget()
+        pb_lay = QVBoxLayout(preview_box)
+        pb_lay.setContentsMargins(4, 0, 0, 0)
+        self._obj_img_lbl = QLabel()
+        self._obj_img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._obj_img_lbl.setVisible(False)
+        pb_lay.addWidget(self._obj_img_lbl)
+
+        self._obj_text_preview = QTextEdit()
+        self._obj_text_preview.setObjectName("mono")
+        self._obj_text_preview.setReadOnly(True)
+        self._obj_text_preview.setPlaceholderText("Select an HTTP object to preview its image thumbnail, JSON, or text body.")
+        self._obj_text_preview.setAccessibleName("HTTP Object Preview")
+        self._obj_text_preview.setToolTip("Inline preview of the selected extracted HTTP response body")
+        pb_lay.addWidget(self._obj_text_preview, 1)
+        obj_split.addWidget(preview_box)
+        obj_split.setSizes([620, 360])
+        op_lay.addWidget(obj_split, 1)
 
         self._sub_tabs.addTab(obj_page, "Export HTTP Objects")
         self._sub_tabs.setTabToolTip(1, "Extract and save reconstructed HTTP response bodies (HTML, JSON, files)")
@@ -425,6 +445,25 @@ class StreamsTab(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Save Extracted HTTP Object", obj.filename, "All Files (*.*)")
         if path:
             export_http_object(path, obj)
+
+    def _on_obj_row_changed(self, row: int, _col: int, _pr: int, _pc: int) -> None:
+        valid = 0 <= row < len(self._http_objects)
+        self._save_obj_btn.setEnabled(valid)
+        self._obj_img_lbl.setVisible(False)
+        self._obj_text_preview.clear()
+        if not valid:
+            return
+        obj = self._http_objects[row]
+        ct = obj.content_type.lower()
+        if ct.startswith("image/") or obj.filename.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")):
+            pm = QPixmap()
+            if pm.loadFromData(obj.payload):
+                self._obj_img_lbl.setPixmap(pm.scaled(320, 220, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                self._obj_img_lbl.setVisible(True)
+                self._obj_text_preview.setPlainText(f"Image preview: {pm.width()}x{pm.height()} px ({len(obj.payload):,} B)\nContent-Type: {obj.content_type}")
+                return
+        preview = obj.payload[:8192].decode("utf-8", errors="replace")
+        self._obj_text_preview.setPlainText(preview)
 
     def _on_save_all_objects(self) -> None:
         if not self._http_objects:

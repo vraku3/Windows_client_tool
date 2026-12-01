@@ -396,8 +396,17 @@ class SmartFilterBar(QWidget):
 
         if res.valid:
             self._set_filter_state("valid")
-            if res.canonical_hint:
-                self._hint_label.setText(res.canonical_hint)
+            preview_txt = ""
+            if len(self._store) > 0 and len(self._store) <= 50_000:
+                try:
+                    from modules.packet_analyzer.filters.engine import compile_filter
+                    n_match = len(compile_filter(text.strip()).match_indices(self._store))
+                    preview_txt = f"Preview: would match {n_match:,} / {len(self._store):,} packets"
+                except Exception:
+                    preview_txt = ""
+            hint_parts = [p for p in (res.canonical_hint, preview_txt) if p]
+            if hint_parts:
+                self._hint_label.setText("   |   ".join(hint_parts))
                 self._hint_label.setVisible(True)
             else:
                 self._hint_label.setVisible(False)

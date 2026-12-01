@@ -111,7 +111,10 @@ class App:
     def start(self) -> None:
         """Initialize theme and start all registered modules."""
         theme = self.config.get("app.theme", "dark")
-        self.theme.apply_theme(theme)
+        accent = self.config.get("app.theme_accent", "")
+        scale = int(self.config.get("app.theme_font_scale", 100) or 100)
+        radius = self.config.get("app.theme_radius_mode", "modern") or "modern"
+        self.theme.apply_theme(theme, accent_override=accent, font_scale=scale, radius_mode=radius)
         self.module_registry.start_all(self)
 
     def shutdown(self) -> None:

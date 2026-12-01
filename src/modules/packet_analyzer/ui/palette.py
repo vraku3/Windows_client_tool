@@ -20,8 +20,9 @@ class PacketPalette:
         return self._theme
 
     def set_theme(self, theme: str) -> None:
+        from core.curated_themes import is_light_theme
         self._theme = theme or "dark"
-        is_light = self._theme == "light"
+        is_light = is_light_theme(self._theme)
         self._brushes.clear()
         for idx, rule in enumerate(DEFAULT_COLOR_RULES):
             bg = QColor(rule.light_bg if is_light else rule.dark_bg)

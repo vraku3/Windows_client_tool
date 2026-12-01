@@ -24,8 +24,19 @@ PHOSPHOR_THEMES: Dict[str, Tuple[str, str]] = {
     "mono": ("#e6e6e6", "#000000"),
 }
 
-LABELS = {"dark": "Dark", "light": "Light", "green": "Green phosphor",
-          "amber": "Amber phosphor", "blue": "Blue phosphor", "mono": "Monochrome"}
+LABELS = {
+    "dark": "Dark",
+    "light": "Light (Fluent Slate)",
+    "nord": "Nord Frost",
+    "dracula": "Dracula",
+    "catppuccin": "Catppuccin Mocha",
+    "tokyo_night": "Tokyo Night",
+    "solarized_light": "Solarized Light",
+    "green": "Green phosphor",
+    "amber": "Amber phosphor",
+    "blue": "Blue phosphor",
+    "mono": "Monochrome",
+}
 
 #: The dark theme's own pane and text greys: the two ends of the ramp.
 _DARK_BG_LEVEL, _DARK_FG_LEVEL = 30, 212

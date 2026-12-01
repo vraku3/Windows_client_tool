@@ -17,8 +17,12 @@ from core.semantic_colors import (
 # App-wide restyles must not repolish windows earlier modules left (conftest).
 pytestmark = pytest.mark.usefixtures("fresh_widgets")
 
-#: dark and light, plus the four phosphor themes derived from dark (core/phosphor.py).
-ALL_THEMES = {"dark", "light", "green", "amber", "blue", "mono"}
+#: dark, light, 5 curated themes, and the 4 phosphor themes.
+ALL_THEMES = {
+    "dark", "light",
+    "nord", "dracula", "catppuccin", "tokyo_night", "solarized_light",
+    "green", "amber", "blue", "mono",
+}
 
 
 def _luminance(hex_colour: str) -> float:

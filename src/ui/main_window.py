@@ -8,8 +8,8 @@ from typing import Dict, Optional
 from PyQt6.QtCore import QAbstractNativeEventFilter, QByteArray, Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QScrollArea, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from core.admin_utils import is_admin, restart_as_admin
@@ -150,9 +150,27 @@ class MainWindow(QMainWindow):
         theme_mgr = getattr(self._app, "theme", None)
         is_light = getattr(theme_mgr, "current_theme", "dark") == "light"
         self._theme_toggle_action = QAction("☀️ Light" if is_light else "🌙 Dark", self)
-        self._theme_toggle_action.setToolTip("Switch between Dark and Light themes")
+        self._theme_toggle_action.setToolTip("Quick toggle between Dark and Light themes")
         self._theme_toggle_action.triggered.connect(self._quick_toggle_theme)
         self._toolbar.addAction(self._theme_toggle_action)
+
+        self._themes_btn = QToolButton(self)
+        self._themes_btn.setText("🎨 Themes ▾")
+        self._themes_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._themes_btn.setToolTip("Switch between all 11 built-in themes or open Theme Studio (Ctrl+Shift+T)")
+        t_menu = QMenu(self._themes_btn)
+        from core.phosphor import LABELS as _THEME_LABELS
+        if theme_mgr is not None:
+            for tid in theme_mgr.THEMES:
+                act = t_menu.addAction(_THEME_LABELS.get(tid, tid))
+                act.setToolTip(f"Apply the '{_THEME_LABELS.get(tid, tid)}' theme")
+                act.triggered.connect(lambda _c=False, t=tid: self._apply_named_theme(t))
+        t_menu.addSeparator()
+        studio_act = t_menu.addAction("🎨 Theme Studio... (Ctrl+Shift+T)")
+        studio_act.setToolTip("Open Theme Studio to preview all 11 themes and customize Accent, Font Scale, and Corners")
+        studio_act.triggered.connect(self._open_theme_studio)
+        self._themes_btn.setMenu(t_menu)
+        self._toolbar.addWidget(self._themes_btn)
 
         self._filter_panel = FilterPanel(self)
         self._filter_panel.setAccessibleName("Search filters")
@@ -184,8 +202,30 @@ class MainWindow(QMainWindow):
         if theme_mgr is None:
             return
         new_theme = theme_mgr.toggle()
+        self._app.config.set("app.theme", new_theme)
+        self._app.config.save()
         if hasattr(self, "_theme_toggle_action"):
             self._theme_toggle_action.setText("☀️ Light" if new_theme == "light" else "🌙 Dark")
+
+    def _apply_named_theme(self, theme_id: str) -> None:
+        theme_mgr = getattr(self._app, "theme", None)
+        if theme_mgr is None:
+            return
+        theme_mgr.apply_theme(theme_id)
+        self._app.config.set("app.theme", theme_id)
+        self._app.config.save()
+        if hasattr(self, "_theme_toggle_action"):
+            from core.curated_themes import is_light_theme
+            self._theme_toggle_action.setText("☀️ Light" if is_light_theme(theme_id) else "🌙 Dark")
+
+    def _open_theme_studio(self) -> None:
+        from ui.theme_studio_dialog import ThemeStudioDialog
+        dlg = ThemeStudioDialog(self._app, self)
+        dlg.exec()
+        if hasattr(self, "_theme_toggle_action"):
+            from core.curated_themes import is_light_theme
+            cur = getattr(self._app.theme, "current_theme", "dark")
+            self._theme_toggle_action.setText("☀️ Light" if is_light_theme(cur) else "🌙 Dark")
 
     def _on_notify_balloon(self, data) -> None:
         """Modules publish NOTIFY_BALLOON instead of reaching into MainWindow
@@ -521,6 +561,10 @@ class MainWindow(QMainWindow):
         theme_action = QAction("Toggle &Theme", self)
         theme_action.triggered.connect(self._toggle_theme)
         view_menu.addAction(theme_action)
+        theme_studio_action = QAction("🎨 Theme &Studio...", self)
+        theme_studio_action.setShortcut(QKeySequence("Ctrl+Shift+T"))
+        theme_studio_action.triggered.connect(self._open_theme_studio)
+        view_menu.addAction(theme_studio_action)
         self._always_on_top_action = QAction("Always on &top", self)
         self._always_on_top_action.setCheckable(True)
         self._always_on_top_action.setChecked(self._always_on_top)

@@ -22,7 +22,11 @@ from core.semantic_colors import (
 )
 from tests.test_semantic_colors import _contrast
 
-ALL_THEMES = {"dark", "light", "green", "amber", "blue", "mono"}
+ALL_THEMES = {
+    "dark", "light",
+    "nord", "dracula", "catppuccin", "tokyo_night", "solarized_light",
+    "green", "amber", "blue", "mono",
+}
 STYLES = pathlib.Path(__file__).resolve().parent.parent / "src" / "ui" / "styles"
 
 #: The QSS contract of the Cleanup redesign (ui-plan section 4). safetyBadge
@@ -98,8 +102,12 @@ def test_chart_accessor_cycles_and_follows_the_theme():
 # --------------------------------------------------------------------------
 
 def _sheet(theme):
+    from core import curated_themes
     if theme == "light":
         return (STYLES / "light.qss").read_text(encoding="utf-8")
+    if theme in curated_themes.CURATED_THEMES:
+        base = (STYLES / f"{curated_themes.CURATED_THEMES[theme].base}.qss").read_text(encoding="utf-8")
+        return curated_themes.recolour_qss(base, theme)
     dark = (STYLES / "dark.qss").read_text(encoding="utf-8")
     return dark if theme == "dark" else phosphor.recolour_qss(dark, theme)
 

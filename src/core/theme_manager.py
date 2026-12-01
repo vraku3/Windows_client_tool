@@ -4,7 +4,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from core import phosphor
+from core import curated_themes, phosphor
 from core.semantic_colors import (
     CHROME_PALETTES,
     PANE_BACKGROUND,
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class ThemeManager(QObject):
-    """Manages dark/light theme switching via QSS stylesheets."""
+    """Manages dark/light/curated/phosphor theme switching via QSS stylesheets."""
 
     #: Emitted with the new theme name once a theme has actually been applied.
     #: A stylesheet reaches everything that paints through the style and
@@ -28,29 +28,76 @@ class ThemeManager(QObject):
     #: would be acting on a theme that is not in force.
     theme_changed = pyqtSignal(str)
 
-    THEMES = ("dark", "light") + tuple(phosphor.PHOSPHOR_THEMES)
+    THEMES = (
+        ("dark", "light")
+        + tuple(curated_themes.CURATED_THEMES)
+        + tuple(phosphor.PHOSPHOR_THEMES)
+    )
 
     def __init__(self, styles_dir: str):
         super().__init__()
         self._styles_dir = styles_dir
         self._current_theme: str = "dark"
+        self._accent_override: str = ""
+        self._font_scale: int = 100
+        self._radius_mode: str = "modern"
 
     @property
     def current_theme(self) -> str:
         return self._current_theme
 
-    def apply_theme(self, theme: str) -> None:
+    @property
+    def accent_override(self) -> str:
+        return self._accent_override
+
+    @property
+    def font_scale(self) -> int:
+        return self._font_scale
+
+    @property
+    def radius_mode(self) -> str:
+        return self._radius_mode
+
+    def apply_theme(
+        self,
+        theme: str,
+        accent_override: Optional[str] = None,
+        font_scale: Optional[int] = None,
+        radius_mode: Optional[str] = None,
+    ) -> None:
         if theme not in self.THEMES:
             logger.warning("Unknown theme '%s', falling back to dark", theme)
             theme = "dark"
-        derived = theme in phosphor.PHOSPHOR_THEMES
-        # A phosphor theme is dark.qss recoloured, so it can never fall out of
-        # step with the dark theme's rules.
-        qss_path = os.path.join(self._styles_dir, "dark.qss" if derived else f"{theme}.qss")
+        if accent_override is not None:
+            self._accent_override = accent_override
+        if font_scale is not None:
+            self._font_scale = int(font_scale)
+        if radius_mode is not None:
+            self._radius_mode = radius_mode
+
+        is_phosphor = theme in phosphor.PHOSPHOR_THEMES
+        is_curated = theme in curated_themes.CURATED_THEMES
+        if is_phosphor:
+            base_file = "dark.qss"
+        elif is_curated:
+            base_file = f"{curated_themes.CURATED_THEMES[theme].base}.qss"
+        else:
+            base_file = f"{theme}.qss"
+
+        qss_path = os.path.join(self._styles_dir, base_file)
         stylesheet = self._load_qss(qss_path)
-        if stylesheet is not None and derived:
-            stylesheet = phosphor.recolour_qss(stylesheet, theme)
         if stylesheet is not None:
+            if is_phosphor:
+                stylesheet = phosphor.recolour_qss(stylesheet, theme)
+            elif is_curated:
+                stylesheet = curated_themes.recolour_qss(stylesheet, theme)
+            stylesheet = curated_themes.apply_customizations(
+                stylesheet,
+                theme,
+                accent_override=self._accent_override,
+                font_scale=self._font_scale,
+                radius_mode=self._radius_mode,
+            )
             # Colours applied from Python cannot come from the sheet; keep the
             # semantic palette in step before anyone repaints with it.
             _set_semantic_theme(theme)
@@ -77,7 +124,7 @@ class ThemeManager(QObject):
             if app is None:
                 return
             dwmapi = ctypes.windll.dwmapi
-            use_dark = ctypes.c_int(0 if theme == "light" else 1)
+            use_dark = ctypes.c_int(0 if curated_themes.is_light_theme(theme) else 1)
             for w in app.topLevelWidgets():
                 if w.isWindow() and w.isVisible():
                     try:
@@ -99,9 +146,10 @@ class ThemeManager(QObject):
         sem_p = SEMANTIC_PALETTES.get(theme, SEMANTIC_PALETTES["dark"])
 
         pal = QPalette()
-        is_light = theme == "light"
-        btn_bg = "#ffffff" if is_light else "#21262d"
-        highlight = "#0969da" if is_light else "#1f6feb"
+        is_light = curated_themes.is_light_theme(theme)
+        spec = curated_themes.CURATED_THEMES.get(theme)
+        btn_bg = chr_p["surface"] if is_light else (spec.elevated if spec else "#21262d")
+        highlight = spec.accent if spec else ("#0969da" if is_light else "#1f6feb")
         disabled_text = "#8c98a8" if is_light else "#6e7681"
         base_col = chr_p["surface"] if is_light else bg
         alt_col = bg if is_light else chr_p["surface"]

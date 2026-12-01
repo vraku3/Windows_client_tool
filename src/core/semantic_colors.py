@@ -93,6 +93,14 @@ for _name in _phosphor.PHOSPHOR_THEMES:
     CHROME_PALETTES[_name] = _chr
     PANE_BACKGROUND[_name] = _bg
 
+from core import curated_themes as _curated  # noqa: E402
+
+for _cname in _curated.CURATED_THEMES:
+    _sem, _chr, _bg, _series = _curated.palettes(_cname)
+    SEMANTIC_PALETTES[_cname] = _sem
+    CHROME_PALETTES[_cname] = _chr
+    PANE_BACKGROUND[_cname] = _bg
+
 #: Categorical colours for charts (Cleanup's donut, bars and trend): eight
 #: series plus a ninth, neutral one for the folded "Other (N)" slice.
 #:
@@ -149,6 +157,9 @@ for _name, (_fg, _bg) in _phosphor.PHOSPHOR_THEMES.items():
         _phosphor.mix(_bg, _fg, _t) if _kind == "r" else _phosphor.mix(_fg, "#ffffff", _t)
         for _kind, _t in _spec
     ]
+
+for _cname in _curated.CURATED_THEMES:
+    CHART_SERIES[_cname] = list(_curated.CURATED_THEMES[_cname].chart_series)
 
 #: Script Library console colour schemes. Roles: background, text, selection,
 #: ok / warn / error / info / muted (span foregrounds), and warn_back /

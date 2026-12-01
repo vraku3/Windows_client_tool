@@ -632,6 +632,8 @@ HIDDEN_IMPORTS = [
     "modules.shared_volume.hotkey_service",
     "modules.shared_volume.osd_overlay",
     "modules.shared_volume.shared_volume_module",
+    "core.curated_themes",
+    "ui.theme_studio_dialog",
     "httpx", "paramiko",
     "openpyxl", "reportlab",
     "PIL", "PIL._imaging",

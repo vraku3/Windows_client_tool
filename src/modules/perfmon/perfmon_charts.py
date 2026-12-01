@@ -102,11 +102,23 @@ class _QtLineChart(QWidget):
 
     def set_theme(self, theme: str) -> None:
         """Follow `theme`, repainting immediately. Unknown names stay put."""
+        from core.curated_themes import is_light_theme
+        from core.semantic_colors import CHROME_PALETTES
+
         palette = CHART_PALETTES.get(theme)
-        if palette is None or palette is self.colours:
+        if palette is None and theme in CHROME_PALETTES:
+            chr_p = CHROME_PALETTES[theme]
+            palette = {
+                "background": chr_p["surface"],
+                "title": chr_p["text"],
+                "axis": chr_p["text_muted"],
+                "grid": chr_p["outline"],
+                "value": chr_p["text"],
+            }
+        if palette is None:
             return
         self.colours = palette
-        if theme == "light":
+        if is_light_theme(theme):
             mapped = _LIGHT_LINE_COLORS.get(self._base_color_hex)
             self._color = QColor(mapped) if mapped else QColor(self._base_color_hex).darker(140)
         else:

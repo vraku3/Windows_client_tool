@@ -115,7 +115,7 @@ class App:
         scale = int(self.config.get("app.theme_font_scale", 100) or 100)
         radius = self.config.get("app.theme_radius_mode", "modern") or "modern"
         density = self.config.get("app.theme_density", "standard") or "standard"
-        font_family = self.config.get("app.theme_font_family", "Segoe UI") or "Segoe UI"
+        font_family = self.config.get("app.theme_font_family", "Theme Default") or "Theme Default"
         crisp = bool(self.config.get("app.theme_crisp_borders", False))
         self.theme.apply_theme(
             theme,

@@ -26,12 +26,12 @@ PHOSPHOR_THEMES: Dict[str, Tuple[str, str]] = {
 
 LABELS = {
     "dark": "Dark",
-    "light": "Light (Fluent Slate)",
-    "nord": "Nord Frost",
-    "dracula": "Dracula",
-    "catppuccin": "Catppuccin Mocha",
-    "tokyo_night": "Tokyo Night",
-    "solarized_light": "Solarized Light",
+    "light": "Soft Daylight (Eye-Care Light)",
+    "nord": "Nordic Editorial",
+    "dracula": "Dracula Studio Pro",
+    "catppuccin": "Catppuccin Cozy Plush",
+    "tokyo_night": "Tokyo Cyber Instrument",
+    "solarized_light": "Warm Parchment Editorial",
     "green": "Green phosphor",
     "amber": "Amber phosphor",
     "blue": "Blue phosphor",

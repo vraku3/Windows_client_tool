@@ -19,7 +19,7 @@ from typing import Dict, List
 #: What each theme paints a pane, and therefore what these colours sit on.
 PANE_BACKGROUND: Dict[str, str] = {
     "dark": "#0d1117",
-    "light": "#f3f6fa",
+    "light": "#eae7e0",
 }
 
 SEMANTIC_PALETTES: Dict[str, Dict[str, str]] = {
@@ -34,13 +34,13 @@ SEMANTIC_PALETTES: Dict[str, Dict[str, str]] = {
         # severity.
         "match": "#bc8cff",
     },
-    # Cohesive Fluent Slate Light semantic accents (all >= 5.0:1 on #f3f6fa).
+    # Soft Warm Daylight semantic accents (all >= 4.7:1 on #eae7e0, zero glare).
     "light": {
-        "success": "#147030",
-        "warning": "#8f5900",
-        "error": "#c21f2c",
-        "info": "#0860ca",
-        "match": "#7340d3",
+        "success": "#176632",
+        "warning": "#824e00",
+        "error": "#b3202a",
+        "info": "#1d5491",
+        "match": "#6438b8",
     },
 }
 
@@ -69,16 +69,16 @@ CHROME_PALETTES: Dict[str, Dict[str, str]] = {
         "notice_border": "#4d3e22",
     },
     "light": {
-        "surface": "#ffffff",
-        "surface_selected": "#e8f3ff",
-        "surface_inactive": "#edf1f7",
-        "outline": "#c5d0de",
-        "text": "#16202a",
-        "text_muted": "#516072",
-        "overlay_surface": "#16202a",
-        "overlay_text": "#f3f6fa",
-        "overlay_text_muted": "#9eb2c9",
-        "notice_border": "#dfc170",
+        "surface": "#f4f2ed",
+        "surface_selected": "#dce6f2",
+        "surface_inactive": "#e1ded6",
+        "outline": "#c2bdb2",
+        "text": "#23211e",
+        "text_muted": "#59544c",
+        "overlay_surface": "#23211e",
+        "overlay_text": "#f4f2ed",
+        "overlay_text_muted": "#b5afa5",
+        "notice_border": "#c9ad63",
     },
 }
 

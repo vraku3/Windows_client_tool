@@ -329,7 +329,7 @@ class ThemeStudioDialog(QDialog):
         self._preview_current()
         self._app.config.set("app.theme", self._selected_theme)
         self._app.config.set("app.theme_accent", str(self._accent_combo.currentData() or ""))
-        self._app.config.set("app.theme_font_family", str(self._family_combo.currentData() or "Segoe UI"))
+        self._app.config.set("app.theme_font_family", str(self._family_combo.currentData() or "Theme Default"))
         self._app.config.set("app.theme_font_scale", int(self._scale_combo.currentData() or 100))
         self._app.config.set("app.theme_radius_mode", str(self._radius_combo.currentData() or "modern"))
         self._app.config.set("app.theme_density", str(self._density_combo.currentData() or "standard"))

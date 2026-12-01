@@ -42,7 +42,7 @@ class ThemeManager(QObject):
         self._font_scale: int = 100
         self._radius_mode: str = "modern"
         self._density: str = "standard"
-        self._font_family: str = "Segoe UI"
+        self._font_family: str = "Theme Default"
         self._crisp_borders: bool = False
 
     @property

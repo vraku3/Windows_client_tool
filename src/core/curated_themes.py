@@ -1,16 +1,11 @@
-"""Five curated multi-hue themes + live QSS customization engine (Zero Qt).
+"""Five handcrafted multi-hue themes with full bespoke UI & typography identities (Zero Qt).
 
-Themes added alongside Dark, Light, and the 4 Phosphor themes:
-  - nord            (Nord Frost — Arctic slate dark)
-  - dracula         (Dracula — Deep purple-charcoal dark)
-  - catppuccin      (Catppuccin Mocha — Warm espresso dark)
-  - tokyo_night     (Tokyo Night — Deep indigo neon dark)
-  - solarized_light (Solarized Light — Warm parchment light)
-
-Each theme derives its QSS cleanly from dark.qss or light.qss via exact token
-remapping so every future widget added to dark.qss/light.qss is themed for free,
-while providing its own bespoke WCAG-AA (>= 4.5:1) semantic, chrome, and chart
-palettes.
+Each curated theme transforms the ENTIRE visual language — not just a color tint:
+  - nord            (Nordic Editorial — flat Scandinavian minimalism, underline tabs, pill sidebar)
+  - dracula         (Dracula Studio Pro — monospace headers, neon-violet top tabs, pink focus rings)
+  - catppuccin      (Catppuccin Cozy Plush — macOS/Arc 12px plush cards, floating pill tabs & sidebar)
+  - tokyo_night     (Tokyo Cyber Instrument — Bahnschrift geometric type, sharp 2-3px precision UI)
+  - solarized_light (Warm Parchment Editorial — Georgia serif headings, zero-glare warm paper)
 """
 from __future__ import annotations
 
@@ -47,8 +42,8 @@ class CuratedThemeSpec:
 CURATED_THEMES: Dict[str, CuratedThemeSpec] = {
     "nord": CuratedThemeSpec(
         id="nord",
-        label="Nord Frost",
-        tagline="Arctic polar slate with cool frost-cyan accents",
+        label="Nordic Editorial",
+        tagline="Scandinavian flat minimalism — frost-cyan accents, underline tabs & pill sidebar",
         base="dark",
         bg="#242933",
         surface="#2e3440",
@@ -73,15 +68,15 @@ CURATED_THEMES: Dict[str, CuratedThemeSpec] = {
     ),
     "dracula": CuratedThemeSpec(
         id="dracula",
-        label="Dracula",
-        tagline="Iconic twilight charcoal with vibrant violet & cyan",
+        label="Dracula Studio Pro",
+        tagline="Cyberpunk IDE aesthetic — Cascadia Mono headings, neon violet tabs & pink focus",
         base="dark",
-        bg="#1e1f29",
-        surface="#282a36",
-        elevated="#343746",
-        hover="#3e4254",
-        border="#44475a",
-        border_strong="#5a5f7a",
+        bg="#191a24",
+        surface="#252736",
+        elevated="#323548",
+        hover="#3e4259",
+        border="#4b4e6d",
+        border_strong="#62668f",
         text="#f8f8f2",
         muted="#b6bede",
         accent="#bd93f9",
@@ -99,8 +94,8 @@ CURATED_THEMES: Dict[str, CuratedThemeSpec] = {
     ),
     "catppuccin": CuratedThemeSpec(
         id="catppuccin",
-        label="Catppuccin Mocha",
-        tagline="Warm cozy espresso with soothing pastel sapphire",
+        label="Catppuccin Cozy Plush",
+        tagline="macOS/Arc soft plush — 12px rounded cards, floating pill tabs & warm espresso",
         base="dark",
         bg="#181825",
         surface="#1e1e2e",
@@ -125,10 +120,10 @@ CURATED_THEMES: Dict[str, CuratedThemeSpec] = {
     ),
     "tokyo_night": CuratedThemeSpec(
         id="tokyo_night",
-        label="Tokyo Night",
-        tagline="Deep midnight indigo with crisp neon-blue highlights",
+        label="Tokyo Cyber Instrument",
+        tagline="Precision geometric UI — Bahnschrift typography, sharp 3px edges & indigo glow",
         base="dark",
-        bg="#16161e",
+        bg="#15161e",
         surface="#1a1b26",
         elevated="#24283b",
         hover="#2e344d",
@@ -151,28 +146,28 @@ CURATED_THEMES: Dict[str, CuratedThemeSpec] = {
     ),
     "solarized_light": CuratedThemeSpec(
         id="solarized_light",
-        label="Solarized Light",
-        tagline="Warm paper parchment designed for zero eye strain",
+        label="Warm Parchment Editorial",
+        tagline="Zero-glare vintage paper — Georgia serif headings, warm sepia ink & amber accents",
         base="light",
-        bg="#fdf6e3",
-        surface="#fffdf7",
-        elevated="#eee8d5",
-        hover="#e6dfc9",
-        border="#d8d0b8",
-        border_strong="#c4bba0",
-        text="#24343a",
-        muted="#586e75",
+        bg="#efe7d0",
+        surface="#f7f1df",
+        elevated="#e4dabf",
+        hover="#dcd1b2",
+        border="#cec2a2",
+        border_strong="#b8aa87",
+        text="#26353a",
+        muted="#52666d",
         accent="#196ca8",
         accent_hover="#125382",
-        accent_tint="#e6f1f8",
-        success="#227a2c",
-        warning="#9a6500",
-        error="#c82829",
+        accent_tint="#dde8ef",
+        success="#1e7028",
+        warning="#8c5400",
+        error="#b82324",
         info="#196ca8",
-        match="#6c5ce7",
+        match="#624ec9",
         chart_series=(
-            "#196ca8", "#b56500", "#1f7a3e", "#b8336a",
-            "#0e7c86", "#c82829", "#6c5ce7", "#7b7400", "#657b83",
+            "#196ca8", "#a65d00", "#1c7038", "#ab2f62",
+            "#0c727c", "#b82324", "#624ec9", "#706a00", "#5f747c",
         ),
     ),
 }
@@ -181,15 +176,14 @@ CURATED_LABELS: Dict[str, str] = {k: v.label for k, v in CURATED_THEMES.items()}
 
 #: Custom accent overrides users can apply on top of any theme in Theme Studio.
 ACCENT_OVERRIDES: Dict[str, Tuple[str, str, str]] = {
-    # id -> (label, dark_accent, light_accent)
     "": ("Theme Default", "", ""),
-    "blue": ("Fluent Blue", "#388bfd", "#0969da"),
-    "emerald": ("Emerald", "#3fb950", "#147030"),
-    "violet": ("Violet", "#a371f7", "#7340d3"),
-    "amber": ("Amber", "#e3b341", "#9a6700"),
-    "crimson": ("Crimson", "#f85149", "#c21f2c"),
-    "teal": ("Teal", "#2dd4bf", "#0f766e"),
-    "rose": ("Rose", "#f778ba", "#bf3989"),
+    "blue": ("Fluent Blue", "#388bfd", "#1d5491"),
+    "emerald": ("Emerald", "#3fb950", "#176632"),
+    "violet": ("Violet", "#a371f7", "#6438b8"),
+    "amber": ("Amber", "#e3b341", "#824e00"),
+    "crimson": ("Crimson", "#f85149", "#b3202a"),
+    "teal": ("Teal", "#2dd4bf", "#0f6e66"),
+    "rose": ("Rose", "#f778ba", "#a82d73"),
 }
 
 FONT_SCALES: Tuple[Tuple[str, int], ...] = (
@@ -212,16 +206,166 @@ DENSITY_MODES: Tuple[Tuple[str, str], ...] = (
 )
 
 FONT_FAMILIES: Tuple[Tuple[str, str], ...] = (
-    ("Segoe UI (Default)", "Segoe UI"),
+    ("Theme Default", "Theme Default"),
+    ("Segoe UI", "Segoe UI"),
     ("Segoe UI Variable", "Segoe UI Variable"),
+    ("Bahnschrift (Geometric)", "Bahnschrift"),
+    ("Georgia (Editorial Serif)", "Georgia"),
     ("Calibri", "Calibri"),
-    ("Consolas (Mono)", "Consolas"),
+    ("Cascadia Mono", "Cascadia Mono"),
+    ("Consolas", "Consolas"),
 )
 
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
 _FONT_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+)(px)")
 _RADIUS_PX_RE = re.compile(r"(border-(?:top-left-|top-right-)?radius\s*:\s*)(\d+)(px)")
 _PAD_2_RE = re.compile(r"(padding\s*:\s*)(\d+)px\s+(\d+)px")
+
+
+# ---------------------------------------------------------------------------
+# Full Bespoke Per-Theme UI & Typography Identities (appended after remapping)
+# ---------------------------------------------------------------------------
+_THEME_IDENTITY_QSS: Dict[str, str] = {
+    "nord": """
+/* === NORDIC EDITORIAL IDENTITY === */
+QWidget { font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+QPushButton { border-radius: 7px; padding: 6px 15px; border: 1px solid #4c566a; }
+QPushButton#accentButton, QPushButton#secPrimaryBtn {
+    background-color: #88c0d0; color: #1b2029; border: none; font-weight: bold; border-radius: 7px;
+}
+QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {
+    background-color: #9dd0de; color: #1b2029;
+}
+QTabWidget::pane { border: 1px solid #3b4252; border-radius: 10px; background-color: #242933; }
+QTabBar::tab {
+    background: transparent; color: #9aa7bd; border: none; border-bottom: 2px solid transparent;
+    padding: 8px 16px; margin-right: 4px; border-radius: 0px;
+}
+QTabBar::tab:selected {
+    background: transparent; color: #eceff4; font-weight: bold; border-top: none; border-bottom: 2px solid #88c0d0;
+}
+QTabBar::tab:hover:!selected { background-color: #2e3440; color: #eceff4; border-radius: 6px; }
+QListWidget { background-color: #20252e; border-right: 1px solid #343b49; padding: 6px 4px; }
+QListWidget::item { padding: 8px 12px; margin: 2px 6px; border: none; border-radius: 7px; }
+QListWidget::item:selected { background-color: #2e4050; color: #88c0d0; border: none; font-weight: bold; }
+QListWidget::item:hover:!selected { background-color: #2b313d; }
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#secKpiTile, QFrame#secStatusCard, QFrame#paSampleCard {
+    background-color: #2e3440; border-radius: 10px; border: 1px solid #3b4252;
+}
+QScrollBar:vertical { width: 7px; }
+QScrollBar:horizontal { height: 7px; }
+""",
+    "dracula": """
+/* === DRACULA STUDIO PRO IDENTITY === */
+QLabel#heading, QLabel#secHeroTitle, QLabel#secSectionTitle, QLabel#secCardTitle, QLabel#paSummaryTitle {
+    font-family: "Cascadia Mono", "Consolas", "Segoe UI", sans-serif;
+}
+QTabBar::tab {
+    font-family: "Cascadia Mono", "Consolas", "Segoe UI", sans-serif;
+    background-color: #212230; color: #98a0c7; border: 1px solid #3b3e57; border-bottom: none;
+    border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 7px 14px;
+}
+QTabBar::tab:selected {
+    background-color: #191a24; color: #f8f8f2; border-top: 3px solid #bd93f9; border-bottom: 1px solid #191a24;
+}
+QPushButton#accentButton, QPushButton#secPrimaryBtn {
+    background-color: #7c4dff; color: #ffffff; border: 1px solid #9c75ff; font-weight: bold; border-radius: 6px;
+}
+QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {
+    background-color: #936bff; border-color: #bd93f9;
+}
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:hover {
+    border: 1px solid #ff79c6;
+}
+QListWidget { background-color: #1e202c; border-right: 1px solid #44475a; }
+QListWidget::item:selected { background-color: #342b4d; border-left: 3px solid #ff79c6; color: #f8f8f2; font-weight: bold; }
+QTableView, QTreeView, QListView { background-color: #191a24; alternate-background-color: #212330; border: 1px solid #44475a; }
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#secKpiTile, QFrame#secStatusCard, QFrame#paSampleCard {
+    background-color: #252736; border: 1px solid #4b4e6d; border-radius: 8px;
+}
+""",
+    "catppuccin": """
+/* === CATPPUCCIN COZY PLUSH (macOS / ARC) IDENTITY === */
+QWidget { font-family: "Segoe UI Variable", "Calibri", "Segoe UI", sans-serif; }
+QPushButton { border-radius: 10px; padding: 6px 15px; border: 1px solid #45475a; }
+QPushButton#accentButton, QPushButton#secPrimaryBtn {
+    background-color: #89b4fa; color: #11111b; border: none; font-weight: bold; border-radius: 10px;
+}
+QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {
+    background-color: #a3c5fc; color: #11111b;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { border-radius: 9px; padding: 5px 11px; }
+QTabWidget::pane { border: 1px solid #313244; border-radius: 12px; background-color: #181825; }
+QTabBar::tab {
+    background: transparent; color: #a6adc8; border: none; border-radius: 9px;
+    padding: 7px 14px; margin: 3px 3px;
+}
+QTabBar::tab:selected {
+    background-color: #313244; color: #89b4fa; font-weight: bold; border: none;
+}
+QTabBar::tab:hover:!selected { background-color: #252638; color: #cdd6f4; }
+QListWidget { background-color: #141420; border-right: 1px solid #313244; padding: 6px 4px; }
+QListWidget::item { padding: 8px 13px; margin: 2px 7px; border: none; border-radius: 10px; }
+QListWidget::item:selected { background-color: #27324a; color: #89b4fa; border: none; font-weight: bold; }
+QListWidget::item:hover:!selected { background-color: #232436; }
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#secKpiTile, QFrame#secStatusCard, QFrame#paSampleCard, QFrame#secHeroHeader {
+    background-color: #1e1e2e; border-radius: 12px; border: 1px solid #383a4f;
+}
+""",
+    "tokyo_night": """
+/* === TOKYO CYBER INSTRUMENT (ARCHITECTURAL PRECISION) IDENTITY === */
+QWidget { font-family: "Bahnschrift", "Segoe UI", sans-serif; }
+QPushButton { border-radius: 3px; padding: 5px 13px; border: 1px solid #3b4261; }
+QPushButton#accentButton, QPushButton#secPrimaryBtn {
+    background-color: #7aa2f7; color: #15161e; border: none; font-weight: bold; border-radius: 3px;
+}
+QPushButton#accentButton:hover, QPushButton#secPrimaryBtn:hover {
+    background-color: #93b4fa; color: #15161e;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit, QTableView, QTreeView {
+    border-radius: 3px;
+}
+QTabWidget::pane { border: 1px solid #292e42; border-radius: 3px; }
+QTabBar::tab {
+    background-color: #1a1b26; color: #7884ad; border: 1px solid #292e42; border-bottom: none;
+    border-top-left-radius: 3px; border-top-right-radius: 3px; padding: 6px 14px;
+}
+QTabBar::tab:selected {
+    background-color: #24283b; color: #7dcfff; border-top: 2px solid #7aa2f7; border-bottom: 1px solid #24283b;
+}
+QListWidget { background-color: #13141c; border-right: 1px solid #292e42; }
+QListWidget::item { padding: 8px 14px; border-left: 3px solid transparent; }
+QListWidget::item:selected { background-color: #232c4a; border-left: 3px solid #7dcfff; color: #c0caf5; font-weight: bold; }
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#secKpiTile, QFrame#secStatusCard, QFrame#paSampleCard {
+    background-color: #1a1b26; border-radius: 4px; border: 1px solid #2f354d;
+}
+QScrollBar:vertical { width: 6px; }
+QScrollBar:horizontal { height: 6px; }
+""",
+    "solarized_light": """
+/* === WARM PARCHMENT EDITORIAL (EYE-CARE BOOK) IDENTITY === */
+QLabel#heading, QLabel#secHeroTitle, QLabel#secSectionTitle, QLabel#secCardTitle, QLabel#paSummaryTitle {
+    font-family: "Georgia", "Cambria", "Segoe UI", serif;
+}
+QTabBar::tab {
+    background-color: #e4dabf; color: #52666d; border: 1px solid #cec2a2; border-bottom: none;
+    border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 8px 16px;
+}
+QTabBar::tab:selected {
+    background-color: #f7f1df; color: #26353a; font-weight: bold; border-top: 2px solid #a65d00; border-bottom: 1px solid #f7f1df;
+}
+QPushButton { border-radius: 4px; background-color: #f7f1df; border: 1px solid #bfb291; color: #26353a; }
+QPushButton:hover { background-color: #ebe2ca; border-color: #a69876; }
+QPushButton#accentButton, QPushButton#secPrimaryBtn {
+    background-color: #196ca8; color: #faf6eb; border: 1px solid #125382; border-radius: 4px;
+}
+QListWidget { background-color: #ebe2ca; border-right: 1px solid #cec2a2; }
+QListWidget::item:selected { background-color: #dde8ef; border-left: 3px solid #a65d00; color: #196ca8; font-weight: bold; }
+QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#secKpiTile, QFrame#secStatusCard, QFrame#paSampleCard {
+    background-color: #f7f1df; border: 1px solid #cec2a2; border-radius: 5px;
+}
+""",
+}
 
 
 def is_light_theme(theme: str) -> bool:
@@ -248,9 +392,9 @@ def palettes(theme: str) -> Tuple[Dict[str, str], Dict[str, str], str, List[str]
         "outline": s.border,
         "text": s.text,
         "text_muted": s.muted,
-        "overlay_surface": "#16202a" if s.base == "light" else s.bg,
-        "overlay_text": "#f3f6fa" if s.base == "light" else s.text,
-        "overlay_text_muted": "#9eb2c9" if s.base == "light" else s.muted,
+        "overlay_surface": "#23211e" if s.base == "light" else s.bg,
+        "overlay_text": "#f7f1df" if s.base == "light" else s.text,
+        "overlay_text_muted": "#b8aa87" if s.base == "light" else s.muted,
         "notice_border": s.warning if s.base == "light" else s.border_strong,
     }
     return sem, chr_p, s.bg, list(s.chart_series)
@@ -300,46 +444,46 @@ def _dark_token_map(s: CuratedThemeSpec) -> Dict[str, str]:
 
 def _light_token_map(s: CuratedThemeSpec) -> Dict[str, str]:
     return {
-        "#f3f6fa": s.bg,
-        "#f8fafc": s.bg,
-        "#f4f7fb": s.elevated,
-        "#edf1f7": s.elevated,
-        "#eef3f9": s.hover,
-        "#e8eff8": s.hover,
-        "#e2eaf4": s.hover,
+        "#eae7e0": s.bg,
+        "#eeece6": s.bg,
+        "#e5e2da": s.elevated,
+        "#e1ded6": s.elevated,
+        "#dedad1": s.hover,
+        "#d7d2c8": s.hover,
+        "#dad6cd": s.hover,
+        "#f4f2ed": s.surface,
         "#ffffff": s.surface,
-        "#d8e0ea": s.border,
-        "#dde4ed": s.border,
-        "#e2e8f0": s.border,
-        "#c5d0de": s.border_strong,
-        "#9eb2c9": s.border_strong,
-        "#16202a": s.text,
-        "#2c3a4b": s.text,
-        "#364556": s.text,
-        "#516072": s.muted,
-        "#5d6d80": s.muted,
-        "#0969da": s.accent,
-        "#0860ca": s.accent,
-        "#085ec2": s.accent,
-        "#0550ae": s.accent_hover,
-        "#044698": s.accent_hover,
-        "#e8f3ff": s.accent_tint,
-        "#ddf4ff": s.accent_tint,
-        "#f0f7ff": s.accent_tint,
-        "#f4f8fd": s.hover,
-        "#147030": s.success,
-        "#8f5900": s.warning,
-        "#9a6700": s.warning,
-        "#c21f2c": s.error,
-        "#cf222e": s.error,
+        "#cbc6bc": s.border,
+        "#d1ccc2": s.border,
+        "#d5d0c6": s.border,
+        "#bdb7ab": s.border_strong,
+        "#9c9589": s.border_strong,
+        "#23211e": s.text,
+        "#33302b": s.text,
+        "#3d3933": s.text,
+        "#59544c": s.muted,
+        "#635e55": s.muted,
+        "#1d5491": s.accent,
+        "#194a80": s.accent_hover,
+        "#164273": s.accent_hover,
+        "#123863": s.accent_hover,
+        "#dce6f2": s.accent_tint,
+        "#d6e3f0": s.accent_tint,
+        "#e3ebf4": s.accent_tint,
+        "#176632": s.success,
+        "#824e00": s.warning,
+        "#b3202a": s.error,
+        "#9c1b24": s.error,
     }
 
 
 def recolour_qss(base_qss: str, theme: str) -> str:
-    """Remap colors from `dark.qss` or `light.qss` into a curated theme."""
+    """Remap colors from `dark.qss`/`light.qss` AND apply the theme's full bespoke UI/typography identity."""
     spec = CURATED_THEMES[theme]
     mapping = _light_token_map(spec) if spec.base == "light" else _dark_token_map(spec)
-    return _HEX_RE.sub(lambda m: mapping.get(m.group(0).lower(), m.group(0)), base_qss)
+    remapped = _HEX_RE.sub(lambda m: mapping.get(m.group(0).lower(), m.group(0)), base_qss)
+    identity = _THEME_IDENTITY_QSS.get(theme, "")
+    return f"{remapped}\n{identity}" if identity else remapped
 
 
 def apply_customizations(
@@ -349,7 +493,7 @@ def apply_customizations(
     font_scale: int = 100,
     radius_mode: str = "modern",
     density: str = "standard",
-    font_family: str = "Segoe UI",
+    font_family: str = "Theme Default",
     crisp_borders: bool = False,
 ) -> str:
     """Apply live Theme Studio customizations (accent, font scale, corners, density, font family, crisp borders)."""
@@ -361,7 +505,9 @@ def apply_customizations(
         target = light_acc if is_light_theme(theme) else dark_acc
         if target:
             spec = CURATED_THEMES.get(theme)
-            accents_to_replace = {"#0969da", "#0860ca", "#2f81f7", "#388bfd", "#0078d4", "#007acc"}
+            accents_to_replace = {
+                "#1d5491", "#0969da", "#0860ca", "#2f81f7", "#388bfd", "#0078d4", "#007acc", "#7c4dff",
+            }
             if spec is not None:
                 accents_to_replace.add(spec.accent.lower())
             out = _HEX_RE.sub(
@@ -369,9 +515,9 @@ def apply_customizations(
                 out,
             )
 
-    # 2. UI Font Family
-    if font_family and font_family != "Segoe UI":
-        out = out.replace('"Segoe UI", sans-serif', f'"{font_family}", "Segoe UI", sans-serif')
+    # 2. UI Font Family override (only when user explicitly chooses a family other than Theme Default)
+    if font_family and font_family not in ("Theme Default", ""):
+        out += f'\nQWidget {{ font-family: "{font_family}", "Segoe UI", sans-serif; }}\n'
 
     # 3. Global Font Scale (90% / 100% / 110% / 120%)
     scale = max(85, min(130, int(font_scale or 100)))
@@ -385,12 +531,12 @@ def apply_customizations(
     if radius_mode == "sharp":
         def _sharp(m: re.Match) -> str:
             r = int(m.group(2))
-            return f"{m.group(1)}{min(2, r)}{m.group(3)}" if r <= 10 else m.group(0)
+            return f"{m.group(1)}{min(2, r)}{m.group(3)}" if r <= 12 else m.group(0)
         out = _RADIUS_PX_RE.sub(_sharp, out)
     elif radius_mode == "soft":
         def _soft(m: re.Match) -> str:
             r = int(m.group(2))
-            return f"{m.group(1)}{min(12, r + 4)}{m.group(3)}" if 1 <= r <= 10 else m.group(0)
+            return f"{m.group(1)}{min(14, r + 4)}{m.group(3)}" if 1 <= r <= 10 else m.group(0)
         out = _RADIUS_PX_RE.sub(_soft, out)
 
     # 5. UI Density (compact / standard / comfortable)
@@ -408,8 +554,8 @@ def apply_customizations(
     # 6. Crisp High-Contrast Borders
     if crisp_borders:
         if is_light_theme(theme):
-            out = out.replace("#d8e0ea", "#9eb2c9").replace("#c5d0de", "#7c93ad")
+            out = out.replace("#cbc6bc", "#9c9589").replace("#bdb7ab", "#7d766b").replace("#cec2a2", "#9e906e")
         else:
-            out = out.replace("#30363d", "#525e6d").replace("#3b434d", "#667486")
+            out = out.replace("#30363d", "#525e6d").replace("#3b434d", "#667486").replace("#4c566a", "#72809b")
 
     return out

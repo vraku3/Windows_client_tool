@@ -22,6 +22,13 @@ CHART_COLORS = {
     "network": "#44FF88",
 }
 
+_LIGHT_LINE_COLORS = {
+    "#00aaff": "#0969da",
+    "#aa44ff": "#7340d3",
+    "#ffaa00": "#b45309",
+    "#44ff88": "#147030",
+}
+
 
 #: Everything `_QtLineChart.paintEvent` puts on screen, per theme. A custom
 #: painter never sees the application stylesheet, so these cannot live in the
@@ -40,10 +47,10 @@ CHART_PALETTES = {
     },
     "light": {
         "background": "#ffffff",
-        "title": "#1e1e1e",
-        "axis": "#5a5a5a",
-        "grid": "#dcdcdc",
-        "value": "#1e1e1e",
+        "title": "#16202a",
+        "axis": "#516072",
+        "grid": "#d8e0ea",
+        "value": "#16202a",
     },
 }
 
@@ -58,6 +65,7 @@ class _QtLineChart(QWidget):
         super().__init__(parent)
         self._title = title
         self._y_label = y_label
+        self._base_color_hex = color.lower()
         self._color = QColor(color)
         self._y_range = y_range  # (min, max) or None for auto-scale
         self._data: deque = deque(maxlen=self.MAX_POINTS)
@@ -98,6 +106,11 @@ class _QtLineChart(QWidget):
         if palette is None or palette is self.colours:
             return
         self.colours = palette
+        if theme == "light":
+            mapped = _LIGHT_LINE_COLORS.get(self._base_color_hex)
+            self._color = QColor(mapped) if mapped else QColor(self._base_color_hex).darker(140)
+        else:
+            self._color = QColor(self._base_color_hex)
         self._apply_background()
         self.update()
 

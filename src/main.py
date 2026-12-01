@@ -276,6 +276,10 @@ def main():
     qt_app.aboutToQuit.connect(app.shutdown)
 
     window.show()
+    try:
+        app.theme._sync_windows_titlebars(app.theme.current_theme)
+    except Exception:
+        pass
     if getattr(args, "open_pcap", ""):
         pcap_arg = args.open_pcap
         try:

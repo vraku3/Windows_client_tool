@@ -364,6 +364,65 @@ def build_smb_windows_sample() -> list[RawPacket]:
     return pkts
 
 
+def build_vpn_stun_ntp_sample() -> list[RawPacket]:
+    """Gaming/Home PC trace with Discord STUN, WireGuard VPN, NTP clock sync, and IGMP."""
+    t0 = 1733000700.0
+    pkts: list[RawPacket] = []
+
+    def add(dt: float, raw: bytes, proc: str = "Discord.exe", pid: int = 5120) -> None:
+        pkts.append(RawPacket(t0 + dt, raw, len(raw), 1, process_pid=pid, process_name=proc))
+
+    # 1. STUN Binding Request + Success Response with XOR-MAPPED-ADDRESS (203.0.113.88:55123)
+    stun_req = struct.pack("!HHI12s", 0x0001, 0, 0x2112A442, b"\x01" * 12)
+    xport = 55123 ^ 0x2112
+    xip = struct.unpack("!I", socket.inet_aton("203.0.113.88"))[0] ^ 0x2112A442
+    xor_attr = struct.pack("!HHBBHI", 0x0020, 8, 0, 1, xport, xip)
+    stun_res = struct.pack("!HHI12s", 0x0101, len(xor_attr), 0x2112A442, b"\x01" * 12) + xor_attr
+    add(0.000, _udp("192.168.1.10", "162.159.130.233", 55123, 3478, stun_req))
+    add(0.024, _udp("162.159.130.233", "192.168.1.10", 3478, 55123, stun_res, _MAC_ROUTER, _MAC_PC))
+
+    # 2. WireGuard VPN Handshake Initiation + Response + Transport Data
+    wg_init = b"\x01\x00\x00\x00" + (b"\x55" * 144)
+    wg_resp = b"\x02\x00\x00\x00" + (b"\x66" * 88)
+    wg_data = b"\x04\x00\x00\x00" + (b"\x77" * 128)
+    add(0.100, _udp("192.168.1.10", "198.51.100.200", 51820, 51820, wg_init), "wireguard.exe", 2048)
+    add(0.132, _udp("198.51.100.200", "192.168.1.10", 51820, 51820, wg_resp, _MAC_ROUTER, _MAC_PC), "wireguard.exe", 2048)
+    add(0.150, _udp("192.168.1.10", "198.51.100.200", 51820, 51820, wg_data), "wireguard.exe", 2048)
+
+    # 3. NTPv4 Windows Time Sync
+    ntp_cli = bytes([0x23, 0, 6, 0xEC]) + (b"\x00" * 44)
+    ntp_srv = bytes([0x24, 2, 6, 0xEC]) + (b"\x00" * 44)
+    add(0.300, _udp("192.168.1.10", "216.239.35.0", 59123, 123, ntp_cli), "svchost.exe", 1120)
+    add(0.319, _udp("216.239.35.0", "192.168.1.10", 123, 59123, ntp_srv, _MAC_ROUTER, _MAC_PC), "svchost.exe", 1120)
+
+    # 4. IGMPv2 Multicast Join
+    igmp_join = struct.pack("!BBH4s", 0x16, 0, 0, socket.inet_aton("239.255.255.250"))
+    add(0.450, _eth(_MAC_BCAST, _MAC_PC, 0x0800, _ipv4("192.168.1.10", "239.255.255.250", 2, igmp_join, ttl=1)), "System (Kernel)", 4)
+    return pkts
+
+
+def build_security_audit_sample() -> list[RawPacket]:
+    """Security audit trace: TCP Port Scan (18 ports), Legacy TLS 1.0, and Rogue DHCP Server."""
+    t0 = 1733000800.0
+    pkts: list[RawPacket] = []
+
+    def add(dt: float, raw: bytes, proc: str = "", pid: int = -1) -> None:
+        pkts.append(RawPacket(t0 + dt, raw, len(raw), 1, process_pid=pid, process_name=proc))
+
+    # 1. TCP Port Scan from 192.168.1.99 scanning 18 ports
+    for idx, port in enumerate((21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 443, 445, 1433, 3306, 3389, 5900, 8080, 8443)):
+        add(idx * 0.005, _tcp("192.168.1.99", "192.168.1.10", 44000 + idx, port, TCP_SYN, seq=100 + idx, src_mac=_MAC_ROGUE, dst_mac=_MAC_PC))
+
+    # 2. Legacy TLS 1.0 ClientHello
+    add(0.250, _tcp("192.168.1.10", "198.51.100.50", 58001, 443, TCP_PSH | TCP_ACK, seq=10, ack=10, payload=_tls_client_hello("legacy-app.local", 0x0301)), "OldClient.exe", 7700)
+
+    # 3. Rogue DHCP Server conflict (two servers offering leases!)
+    add(0.400, _udp("0.0.0.0", "255.255.255.255", 68, 67, _dhcp_pkt(1, 0xCCDD0011), _MAC_PC, _MAC_BCAST))
+    add(0.420, _udp("192.168.1.1", "255.255.255.255", 67, 68, _dhcp_pkt(2, 0xCCDD0011, "192.168.1.60", "192.168.1.1"), _MAC_ROUTER, _MAC_BCAST))
+    add(0.435, _udp("192.168.1.254", "255.255.255.255", 67, 68, _dhcp_pkt(2, 0xCCDD0011, "192.168.1.210", "192.168.1.254"), _MAC_ROGUE, _MAC_BCAST))
+    return pkts
+
+
 def build_all_in_one_sample() -> list[RawPacket]:
     """Combined realistic workstation trace containing DNS, TCP, HTTP, TLS, DHCP/ARP, Gaming, and SMB."""
     combined: list[RawPacket] = []
@@ -460,5 +519,23 @@ SAMPLE_TRACES: tuple[SampleTraceSpec, ...] = (
         what_you_will_see="Test 'Hide LAN Background Chatter' and inspect Windows PktMon drop diagnostics.",
         suggested_filters=("smb2", "smb2.time > 0.25", "pktmon.drop", "!broadcast && !multicast"),
         builder=build_smb_windows_sample,
+    ),
+    SampleTraceSpec(
+        id="vpn_stun_ntp",
+        title="WireGuard VPN, Discord STUN NAT, NTP Clock Sync & IGMP",
+        category="VPN / Real-Time",
+        description="Shows Discord STUN NAT mapping (XOR-MAPPED-ADDRESS), WireGuard VPN handshake & tunnel data, Windows NTPv4 clock sync, and IGMP multicast.",
+        what_you_will_see="Inspect NAT traversal, VPN handshakes, and time sync packets.",
+        suggested_filters=("udp.port == 3478", "udp.port == 51820", "udp.port == 123"),
+        builder=build_vpn_stun_ntp_sample,
+    ),
+    SampleTraceSpec(
+        id="security_audit",
+        title="LAN Security Audit: Port Scan, Legacy TLS 1.0 & Rogue DHCP",
+        category="Security",
+        description="Simulates a 18-port TCP SYN scan from a rogue device, a deprecated TLS 1.0 handshake, and two conflicting DHCP servers on the same LAN.",
+        what_you_will_see="Triggers automated Security & DHCP Rogue Server findings.",
+        suggested_filters=("problems", "tcp.handshakes", "tls", 'dhcp.type == "Offer"'),
+        builder=build_security_audit_sample,
     ),
 )

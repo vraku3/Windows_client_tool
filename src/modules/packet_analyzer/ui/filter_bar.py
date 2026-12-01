@@ -36,6 +36,7 @@ _QUICK_CHIPS: tuple[tuple[str, str, str], ...] = (
     ("TCP Loss", "tcp.retrans", "Show TCP retransmissions and fast retransmissions"),
     ("SMB / NAS", "smb2", "Show Windows / NAS SMB file sharing traffic"),
     ("DHCP / ARP", "dhcp || arp", "Show local IP assignment and MAC lookups"),
+    ("Marked ★", "frame.marked == 1", "Show only packets you bookmarked with Ctrl+M"),
     ("No LAN Noise", "!arp && !mdns && !ssdp && !broadcast && !multicast", "Hide local broadcast/multicast background chatter"),
 )
 
@@ -179,6 +180,12 @@ class SmartFilterBar(QWidget):
         self._clear_btn.clicked.connect(self.clear_filter)
         top.addWidget(self._clear_btn)
 
+        self._invert_btn = QPushButton("Invert !")
+        self._invert_btn.setObjectName("compactBtn")
+        self._invert_btn.setToolTip("Invert the current display filter (!(expr)) to see everything excluded by it")
+        self._invert_btn.clicked.connect(self._invert_filter)
+        top.addWidget(self._invert_btn)
+
         self._presets_btn = QToolButton()
         self._presets_btn.setText("Common Filters ▾")
         self._presets_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -273,6 +280,15 @@ class SmartFilterBar(QWidget):
 
     def clear_filter(self) -> None:
         self.set_and_apply("")
+
+    def _invert_filter(self) -> None:
+        cur = self._input.text().strip()
+        if not cur:
+            return
+        if cur.startswith("!(") and cur.endswith(")"):
+            self.set_and_apply(cur[2:-1])
+        else:
+            self.set_and_apply(f"!({cur})")
 
     def hide_popup(self) -> None:
         self._popup.hide()

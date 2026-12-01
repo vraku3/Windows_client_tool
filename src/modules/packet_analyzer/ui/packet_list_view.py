@@ -21,6 +21,7 @@ from modules.packet_analyzer.export.exporters import (
     format_bytes_as_base64,
     format_bytes_as_c_array,
     format_bytes_as_python,
+    format_packet_as_repro_command,
 )
 from modules.packet_analyzer.store.packet_store import PacketStore
 from modules.packet_analyzer.ui.packet_model import PacketTableModel
@@ -39,6 +40,9 @@ class PacketListContainer(QWidget):
     copy_for_llm_requested = pyqtSignal(int)
     jump_error_requested = pyqtSignal(int)  # +1 or -1
     go_to_packet_requested = pyqtSignal()
+    copy_filtered_llm_requested = pyqtSignal()
+    show_properties_requested = pyqtSignal()
+    show_shortcuts_requested = pyqtSignal()
 
     def __init__(self, store: PacketStore, model: PacketTableModel, parent=None) -> None:
         super().__init__(parent)
@@ -60,6 +64,9 @@ class PacketListContainer(QWidget):
             ("Next Error ▶", "Jump to next error or warning packet (F8)", lambda: self.jump_error_requested.emit(1)),
             ("Go To #", "Jump to a specific frame number (Ctrl+G)", self.go_to_packet_requested.emit),
             ("🔍 Find", "Search packets by text or hex bytes (Ctrl+F)", self.show_find_bar),
+            ("Filtered → LLM", "Copy the top 30 currently displayed packets as a Markdown table for an LLM", self.copy_filtered_llm_requested.emit),
+            ("Properties", "Show Capture File Properties (duration, avg Mbps, link type, totals)", self.show_properties_requested.emit),
+            ("Shortcuts (F1)", "Show all Packet Analyzer keyboard shortcuts", self.show_shortcuts_requested.emit),
         ):
             b = QPushButton(text)
             b.setObjectName("compactBtn")
@@ -285,6 +292,11 @@ class PacketListContainer(QWidget):
         act_copy_llm.setToolTip(
             "Copy the full packet (summary, plain-English explanation, all protocol fields, findings, and Hex/ASCII dump) formatted for an LLM"
         )
+        repro_cmd = format_packet_as_repro_command(self._store, s_idx)
+        act_repro = None
+        if repro_cmd:
+            act_repro = menu.addAction(f"Copy Repro Command ({repro_cmd.split()[0]})")
+            act_repro.setToolTip(f"Copy runnable diagnostic command: {repro_cmd}")
         bytes_menu = menu.addMenu("Copy Raw Bytes As...")
         act_hex = bytes_menu.addAction("Hex String")
         act_hex.setToolTip("Copy raw packet bytes as a space-separated hex string")
@@ -319,6 +331,10 @@ class PacketListContainer(QWidget):
             self.edit_comment_requested.emit(s_idx)
         elif chosen == act_copy_llm:
             self.copy_for_llm_requested.emit(s_idx)
+        elif act_repro is not None and chosen == act_repro and repro_cmd:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(repro_cmd)
         elif chosen == act_hex:
             cb = QApplication.clipboard()
             if cb is not None:

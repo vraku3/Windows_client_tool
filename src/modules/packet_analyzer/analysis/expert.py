@@ -77,6 +77,12 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
     llmnr_nbns_frames: list[int] = []
     pktmon_drops: list[int] = []
     pktmon_reasons: set[str] = set()
+    tls_legacy_frames: list[int] = []
+    dns_large_frames: list[int] = []
+    win_do_frames: list[int] = []
+    dhcp_offer_servers: dict[str, list[int]] = defaultdict(list)
+    syn_ports_by_src: dict[str, set[int]] = defaultdict(set)
+    syn_frames_by_src: dict[str, list[int]] = defaultdict(list)
 
     # Tracking state
     # TCP per (stream_id, src, src_port): highest_seq_end, seen_seqs, last_seg, last_ack
@@ -146,6 +152,10 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
             if (flags & TCP_SYN) and not (flags & TCP_ACK):
                 tcp_syn_seen[dir_key].append(frame_no)
                 tcp_syn_ts.setdefault(sid, ts)
+                syn_ports_by_src[src].add(dp)
+                syn_frames_by_src[src].append(frame_no)
+            if 7680 in (sp, dp):
+                win_do_frames.append(frame_no)
             elif (flags & TCP_SYN) and (flags & TCP_ACK):
                 tcp_synack_seen.add(sid)
                 if sid in tcp_syn_ts:
@@ -242,6 +252,15 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
                 elif rcode in (2, 5):
                     dns_servfail.append(frame_no)
                     store.set_expert_mask(i, EXPERT_MASK_ERROR)
+                if store.lengths[i] > 512:
+                    dns_large_frames.append(frame_no)
+                    store.set_expert_mask(i, EXPERT_MASK_NOTE)
+
+        # DHCP Rogue Server tracking
+        if proto == "DHCP" and meta and meta.get("dhcp.type") == "Offer":
+            srv = str(meta.get("dhcp.ip.server") or src)
+            if srv and srv != "0.0.0.0":
+                dhcp_offer_servers[srv].append(frame_no)
 
         # HTTP
         if proto == "HTTP" and meta:
@@ -273,6 +292,9 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
                 tls_fatal.append(frame_no)
                 tls_alert_descs.append(str(meta.get("tls.alert_message.desc", "fatal")))
                 store.set_expert_mask(i, EXPERT_MASK_ERROR)
+            if meta.get("tls.record.version") in ("TLS 1.0", "TLS 1.1"):
+                tls_legacy_frames.append(frame_no)
+                store.set_expert_mask(i, EXPERT_MASK_WARNING)
 
         # ICMP / ICMPv6
         if proto in ("ICMP", "ICMPV6") and meta:
@@ -587,6 +609,58 @@ def analyze_store(store: PacketStore) -> list[ExpertFinding]:
         "Anyone on the same Wi-Fi/LAN can read the transmitted payload in cleartext.",
         "Prefer HTTPS (https://) whenever the target website or local service supports TLS.",
         cleartext_http, "http",
+    )
+    # Port Scan Detector (>15 distinct destination ports SYN from one source)
+    for scanner_ip, dports in syn_ports_by_src.items():
+        if len(dports) >= 15:
+            s_frames = syn_frames_by_src[scanner_ip]
+            for fn in s_frames:
+                store.set_expert_mask(fn - 1, EXPERT_MASK_WARNING)
+            _add(
+                f"security.port_scan.{scanner_ip}", "warning", "Security",
+                f"Possible TCP Port Scan from {scanner_ip} ({len(dports)} ports)",
+                f"Host {scanner_ip} sent TCP SYN probes to {len(dports)} distinct destination ports.",
+                "Rapid multi-port SYN sweeps indicate a network scanner, misbehaving discovery tool, or reconnaissance.",
+                "Verify if you ran a port scanner; otherwise check Windows Defender Firewall and identify the source device.",
+                s_frames, f"ip.src == {scanner_ip} && tcp.flags.syn == 1 && tcp.flags.ack == 0",
+            )
+    _add(
+        "security.tls_legacy", "warning", "Security",
+        f"Deprecated TLS 1.0 / 1.1 Protocol Detected ({len(tls_legacy_frames)} packets)",
+        "Traffic negotiated obsolete TLS 1.0 or TLS 1.1 encryption.",
+        "Modern websites and Windows 11 deprecate TLS 1.0/1.1 due to known cryptographic weaknesses.",
+        "Update the legacy application, router firmware, or NAS to support TLS 1.2 / TLS 1.3.",
+        tls_legacy_frames, "tls",
+    )
+    if len(dhcp_offer_servers) >= 2:
+        srvs = sorted(dhcp_offer_servers.keys())
+        all_offer_frames = [fn for fl in dhcp_offer_servers.values() for fn in fl]
+        for fn in all_offer_frames:
+            store.set_expert_mask(fn - 1, EXPERT_MASK_ERROR)
+        _add(
+            "dhcp.rogue_server", "error", "DHCP/ARP",
+            f"Multiple / Conflicting DHCP Servers Detected ({', '.join(srvs)})",
+            f"Two different DHCP servers ({', '.join(srvs)}) sent DHCP Offers on the same LAN.",
+            "Causes devices to receive conflicting IP addresses, broken gateways, or intermittent internet loss.",
+            "Disable the extra DHCP server on any secondary router, mesh extender, or Wi-Fi repeater (use AP/Bridge mode).",
+            all_offer_frames, 'dhcp.type == "Offer"',
+        )
+    if win_do_frames and (len(win_do_frames) / max(1, n)) >= 0.25:
+        _add(
+            "windows.delivery_opt", "note", "SMB/Windows",
+            f"Windows Delivery Optimization Background Traffic ({len(win_do_frames)} packets)",
+            "TCP port 7680 (Windows Update P2P Delivery Optimization) accounted for a large share of capture packets.",
+            "Can cause gaming latency spikes or saturate upload bandwidth during background Windows updates.",
+            "Open Windows Settings -> Windows Update -> Advanced options -> Delivery Optimization and limit bandwidth.",
+            win_do_frames, "tcp.port == 7680",
+        )
+    _add(
+        "dns.large_response", "note", "DNS",
+        f"Large DNS Responses >512 Bytes ({len(dns_large_frames)} packets)",
+        "DNS responses exceeded the classic 512-byte UDP limit (EDNS0 / DNSSEC / large TXT records).",
+        "Normal for DNSSEC or SPF/TXT records, though unusual bursts can indicate tunneling or fragmentation.",
+        "Inspect the DNS response in the Protocol Tree to verify the domain and record type.",
+        dns_large_frames, "dns && frame.len > 512",
     )
 
     sev_rank = {"error": 0, "warning": 1, "note": 2, "chat": 3}

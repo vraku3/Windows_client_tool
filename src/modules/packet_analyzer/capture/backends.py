@@ -104,6 +104,23 @@ def _capture_temp_dir() -> Path:
     return d
 
 
+def cleanup_stale_capture_temps(max_age_hours: float = 24.0) -> int:
+    """Prune stale `%TEMP%/WinClientTool/captures/*` session folders older than `max_age_hours`."""
+    base = Path(tempfile.gettempdir()) / "WinClientTool" / "captures"
+    if not base.is_dir():
+        return 0
+    cutoff = time.time() - (max_age_hours * 3600.0)
+    removed = 0
+    for child in base.iterdir():
+        try:
+            if child.is_dir() and child.stat().st_mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def deduplicate_pktmon_packets(packets: list[RawPacket], window_s: float = 0.002) -> list[RawPacket]:
     """Remove back-to-back identical frames logged by PktMon across multiple Windows stack layers."""
     if len(packets) <= 1:

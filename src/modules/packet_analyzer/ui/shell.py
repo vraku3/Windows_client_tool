@@ -35,7 +35,11 @@ from modules.packet_analyzer.analysis.stats import (
     compute_service_response_times,
 )
 from modules.packet_analyzer.analysis.streams import build_streams, extract_http_objects
-from modules.packet_analyzer.capture.backends import CaptureManager, is_admin
+from modules.packet_analyzer.capture.backends import (
+    CaptureManager,
+    cleanup_stale_capture_temps,
+    is_admin,
+)
 from modules.packet_analyzer.capture.base import CaptureOptions, RawPacket
 from modules.packet_analyzer.capture.interfaces import list_capture_interfaces
 from modules.packet_analyzer.capture.pcap_io import read_capture_file
@@ -54,6 +58,7 @@ from modules.packet_analyzer.export.exporters import (
     export_pcapng,
     export_text,
     format_capture_summary_for_llm,
+    format_filtered_view_for_llm,
     format_finding_for_llm,
     format_packet_for_llm,
     format_stream_for_llm,
@@ -211,7 +216,8 @@ class PacketAnalyzerShell(QWidget):
         self.stats_tab.refresh_theme()
 
     def probe_environment(self) -> None:
-        """Probe available Windows capture backends and network interfaces."""
+        """Probe available Windows capture backends, network interfaces, and prune stale temp captures."""
+        cleanup_stale_capture_temps(max_age_hours=24.0)
         best = self.capture_manager.select_best()
         elev = is_admin()
         self._elev_banner.setVisible(not elev)
@@ -244,6 +250,9 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.copy_for_llm_requested.connect(self._copy_packet_for_llm)
         self.packet_list.jump_error_requested.connect(self._jump_error)
         self.packet_list.go_to_packet_requested.connect(self._go_to_packet_dialog)
+        self.packet_list.copy_filtered_llm_requested.connect(self._copy_filtered_view_for_llm)
+        self.packet_list.show_properties_requested.connect(self._show_capture_properties)
+        self.packet_list.show_shortcuts_requested.connect(self._show_shortcuts_dialog)
 
         self.summary_banner.follow_stream_requested.connect(self._follow_stream)
         self.summary_banner.filter_conversation_requested.connect(self._apply_filter_and_show_packets)
@@ -285,6 +294,7 @@ class PacketAnalyzerShell(QWidget):
         QShortcut(QKeySequence("F8"), self, activated=lambda: self._jump_error(1))
         QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self._jump_error(-1))
         QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self._copy_current_for_llm)
+        QShortcut(QKeySequence("F1"), self, activated=self._show_shortcuts_dialog)
 
     # ------------------------------------------------------------------
     # Drag-and-Drop PCAP / PCAPNG
@@ -301,13 +311,26 @@ class PacketAnalyzerShell(QWidget):
     def dropEvent(self, event: QDropEvent) -> None:
         md = event.mimeData()
         if md is not None and md.hasUrls():
-            for url in md.urls():
-                if url.isLocalFile():
-                    path = url.toLocalFile()
-                    if path.lower().endswith((".pcapng", ".pcap", ".cap")):
-                        self._open_capture_path(path)
-                        event.acceptProposedAction()
-                        return
+            paths = [
+                url.toLocalFile()
+                for url in md.urls()
+                if url.isLocalFile() and url.toLocalFile().lower().endswith((".pcapng", ".pcap", ".cap"))
+            ]
+            if len(paths) == 1:
+                self._open_capture_path(paths[0])
+                event.acceptProposedAction()
+                return
+            if len(paths) > 1:
+                try:
+                    merged: list[RawPacket] = []
+                    for p in paths:
+                        merged.extend(read_capture_file(p))
+                    merged.sort(key=lambda r: r.timestamp)
+                    self.load_raw_packets(merged, f"Merged {len(paths)} files")
+                    event.acceptProposedAction()
+                    return
+                except Exception as exc:
+                    QMessageBox.warning(self, "Could Not Merge Dropped Captures", str(exc))
         super().dropEvent(event)
 
     # ------------------------------------------------------------------
@@ -556,6 +579,63 @@ class PacketAnalyzerShell(QWidget):
         anon_tag = " [Anonymized]" if self.toolbar.anonymize_llm() else ""
         self._status_lbl.setText(
             f"Copied Full Capture Summary{anon_tag} (~{len(bundle) // 4} tokens) to clipboard for LLM."
+        )
+
+    def _copy_filtered_view_for_llm(self) -> None:
+        vis = list(self.packet_model.visible_indices())
+        if not vis:
+            self._status_lbl.setText("No displayed packets to copy.")
+            return
+        bundle = format_filtered_view_for_llm(
+            self.store,
+            vis,
+            filter_expr=self._active_filter_expr,
+            anonymize=self.toolbar.anonymize_llm(),
+        )
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        self._status_lbl.setText(
+            f"Copied {min(len(vis), 30)} filtered packets (~{len(bundle) // 4} tokens) to clipboard for LLM."
+        )
+
+    def _show_capture_properties(self) -> None:
+        n = len(self.store)
+        total_b = sum(self.store.lengths)
+        dur = (self.store.timestamps[-1] - self.store.first_timestamp) if n >= 2 else 0.0
+        avg_len = (total_b / n) if n else 0.0
+        mbps = ((total_b * 8.0) / dur / 1_000_000.0) if dur > 0 else 0.0
+        errs = sum(1 for f in self._findings if f.severity == "error")
+        warns = sum(1 for f in self._findings if f.severity == "warning")
+        src_str = str(self._source_pcap_path) if self._source_pcap_path else "(In-memory / Live / Sample)"
+        QMessageBox.information(
+            self,
+            "Capture File Properties",
+            f"Source: {src_str}\n"
+            f"Total Packets: {n:,} (Displayed: {self.packet_model.rowCount():,})\n"
+            f"Marked: {len(self.store.marked)} | Ignored: {len(self.store.ignored)} | Comments: {len(self.store.comments)}\n"
+            f"Total Bytes: {total_b:,} ({total_b / 1024.0:.1f} KB)\n"
+            f"Average Packet Size: {avg_len:.1f} bytes\n"
+            f"Capture Duration: {dur:.3f} seconds\n"
+            f"Average Throughput: {mbps:.3f} Mbps\n"
+            f"Automated Findings: {errs} Errors, {warns} Warnings ({len(self._findings)} total)",
+        )
+
+    def _show_shortcuts_dialog(self) -> None:
+        QMessageBox.information(
+            self,
+            "Packet Analyzer Keyboard Shortcuts",
+            "Ctrl+L          Focus Display Filter bar\n"
+            "Ctrl+F          Find Packet (Text or Hex)\n"
+            "Ctrl+G          Go To Packet #\n"
+            "F8 / Shift+F8   Jump to Next / Previous Error or Warning\n"
+            "Ctrl+Shift+C    Copy Full Packet for LLM / AI\n"
+            "Ctrl+M          Mark / Unmark Packet\n"
+            "Ctrl+D          Ignore / Unignore Packet (excludes from export)\n"
+            "Ctrl+T          Set / Clear Time Reference (*REF*)\n"
+            "Ctrl+O          Open PCAP / PCAPNG file\n"
+            "Ctrl+S          Export PCAPNG\n"
+            "F1              Show this Shortcuts reference",
         )
 
     # ------------------------------------------------------------------

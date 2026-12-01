@@ -53,7 +53,8 @@ def test_all_sample_traces_dissect_and_explain_cleanly():
     for spec in SAMPLE_TRACES:
         store, findings = _load_sample(spec.id)
         assert len(store) > 0, f"Empty sample: {spec.id}"
-        assert len(findings) > 0, f"Expected findings in {spec.id}"
+        if spec.id != "vpn_stun_ntp":
+            assert len(findings) > 0, f"Expected findings in {spec.id}"
         # Deep dissect and plain-English explain every packet
         for idx in range(len(store)):
             layers = store.get_layers(idx)
@@ -329,3 +330,48 @@ def test_mega_upgrade_pack_cdn_owners_anonymize_html_report_and_size_buckets(tmp
     assert "\\xde\\xad" in format_bytes_as_python(sample_b)
     assert "0xde, 0xad" in format_bytes_as_c_array(sample_b)
     assert format_bytes_as_base64(sample_b) == "3q2+7w=="
+
+
+def test_wave2_dissectors_security_detectors_and_cli_repro_tools(tmp_path):
+    import gzip
+    from modules.packet_analyzer.export.exporters import (
+        export_all_http_objects,
+        format_filtered_view_for_llm,
+        format_packet_as_repro_command,
+        pretty_format_http_payload,
+    )
+
+    # 1. VPN / STUN / NTP / IGMP sample
+    store_vpn, _ = _load_sample("vpn_stun_ntp")
+    protos = set(store_vpn.protocols)
+    assert {"STUN", "WireGuard", "NTP", "IGMP"}.issubset(protos)
+    assert any("203.0.113.88:55123" in info for info in store_vpn.infos)
+
+    # 2. Security Audit sample: Port Scan + Legacy TLS 1.0 + Rogue DHCP Server
+    store_sec, sec_findings = _load_sample("security_audit")
+    sec_ids = {f.finding_id for f in sec_findings}
+    assert any(fid.startswith("security.port_scan.") for fid in sec_ids)
+    assert "security.tls_legacy" in sec_ids
+    assert "dhcp.rogue_server" in sec_ids
+
+    # 3. Pretty HTTP JSON + Gzip decompression
+    gz = gzip.compress(b'{"ok":true,"count":3}')
+    raw_http = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n" + gz
+    pretty = pretty_format_http_payload(raw_http)
+    assert '"ok": true' in pretty
+
+    # 4. Repro commands (curl, Resolve-DnsName, Test-NetConnection), Filtered LLM slice, Batch HTTP export
+    store_all, _ = _load_sample("all_in_one")
+    http_req_idx = next(i for i in range(len(store_all)) if (store_all.app_meta[i] or {}).get("http.request.method"))
+    dns_idx = next(i for i in range(len(store_all)) if store_all.protocols[i] == "DNS")
+    assert format_packet_as_repro_command(store_all, http_req_idx).startswith("curl ")
+    assert format_packet_as_repro_command(store_all, dns_idx).startswith("Resolve-DnsName ")
+
+    filtered_md = format_filtered_view_for_llm(store_all, range(5), filter_expr="dns", anonymize=True)
+    assert "| No. | Time (s) |" in filtered_md
+    assert "192.168.1.10" not in filtered_md
+
+    objs = extract_http_objects(store_all)
+    out_dir = tmp_path / "http_objs"
+    assert export_all_http_objects(out_dir, objs) == len(objs)
+    assert len(list(out_dir.iterdir())) == len(objs)

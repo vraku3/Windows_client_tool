@@ -23,7 +23,12 @@ from PyQt6.QtWidgets import (
 )
 
 from modules.packet_analyzer.analysis.streams import format_hex_dump
-from modules.packet_analyzer.export.exporters import export_http_object, export_stream_text
+from modules.packet_analyzer.export.exporters import (
+    export_all_http_objects,
+    export_http_object,
+    export_stream_text,
+    pretty_format_http_payload,
+)
 from modules.packet_analyzer.store.models import ExtractedHttpObject, StreamData
 from modules.packet_analyzer.ui.palette import PacketPalette
 
@@ -63,6 +68,7 @@ class StreamsTab(QWidget):
 
         self._mode_combo = QComboBox()
         self._mode_combo.addItem("View: UTF-8 / ASCII", "ascii")
+        self._mode_combo.addItem("View: Pretty HTTP / JSON (Gzip)", "pretty")
         self._mode_combo.addItem("View: Hex Dump", "hex")
         self._mode_combo.addItem("View: Raw Hex", "raw")
         self._mode_combo.setToolTip("Choose how stream payload bytes are rendered")
@@ -162,6 +168,13 @@ class StreamsTab(QWidget):
         self._save_obj_btn.setToolTip("Save the selected HTTP object's raw body bytes to a file on disk")
         self._save_obj_btn.clicked.connect(self._on_save_object)
         obj_bar.addWidget(self._save_obj_btn)
+
+        self._save_all_obj_btn = QPushButton("Export All to Folder...")
+        self._save_all_obj_btn.setObjectName("compactBtn")
+        self._save_all_obj_btn.setEnabled(False)
+        self._save_all_obj_btn.setToolTip("Batch-save all extracted HTTP objects into a chosen folder")
+        self._save_all_obj_btn.clicked.connect(self._on_save_all_objects)
+        obj_bar.addWidget(self._save_all_obj_btn)
         op_lay.addLayout(obj_bar)
 
         self._obj_table = QTableWidget(0, 6)
@@ -247,6 +260,7 @@ class StreamsTab(QWidget):
             self._obj_table.setItem(r, 4, QTableWidgetItem(f"{obj.size:,} B"))
             self._obj_table.setItem(r, 5, QTableWidgetItem(obj.sha256[:20] + "..."))
         self._save_obj_btn.setEnabled(False)
+        self._save_all_obj_btn.setEnabled(len(self._http_objects) > 0)
 
     def _on_stream_row_changed(self, row: int, _col: int, _pr: int, _pc: int) -> None:
         if row < 0:
@@ -290,6 +304,8 @@ class StreamsTab(QWidget):
             tag = "&gt;&gt;&gt; CLIENT -&gt; SERVER" if is_cli else "&lt;&lt;&lt; SERVER -&gt; CLIENT"
             if not seg.payload:
                 body = seg.summary
+            elif mode == "pretty":
+                body = pretty_format_http_payload(seg.payload)
             elif mode == "hex":
                 body = format_hex_dump(seg.payload)
             elif mode == "raw":
@@ -349,3 +365,10 @@ class StreamsTab(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Save Extracted HTTP Object", obj.filename, "All Files (*.*)")
         if path:
             export_http_object(path, obj)
+
+    def _on_save_all_objects(self) -> None:
+        if not self._http_objects:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Choose Folder to Export All HTTP Objects")
+        if folder:
+            export_all_http_objects(folder, self._http_objects)

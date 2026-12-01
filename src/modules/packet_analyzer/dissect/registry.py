@@ -16,10 +16,14 @@ from modules.packet_analyzer.dissect.l7 import (
     dissect_dhcp,
     dissect_dns,
     dissect_http,
+    dissect_igmp,
+    dissect_ntp,
     dissect_quic,
     dissect_smb,
     dissect_ssdp,
+    dissect_stun,
     dissect_tls,
+    dissect_wireguard,
 )
 from modules.packet_analyzer.store.models import (
     FastDissectResult,
@@ -105,7 +109,16 @@ def _dissect_core(
             protocol = "IPv4" if etype == 0x0800 else "IPv6"
             info = l3_layer.summary
 
-            if ip_proto in (1, 58):  # ICMP / ICMPv6
+            if ip_proto == 2:  # IGMP
+                igmp_layer, igmp_info, igmp_meta = dissect_igmp(raw, l4_off, l4_end)
+                if igmp_layer:
+                    layers.append(igmp_layer)
+                    stack.append("igmp")
+                    meta.update(igmp_meta)
+                    protocol = "IGMP"
+                    info = igmp_info
+
+            elif ip_proto in (1, 58):  # ICMP / ICMPv6
                 icmp_layer, icmp_info, icmp_meta = dissect_icmp(raw, l4_off, l4_end, is_v6=(ip_proto == 58))
                 if icmp_layer:
                     layers.append(icmp_layer)
@@ -210,10 +223,27 @@ def _dissect_core(
                             l7_layer, l7_info, l7_meta = dissect_ssdp(raw, app_off, l4_end)
                             if l7_layer:
                                 protocol = "SSDP"
+                        elif 123 in ports:
+                            l7_layer, l7_info, l7_meta = dissect_ntp(raw, app_off, l4_end)
+                            if l7_layer:
+                                protocol = "NTP"
+                        elif 51820 in ports:
+                            l7_layer, l7_info, l7_meta = dissect_wireguard(raw, app_off, l4_end)
+                            if l7_layer:
+                                protocol = "WireGuard"
+                        elif 3478 in ports or 19302 in ports:
+                            l7_layer, l7_info, l7_meta = dissect_stun(raw, app_off, l4_end)
+                            if l7_layer:
+                                protocol = "STUN"
                         elif 443 in ports:
                             l7_layer, l7_info, l7_meta = dissect_quic(raw, app_off, l4_end)
                             if l7_layer:
                                 protocol = "QUIC"
+                        else:
+                            # Opportunistic STUN magic-cookie check on gaming/WebRTC ephemeral UDP ports
+                            l7_layer, l7_info, l7_meta = dissect_stun(raw, app_off, l4_end)
+                            if l7_layer:
+                                protocol = "STUN"
 
                         if l7_layer:
                             layers.append(l7_layer)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import csv
 from datetime import datetime
+import gzip
 import html
 import json
 from pathlib import Path
@@ -576,3 +577,88 @@ def format_bytes_as_c_array(raw: bytes) -> str:
 
 def format_bytes_as_base64(raw: bytes) -> str:
     return base64.b64encode(raw).decode("ascii")
+
+
+def pretty_format_http_payload(payload: bytes) -> str:
+    """Decompress gzip HTTP bodies and pretty-print JSON when possible."""
+    sep = payload.find(b"\r\n\r\n")
+    if sep == -1:
+        return payload.decode("utf-8", errors="replace")
+    hdr_text = payload[:sep].decode("latin-1", errors="replace")
+    body = payload[sep + 4 :]
+    if "content-encoding: gzip" in hdr_text.lower() or body.startswith(b"\x1f\x8b"):
+        try:
+            body = gzip.decompress(body)
+        except Exception:
+            pass
+    body_text = body.decode("utf-8", errors="replace")
+    stripped = body_text.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            body_text = json.dumps(json.loads(stripped), indent=2)
+        except Exception:
+            pass
+    return f"{hdr_text}\r\n\r\n{body_text}"
+
+
+def format_packet_as_repro_command(store: PacketStore, idx: int) -> Optional[str]:
+    """Build a runnable CLI reproduction command (curl / Resolve-DnsName / Test-NetConnection)."""
+    proto = store.protocols[idx].upper()
+    meta = store.app_meta[idx] or {}
+    if proto == "HTTP" and "http.request.method" in meta:
+        method = meta["http.request.method"]
+        host = meta.get("http.host") or store.dsts[idx]
+        uri = meta.get("http.request.uri", "/")
+        port = store.dst_ports[idx]
+        port_part = f":{port}" if port not in (80, -1) and ":" not in host else ""
+        return f'curl -i -X {method} "http://{host}{port_part}{uri}"'
+    if proto in ("DNS", "MDNS", "LLMNR") and meta.get("dns.qry.name"):
+        qname = meta["dns.qry.name"]
+        qtype = meta.get("dns.qry.type") or "A"
+        srv = store.dsts[idx] if not meta.get("dns.flags.response") else store.srcs[idx]
+        return f'Resolve-DnsName -Name "{qname}" -Type {qtype} -Server {srv}'
+    if store.ip_protos[idx] == 6 and store.dst_ports[idx] > 0:
+        return f"Test-NetConnection -ComputerName {store.dsts[idx]} -Port {store.dst_ports[idx]}"
+    return None
+
+
+def format_filtered_view_for_llm(
+    store: PacketStore,
+    visible_indices: Iterable[int],
+    filter_expr: str = "",
+    max_rows: int = 30,
+    anonymize: bool = False,
+) -> str:
+    """Export top `max_rows` currently displayed packets as a compact Markdown table for LLM."""
+    idxs = list(visible_indices)
+    t0 = store.first_timestamp
+    lines = [
+        f"# Filtered Packet Slice ({min(len(idxs), max_rows)} of {len(idxs)} displayed)",
+        f"- **Active Filter**: `{filter_expr or '(none — all packets)'}`",
+        "",
+        "| No. | Time (s) | Source | Destination | Proto | Len | Process | Info |",
+        "|---:|---:|---|---|---|---:|---|---|",
+    ]
+    for i in idxs[:max_rows]:
+        rel = store.timestamps[i] - t0
+        info = store.infos[i].replace("|", "/")[:100]
+        lines.append(
+            f"| #{i + 1} | {rel:.4f} | {store.srcs[i]} | {store.dsts[i]} | "
+            f"{store.protocols[i]} | {store.lengths[i]} | {store.process_names[i] or '-'} | {info} |"
+        )
+    lines.extend(["", "Please analyze this filtered sequence of packets and explain any anomalies or root causes."])
+    out = "\n".join(lines)
+    return anonymize_llm_text(out) if anonymize else out
+
+
+def export_all_http_objects(folder: str | Path, objects: list[ExtractedHttpObject]) -> int:
+    """Batch-save all extracted HTTP objects into `folder` with collision-safe filenames."""
+    out_dir = Path(folder)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved = 0
+    for idx, obj in enumerate(objects, start=1):
+        safe_name = re.sub(r'[<>:"/\\|?*]', "_", obj.filename or f"object_{idx}.bin")
+        dest = out_dir / f"frame{obj.frame_number}_{safe_name}"
+        dest.write_bytes(obj.body)
+        saved += 1
+    return saved

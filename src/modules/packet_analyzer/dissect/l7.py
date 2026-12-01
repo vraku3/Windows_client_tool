@@ -237,6 +237,10 @@ def dissect_dhcp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLa
 
     msg_type = ""
     requested_ip = ""
+    subnet_mask = ""
+    router_ip = ""
+    dns_servers: list[str] = []
+    lease_time = 0
     pos = offset + 236
     if pos + 4 <= end and raw[pos : pos + 4] == b"\x63\x82\x53\x63":
         pos += 4
@@ -256,12 +260,30 @@ def dissect_dhcp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLa
                 msg_type = DHCP_MSG_TYPES.get(val[0], f"Type {val[0]}")
             elif opt == 50 and olen == 4:
                 requested_ip = socket.inet_ntoa(val)
+            elif opt == 1 and olen == 4:
+                subnet_mask = socket.inet_ntoa(val)
+            elif opt == 3 and olen >= 4:
+                router_ip = socket.inet_ntoa(val[:4])
+            elif opt == 6 and olen >= 4:
+                for k in range(0, olen - 3, 4):
+                    dns_servers.append(socket.inet_ntoa(val[k : k + 4]))
+            elif opt == 51 and olen == 4:
+                lease_time = struct.unpack_from("!I", val, 0)[0]
             pos += olen
 
     label = msg_type or ("Boot Request" if op == 1 else "Boot Reply")
     ip_hint = yiaddr if yiaddr != "0.0.0.0" else requested_ip
-    info = f"DHCP {label} - Transaction ID 0x{xid:08x}" + (f" ({ip_hint})" if ip_hint else "")
-    fields = (
+    extra_parts = []
+    if ip_hint:
+        extra_parts.append(ip_hint)
+    if router_ip:
+        extra_parts.append(f"GW={router_ip}")
+    if dns_servers:
+        extra_parts.append(f"DNS={','.join(dns_servers[:2])}")
+    if lease_time:
+        extra_parts.append(f"Lease={lease_time}s")
+    info = f"DHCP {label} - TxID 0x{xid:08x}" + (f" ({', '.join(extra_parts)})" if extra_parts else "")
+    fields_list = [
         ProtocolField("dhcp.type", "Message Type", label, label, offset, 1,
                       "DHCP negotiation step (Discover -> Offer -> Request -> ACK/NAK)."),
         ProtocolField("dhcp.id", "Transaction ID", f"0x{xid:08x}", xid, offset + 4, 4,
@@ -272,8 +294,17 @@ def dissect_dhcp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLa
                       "DHCP server IPv4 address."),
         ProtocolField("dhcp.hw.mac_addr", "Client MAC", chaddr, chaddr, offset + 28, 6,
                       "Hardware MAC address of the requesting device."),
-    )
-    meta = {"dhcp.type": label, "dhcp.ip.your": yiaddr, "dhcp.id": xid}
+    ]
+    if subnet_mask:
+        fields_list.append(ProtocolField("dhcp.option.subnet_mask", "Subnet Mask", subnet_mask, subnet_mask, offset + 240, 4, "Local LAN subnet mask."))
+    if router_ip:
+        fields_list.append(ProtocolField("dhcp.option.router", "Default Gateway", router_ip, router_ip, offset + 240, 4, "Router IP address assigned via DHCP."))
+    if dns_servers:
+        fields_list.append(ProtocolField("dhcp.option.dns", "DNS Servers", ", ".join(dns_servers), dns_servers, offset + 240, 4, "DNS resolver(s) assigned via DHCP."))
+    if lease_time:
+        fields_list.append(ProtocolField("dhcp.option.lease_time", "Lease Time", f"{lease_time}s", lease_time, offset + 240, 4, "Duration of the DHCP IP address lease."))
+    fields = tuple(fields_list)
+    meta = {"dhcp.type": label, "dhcp.ip.your": yiaddr, "dhcp.ip.server": siaddr, "dhcp.id": xid}
     layer = ProtocolLayer(
         name="dhcp",
         display_name="Dynamic Host Configuration Protocol (DHCP)",
@@ -361,26 +392,29 @@ def dissect_http(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLa
     return layer, info, meta
 
 
-def _extract_tls_sni(data: bytes, hs_off: int, hs_end: int) -> str:
-    """Extract Server Name Indication (SNI) hostname from a TLS ClientHello."""
+def _extract_tls_client_hello_exts(data: bytes, hs_off: int, hs_end: int) -> tuple[str, list[str], str]:
+    """Extract `(sni, alpn_list, negotiated_max_version)` from a TLS ClientHello."""
+    sni = ""
+    alpns: list[str] = []
+    max_ver = ""
     pos = hs_off + 4  # skip handshake type(1) + len(3)
     if pos + 34 > hs_end:
-        return ""
+        return sni, alpns, max_ver
     pos += 34  # version(2) + random(32)
     if pos >= hs_end:
-        return ""
+        return sni, alpns, max_ver
     sid_len = data[pos]
     pos += 1 + sid_len
     if pos + 2 > hs_end:
-        return ""
+        return sni, alpns, max_ver
     cs_len = struct.unpack_from("!H", data, pos)[0]
     pos += 2 + cs_len
     if pos >= hs_end:
-        return ""
+        return sni, alpns, max_ver
     comp_len = data[pos]
     pos += 1 + comp_len
     if pos + 2 > hs_end:
-        return ""
+        return sni, alpns, max_ver
     ext_len = struct.unpack_from("!H", data, pos)[0]
     pos += 2
     ext_end = min(hs_end, pos + ext_len)
@@ -389,17 +423,32 @@ def _extract_tls_sni(data: bytes, hs_off: int, hs_end: int) -> str:
         pos += 4
         if pos + elen > ext_end:
             break
-        if etype == 0 and elen >= 5:  # server_name extension
+        if etype == 0 and elen >= 5:  # server_name (SNI)
             name_type = data[pos + 2]
             name_len = struct.unpack_from("!H", data, pos + 3)[0]
             if name_type == 0 and pos + 5 + name_len <= ext_end:
-                return data[pos + 5 : pos + 5 + name_len].decode("ascii", errors="replace")
+                sni = data[pos + 5 : pos + 5 + name_len].decode("ascii", errors="replace")
+        elif etype == 16 and elen >= 3:  # ALPN
+            apos = pos + 2
+            aend = pos + elen
+            while apos < aend:
+                alen = data[apos]
+                apos += 1
+                if apos + alen <= aend:
+                    alpns.append(data[apos : apos + alen].decode("ascii", errors="replace"))
+                apos += alen
+        elif etype == 43 and elen >= 3:  # supported_versions
+            vlen = data[pos]
+            for vp in range(pos + 1, min(pos + 1 + vlen, pos + elen) - 1, 2):
+                v = struct.unpack_from("!H", data, vp)[0]
+                if v == 0x0304:
+                    max_ver = "TLS 1.3"
         pos += elen
-    return ""
+    return sni, alpns, max_ver
 
 
 def dissect_tls(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLayer], str, dict[str, Any]]:
-    """Dissect TLS record layer, ClientHello/ServerHello (with SNI), and Alerts."""
+    """Dissect TLS record layer, ClientHello/ServerHello (with SNI, ALPN, TLS 1.3), and Alerts."""
     if end - offset < 5:
         return None, "", {}
     ctype, version, rec_len = struct.unpack_from("!BHH", raw, offset)
@@ -425,8 +474,12 @@ def dissect_tls(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLay
                           hs_type, offset + 5, 1, "TLS handshake step (1=ClientHello, 2=ServerHello).")
         )
         sni = ""
+        alpns: list[str] = []
         if hs_type == 1:
-            sni = _extract_tls_sni(raw, offset + 5, rec_end)
+            sni, alpns, max_ver = _extract_tls_client_hello_exts(raw, offset + 5, rec_end)
+            if max_ver:
+                ver_str = max_ver
+                meta["tls.record.version"] = max_ver
             if sni:
                 meta["tls.handshake.sni"] = sni
                 fields.append(
@@ -434,7 +487,20 @@ def dissect_tls(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLay
                                   rec_end - (offset + 5),
                                   "Domain name requested inside this HTTPS/TLS connection.")
                 )
-        info = f"{ver_str} {hs_name}" + (f" (SNI={sni})" if sni else "")
+            if alpns:
+                alpn_s = ", ".join(alpns)
+                meta["tls.alpn"] = alpn_s
+                fields.append(
+                    ProtocolField("tls.alpn", "ALPN Protocols", alpn_s, alpn_s, offset + 5,
+                                  rec_end - (offset + 5),
+                                  "Application-Layer Protocol Negotiation (e.g. h2 = HTTP/2, http/1.1).")
+                )
+        extra = []
+        if sni:
+            extra.append(f"SNI={sni}")
+        if alpns:
+            extra.append(f"ALPN={','.join(alpns)}")
+        info = f"{ver_str} {hs_name}" + (f" ({', '.join(extra)})" if extra else "")
     elif ctype == 21 and offset + 7 <= rec_end:  # Alert
         level = raw[offset + 5]
         desc = raw[offset + 6]
@@ -577,3 +643,119 @@ def dissect_ssdp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLa
         ),
     )
     return layer, info, {"ssdp": True}
+
+
+def dissect_stun(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLayer], str, dict[str, Any]]:
+    """Dissect STUN / TURN (RFC 5389) used by Discord, WebRTC, and online gaming NAT traversal."""
+    if end - offset < 20:
+        return None, "", {}
+    msg_type, msg_len, cookie = struct.unpack_from("!HHI", raw, offset)
+    if cookie != 0x2112A442:
+        return None, "", {}
+    type_names = {
+        0x0001: "Binding Request",
+        0x0101: "Binding Success Response",
+        0x0111: "Binding Error Response",
+        0x0003: "Allocate Request (TURN)",
+        0x0103: "Allocate Success Response (TURN)",
+    }
+    tname = type_names.get(msg_type, f"Type 0x{msg_type:04x}")
+    mapped_str = ""
+    pos = offset + 20
+    attr_end = min(end, offset + 20 + msg_len)
+    while pos + 4 <= attr_end:
+        atype, alen = struct.unpack_from("!HH", raw, pos)
+        pos += 4
+        if pos + alen > attr_end:
+            break
+        if atype == 0x0020 and alen >= 8 and raw[pos + 1] == 0x01:  # XOR-MAPPED-ADDRESS IPv4
+            xport = struct.unpack_from("!H", raw, pos + 2)[0] ^ 0x2112
+            xip = struct.unpack_from("!I", raw, pos + 4)[0] ^ 0x2112A442
+            mapped_str = f"{socket.inet_ntoa(struct.pack('!I', xip))}:{xport}"
+        pad = (4 - (alen % 4)) % 4
+        pos += alen + pad
+
+    info = f"STUN {tname}" + (f" (Mapped: {mapped_str})" if mapped_str else "")
+    fields = [
+        ProtocolField("stun.type", "Message Type", f"{tname} (0x{msg_type:04x})", msg_type, offset, 2,
+                      "STUN NAT-traversal message used by Discord/WebRTC/gaming."),
+    ]
+    if mapped_str:
+        fields.append(
+            ProtocolField("stun.mapped", "XOR-Mapped Public Address", mapped_str, mapped_str, offset + 20,
+                          max(1, end - offset - 20), "Public IP:port seen by the STUN server through your router NAT.")
+        )
+    layer = ProtocolLayer("stun", "Session Traversal Utilities for NAT (STUN)", info, offset, end - offset, tuple(fields))
+    return layer, info, {"stun.type": tname, "stun.mapped": mapped_str}
+
+
+def dissect_ntp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLayer], str, dict[str, Any]]:
+    """Dissect Network Time Protocol (NTP, UDP 123)."""
+    if end - offset < 48:
+        return None, "", {}
+    li_vn_mode = raw[offset]
+    ver = (li_vn_mode >> 3) & 0x07
+    mode = li_vn_mode & 0x07
+    stratum = raw[offset + 1]
+    mode_name = {3: "Client", 4: "Server", 5: "Broadcast"}.get(mode, f"Mode {mode}")
+    info = f"NTPv{ver} {mode_name} (Stratum {stratum})"
+    fields = (
+        ProtocolField("ntp.version", "Version", f"NTPv{ver}", ver, offset, 1, "NTP protocol version."),
+        ProtocolField("ntp.mode", "Mode", mode_name, mode, offset, 1, "Client request vs time Server reply."),
+        ProtocolField("ntp.stratum", "Stratum", str(stratum), stratum, offset + 1, 1,
+                      "Distance from reference atomic clock (1 = primary, 2-15 = synced, 0 = unsynced)."),
+    )
+    layer = ProtocolLayer("ntp", "Network Time Protocol (NTP)", info, offset, end - offset, fields)
+    return layer, info, {"ntp.stratum": stratum, "ntp.mode": mode_name}
+
+
+def dissect_wireguard(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLayer], str, dict[str, Any]]:
+    """Dissect WireGuard VPN packets (UDP 51820)."""
+    if end - offset < 4:
+        return None, "", {}
+    mtype = raw[offset]
+    if mtype not in (1, 2, 3, 4) or raw[offset + 1 : offset + 4] != b"\x00\x00\x00":
+        return None, "", {}
+    names = {1: "Handshake Initiation", 2: "Handshake Response", 3: "Cookie Reply", 4: "Transport Data"}
+    tname = names[mtype]
+    info = f"WireGuard {tname} ({end - offset} bytes)"
+    layer = ProtocolLayer(
+        "wireguard",
+        "WireGuard VPN",
+        info,
+        offset,
+        end - offset,
+        (
+            ProtocolField("wg.type", "Message Type", f"{tname} ({mtype})", mtype, offset, 4,
+                          "WireGuard VPN handshake or encrypted tunnel data packet."),
+        ),
+    )
+    return layer, info, {"wg.type": tname}
+
+
+def dissect_igmp(raw: bytes, offset: int, end: int) -> tuple[Optional[ProtocolLayer], str, dict[str, Any]]:
+    """Dissect IGMPv2/v3 multicast group management (IP proto 2)."""
+    if end - offset < 8:
+        return None, "", {}
+    mtype = raw[offset]
+    grp = socket.inet_ntoa(raw[offset + 4 : offset + 8])
+    names = {
+        0x11: "Membership Query",
+        0x16: "v2 Membership Report (Join)",
+        0x17: "v2 Leave Group",
+        0x22: "v3 Membership Report",
+    }
+    tname = names.get(mtype, f"Type 0x{mtype:02x}")
+    info = f"IGMP {tname}" + (f" ({grp})" if grp != "0.0.0.0" else "")
+    layer = ProtocolLayer(
+        "igmp",
+        "Internet Group Management Protocol (IGMP)",
+        info,
+        offset,
+        end - offset,
+        (
+            ProtocolField("igmp.type", "Type", tname, mtype, offset, 1, "Multicast group join/leave/query message."),
+            ProtocolField("igmp.group", "Multicast Group", grp, grp, offset + 4, 4, "Multicast group IPv4 address."),
+        ),
+    )
+    return layer, info, {"igmp.type": tname, "igmp.group": grp}

@@ -48,8 +48,32 @@ def test_shared_volume_module_lifecycle_and_ui():
 
 def test_shared_volume_service_settings_update_when_stopped():
     svc = SharedVolumeService()
-    svc.update_settings(step_pct=5, sync_mute=True, excluded_ids=["dev-1"])
+    svc.update_settings(
+        step_pct=5,
+        sync_mute=True,
+        excluded_ids=["dev-1"],
+        multipliers={"dev-2": 1.5},
+        max_caps={"dev-2": 60},
+    )
     assert svc._step_pct == 5
     assert svc._sync_mute is True
     assert "dev-1" in svc._excluded_ids
+    assert svc._multipliers["dev-2"] == 1.5
+    assert svc._max_caps["dev-2"] == 60
     assert not svc.is_running
+
+
+def test_volume_osd_overlay_renders_in_both_themes():
+    from modules.shared_volume.osd_overlay import VolumeOsdOverlay
+
+    _app = QApplication.instance() or QApplication([])
+    osd = VolumeOsdOverlay(theme="dark")
+    sample = [
+        AudioOutput("id-1", "Speakers (XMOS USB Audio)", 24, False, True),
+        AudioOutput("id-2", "Speakers (HiDock H1)", 42, True, False),
+    ]
+    osd.show_levels(sample, header="Shared Volume (+2%)")
+    osd.repaint()
+    osd.set_theme("light")
+    osd.repaint()
+    osd.hide()

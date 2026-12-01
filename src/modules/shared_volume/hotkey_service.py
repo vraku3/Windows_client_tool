@@ -108,6 +108,8 @@ class SharedVolumeService:
         self._step_pct: int = 2
         self._sync_mute: bool = False
         self._excluded_ids: set[str] = set()
+        self._multipliers: dict[str, float] = {}
+        self._max_caps: dict[str, int] = {}
         self._on_adjusted: Optional[Callable[[str, int, int], None]] = None
         self._on_error: Optional[Callable[[str], None]] = None
 
@@ -121,11 +123,17 @@ class SharedVolumeService:
         step_pct: int,
         sync_mute: bool,
         excluded_ids: Iterable[str],
+        multipliers: Optional[dict[str, float]] = None,
+        max_caps: Optional[dict[str, int]] = None,
     ) -> None:
         need_restart = False
         with self._lock:
             self._step_pct = max(1, min(20, int(step_pct)))
             self._excluded_ids = set(excluded_ids)
+            if multipliers is not None:
+                self._multipliers = dict(multipliers)
+            if max_caps is not None:
+                self._max_caps = dict(max_caps)
             if self._running and sync_mute != self._sync_mute:
                 self._sync_mute = bool(sync_mute)
                 need_restart = True
@@ -137,6 +145,8 @@ class SharedVolumeService:
                 step_pct=self._step_pct,
                 sync_mute=self._sync_mute,
                 excluded_ids=self._excluded_ids,
+                multipliers=self._multipliers,
+                max_caps=self._max_caps,
                 on_adjusted=self._on_adjusted,
                 on_error=self._on_error,
             )
@@ -146,6 +156,8 @@ class SharedVolumeService:
         step_pct: int = 2,
         sync_mute: bool = False,
         excluded_ids: Optional[Iterable[str]] = None,
+        multipliers: Optional[dict[str, float]] = None,
+        max_caps: Optional[dict[str, int]] = None,
         on_adjusted: Optional[Callable[[str, int, int], None]] = None,
         on_error: Optional[Callable[[str], None]] = None,
     ) -> tuple[bool, str]:
@@ -155,6 +167,8 @@ class SharedVolumeService:
             self._step_pct = max(1, min(20, int(step_pct)))
             self._sync_mute = bool(sync_mute)
             self._excluded_ids = set(excluded_ids or ())
+            self._multipliers = dict(multipliers or {})
+            self._max_caps = dict(max_caps or {})
             self._on_adjusted = on_adjusted
             self._on_error = on_error
 
@@ -224,16 +238,18 @@ class SharedVolumeService:
         with self._lock:
             step = self._step_pct / 100.0
             excluded = set(self._excluded_ids)
+            mults = dict(self._multipliers)
+            caps = dict(self._max_caps)
             on_adj = self._on_adjusted
             on_err = self._on_error
 
         try:
             if hotkey_id == _HOTKEY_UP:
-                adj, fail = step_all_outputs(+step, excluded)
+                adj, fail = step_all_outputs(+step, excluded, multipliers=mults, max_caps=caps)
                 if on_adj:
                     on_adj("up", adj, fail)
             elif hotkey_id == _HOTKEY_DOWN:
-                adj, fail = step_all_outputs(-step, excluded)
+                adj, fail = step_all_outputs(-step, excluded, multipliers=mults, max_caps=caps)
                 if on_adj:
                     on_adj("down", adj, fail)
             elif hotkey_id == _HOTKEY_MUTE:

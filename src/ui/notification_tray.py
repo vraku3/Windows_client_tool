@@ -127,6 +127,20 @@ class SystemTrayManager:
             action.triggered.connect(
                 lambda _checked=False, c=command, m=minutes: publish(c, m))
 
+    def add_shared_volume_menu(self, publish) -> None:
+        menu = self._tray.contextMenu()
+        if menu is None:
+            return
+        submenu = menu.addMenu("🔊 Shared Volume")
+        for label, command in (
+            ("Enable / Pause Hotkeys", "toggle"),
+            ("Volume Up All (+Step)", "up"),
+            ("Volume Down All (-Step)", "down"),
+            ("Toggle Mute All", "mute"),
+        ):
+            action = submenu.addAction(label)
+            action.triggered.connect(lambda _checked=False, c=command: publish(c))
+
     def show(self) -> None:
         self._tray.show()
 

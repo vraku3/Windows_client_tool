@@ -588,11 +588,15 @@ class MainWindow(QMainWindow):
         self._tray_manager.show()
         self._tray_manager.connect_activated(self._on_tray_activated)
         self._tray_manager.add_game_mode_menu(self._publish_game_mode)
+        self._tray_manager.add_shared_volume_menu(self._publish_shared_volume)
 
     def _publish_game_mode(self, command: str, minutes: int = 0) -> None:
         from core.events import GAME_MODE_COMMAND, GameModeCommandData
         self._app.event_bus.publish(
             GAME_MODE_COMMAND, GameModeCommandData(command=command, minutes=minutes or 30))
+
+    def _publish_shared_volume(self, command: str) -> None:
+        self._app.event_bus.publish("shared_volume.tray_cmd", {"command": command})
 
     def _on_tray_activated(self, reason) -> None:
         from PyQt6.QtWidgets import QSystemTrayIcon

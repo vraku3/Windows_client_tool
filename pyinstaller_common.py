@@ -630,6 +630,7 @@ HIDDEN_IMPORTS = [
     "modules.shared_volume",
     "modules.shared_volume.audio_engine",
     "modules.shared_volume.hotkey_service",
+    "modules.shared_volume.osd_overlay",
     "modules.shared_volume.shared_volume_module",
     "httpx", "paramiko",
     "openpyxl", "reportlab",

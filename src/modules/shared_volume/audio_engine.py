@@ -59,6 +59,8 @@ class PROPVARIANT(Structure):
 CLSID_MMDeviceEnumerator = GUID.from_str("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
 IID_IMMDeviceEnumerator = GUID.from_str("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
 IID_IAudioEndpointVolume = GUID.from_str("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+CLSID_CPolicyConfigClient = GUID.from_str("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
+IID_IPolicyConfig = GUID.from_str("{F8679F50-850A-41CF-9C72-430F290290C8}")
 PKEY_Device_FriendlyName = PROPERTYKEY(
     GUID.from_str("{A45C254E-DF1C-4EFD-8020-67D146A850E0}"), 14
 )
@@ -280,12 +282,20 @@ def list_audio_outputs() -> list[AudioOutput]:
     return outputs
 
 
-def step_all_outputs(delta_scalar: float, excluded_ids: Optional[Iterable[str]] = None) -> tuple[int, int]:
+def step_all_outputs(
+    delta_scalar: float,
+    excluded_ids: Optional[Iterable[str]] = None,
+    multipliers: Optional[dict[str, float]] = None,
+    max_caps: Optional[dict[str, int]] = None,
+) -> tuple[int, int]:
     """Adjust all active non-excluded audio outputs by `delta_scalar` (e.g. +0.02 or -0.02).
 
+    Honors per-device step `multipliers` (default 1.0) and `max_caps` (10..100%, default 100%).
     Returns `(adjusted_count, failed_count)`.
     """
     excluded = set(excluded_ids or ())
+    mult_map = multipliers or {}
+    cap_map = max_caps or {}
     adjusted = 0
 
     def _step(dev_id: str, _dev_ptr: c_void_p, vol_ptr: c_void_p, _default_id: str) -> None:
@@ -293,13 +303,61 @@ def step_all_outputs(delta_scalar: float, excluded_ids: Optional[Iterable[str]] 
         if dev_id in excluded:
             return
         cur = _get_volume_scalar(vol_ptr)
-        nxt = max(0.0, min(1.0, cur + delta_scalar))
+        mult = max(0.25, min(3.0, float(mult_map.get(dev_id, 1.0))))
+        cap = max(0.10, min(1.0, float(cap_map.get(dev_id, 100)) / 100.0))
+        nxt = max(0.0, min(cap, cur + delta_scalar * mult))
         if abs(nxt - cur) > 0.0001:
             _set_volume_scalar(vol_ptr, nxt)
         adjusted += 1
 
     _visited, failures = _visit_active_outputs(_step)
     return adjusted, failures
+
+
+def set_default_audio_output(device_id: str) -> bool:
+    """Set the given MMDevice ID as the default Windows playback device for Console, Multimedia, and Comms."""
+    if not device_id:
+        return False
+    with _ComApartment():
+        cfg_ptr = c_void_p()
+        hr = _ole32.CoCreateInstance(
+            byref(CLSID_CPolicyConfigClient),
+            None,
+            CLSCTX_INPROC_SERVER,
+            byref(IID_IPolicyConfig),
+            byref(cfg_ptr),
+        )
+        if hr < 0 or not cfg_ptr.value:
+            return False
+        try:
+            ok = True
+            for role in (0, 1, 2):  # eConsole, eMultimedia, eCommunications
+                hr_set = _vtbl_call(cfg_ptr, 13, c_int, [c_wchar_p, c_int], device_id, role)
+                if hr_set < 0:
+                    ok = False
+            return ok
+        finally:
+            _com_release(cfg_ptr)
+
+
+def apply_audio_profile(volumes: dict[str, int], mutes: dict[str, bool]) -> tuple[int, int]:
+    """Restore per-device volume percentages and mute states from a saved audio profile."""
+    applied = 0
+
+    def _apply(dev_id: str, _dev_ptr: c_void_p, vol_ptr: c_void_p, _default_id: str) -> None:
+        nonlocal applied
+        changed = False
+        if dev_id in volumes:
+            _set_volume_scalar(vol_ptr, max(0.0, min(1.0, float(volumes[dev_id]) / 100.0)))
+            changed = True
+        if dev_id in mutes:
+            _set_mute(vol_ptr, bool(mutes[dev_id]))
+            changed = True
+        if changed:
+            applied += 1
+
+    _visited, failures = _visit_active_outputs(_apply)
+    return applied, failures
 
 
 def sync_all_outputs(level_scalar: float, excluded_ids: Optional[Iterable[str]] = None) -> tuple[int, int]:

@@ -59,7 +59,7 @@ QPushButton {
     background-color: #21262d;
     color: #e6edf3;
     border: 1px solid #3b434d;
-    border-radius: 3px;
+    border-radius: 6px;
     padding: 5px 14px;
     min-height: 24px;
 }
@@ -74,32 +74,33 @@ QPushButton:pressed {
 }
 
 QPushButton:disabled {
-    background-color: #21262d;
+    background-color: #161b22;
     color: #6e7681;
     border-color: #30363d;
 }
 
 /* ---- Inputs ---- */
 QLineEdit, QTextEdit, QPlainTextEdit {
-    background-color: #30363d;
+    background-color: #161b22;
     color: #e6edf3;
-    border: 1px solid #3b434d;
-    border-radius: 3px;
-    padding: 4px 6px;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 5px 9px;
     selection-background-color: #1c3d6e;
 }
 
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {
     border-color: #2f81f7;
+    background-color: #0d1117;
 }
 
 /* ---- Combo box ---- */
 QComboBox {
-    background-color: #30363d;
+    background-color: #161b22;
     color: #e6edf3;
-    border: 1px solid #3b434d;
-    border-radius: 3px;
-    padding: 4px 8px;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    padding: 4px 9px;
     min-height: 22px;
 }
 
@@ -114,15 +115,15 @@ QComboBox QAbstractItemView {
     background-color: #161b22;
     color: #e6edf3;
     border: 1px solid #3b434d;
-    selection-background-color: #1f6feb;
+    selection-background-color: #1c3d6e;
 }
 
 /* ---- Spin box ---- */
 QSpinBox, QDoubleSpinBox {
-    background-color: #30363d;
+    background-color: #161b22;
     color: #e6edf3;
-    border: 1px solid #3b434d;
-    border-radius: 3px;
+    border: 1px solid #30363d;
+    border-radius: 6px;
     padding: 3px 6px;
 }
 
@@ -133,11 +134,11 @@ QCheckBox, QRadioButton {
 }
 
 QCheckBox::indicator, QRadioButton::indicator {
-    width: 14px;
-    height: 14px;
-    border: 1px solid #3b434d;
-    background-color: #30363d;
-    border-radius: 2px;
+    width: 15px;
+    height: 15px;
+    border: 1px solid #484f58;
+    background-color: #161b22;
+    border-radius: 3px;
 }
 
 QCheckBox::indicator:checked {
@@ -150,7 +151,7 @@ QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {
     border-color: #30363d;
 }
 
-QRadioButton::indicator { border-radius: 7px; }
+QRadioButton::indicator { border-radius: 8px; }
 QRadioButton::indicator:checked {
     background-color: #2f81f7;
     border-color: #2f81f7;
@@ -164,60 +165,62 @@ QLabel {
 /* ---- Group box ---- */
 QGroupBox {
     border: 1px solid #30363d;
-    border-radius: 6px;
+    border-radius: 8px;
     margin-top: 14px;
-    padding: 8px;
+    padding: 10px 8px 8px 8px;
     color: #c9d1d9;
     font-weight: bold;
 }
 
 QGroupBox::title {
     subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 4px;
+    left: 12px;
+    padding: 0 5px;
 }
 
 /* ---- Tabs ---- */
 QTabWidget::pane {
     border: 1px solid #30363d;
-    border-top: none;
+    border-radius: 6px;
     background-color: #0d1117;
 }
 
 QTabBar::tab {
-    background-color: #21262d;
+    background-color: #161b22;
     color: #9ea7b3;
     border: 1px solid #30363d;
     border-bottom: none;
-    padding: 6px 14px;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 7px 15px;
     margin-right: 2px;
 }
 
 QTabBar::tab:selected {
     background-color: #0d1117;
-    color: #ffffff;
+    color: #f0f6fc;
     font-weight: bold;
     border-top: 2px solid #2f81f7;
     border-bottom: 1px solid #0d1117;
 }
 
 QTabBar::tab:hover:!selected {
-    background-color: #292f38;
+    background-color: #21262d;
     color: #e6edf3;
 }
 
 /* ---- Scroll bars ---- */
 QScrollBar:vertical {
-    background: #0d1117;
+    background: transparent;
     width: 10px;
     margin: 0;
 }
 
 QScrollBar::handle:vertical {
     background: #3b434d;
-    min-height: 20px;
+    min-height: 24px;
     border-radius: 4px;
-    margin: 1px 2px;
+    margin: 2px;
 }
 
 QScrollBar::handle:vertical:hover { background: #6e7681; }
@@ -225,16 +228,16 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 
 QScrollBar:horizontal {
-    background: #0d1117;
+    background: transparent;
     height: 10px;
     margin: 0;
 }
 
 QScrollBar::handle:horizontal {
     background: #3b434d;
-    min-width: 20px;
+    min-width: 24px;
     border-radius: 4px;
-    margin: 2px 1px;
+    margin: 2px;
 }
 
 QScrollBar::handle:horizontal:hover { background: #6e7681; }
@@ -247,9 +250,10 @@ QTableView, QTreeView, QListView {
     alternate-background-color: #161b22;
     color: #e6edf3;
     border: 1px solid #30363d;
+    border-radius: 6px;
     gridline-color: #21262d;
-    selection-background-color: #1f6feb;
-    selection-color: #ffffff;
+    selection-background-color: #1c3d6e;
+    selection-color: #f0f6fc;
     outline: none;
 }
 
@@ -258,13 +262,13 @@ QTableView::item, QTreeView::item {
 }
 
 QTableView::item:selected, QTreeView::item:selected, QListView::item:selected {
-    background-color: #1f6feb;
-    color: #ffffff;
+    background-color: #1c3d6e;
+    color: #f0f6fc;
 }
 
 QHeaderView::section {
-    background-color: #21262d;
-    color: #c9d1d9;
+    background-color: #161b22;
+    color: #9ea7b3;
     border: none;
     border-right: 1px solid #30363d;
     border-bottom: 1px solid #30363d;
@@ -273,7 +277,7 @@ QHeaderView::section {
 }
 
 QHeaderView::section:hover {
-    background-color: #292f38;
+    background-color: #21262d;
     color: #e6edf3;
 }
 
@@ -285,7 +289,7 @@ QHeaderView::section:vertical {
 }
 
 QTableCornerButton::section {
-    background-color: #21262d;
+    background-color: #161b22;
     border: none;
     border-right: 1px solid #30363d;
     border-bottom: 1px solid #30363d;
@@ -307,16 +311,16 @@ QPushButton#sidebarGroupHeader:hover {
 
 /* ---- Progress bar ---- */
 QProgressBar {
-    background-color: #30363d;
+    background-color: #21262d;
     border: none;
-    border-radius: 3px;
+    border-radius: 4px;
     text-align: center;
     color: #e6edf3;
 }
 
 QProgressBar::chunk {
     background-color: #2f81f7;
-    border-radius: 3px;
+    border-radius: 4px;
 }
 
 /* ---- Splitter ---- */

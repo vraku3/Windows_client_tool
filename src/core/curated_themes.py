@@ -205,9 +205,23 @@ RADIUS_MODES: Tuple[Tuple[str, str], ...] = (
     ("Soft (10px)", "soft"),
 )
 
+DENSITY_MODES: Tuple[Tuple[str, str], ...] = (
+    ("Compact", "compact"),
+    ("Standard", "standard"),
+    ("Comfortable", "comfortable"),
+)
+
+FONT_FAMILIES: Tuple[Tuple[str, str], ...] = (
+    ("Segoe UI (Default)", "Segoe UI"),
+    ("Segoe UI Variable", "Segoe UI Variable"),
+    ("Calibri", "Calibri"),
+    ("Consolas (Mono)", "Consolas"),
+)
+
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
 _FONT_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+)(px)")
 _RADIUS_PX_RE = re.compile(r"(border-(?:top-left-|top-right-)?radius\s*:\s*)(\d+)(px)")
+_PAD_2_RE = re.compile(r"(padding\s*:\s*)(\d+)px\s+(\d+)px")
 
 
 def is_light_theme(theme: str) -> bool:
@@ -334,8 +348,11 @@ def apply_customizations(
     accent_override: str = "",
     font_scale: int = 100,
     radius_mode: str = "modern",
+    density: str = "standard",
+    font_family: str = "Segoe UI",
+    crisp_borders: bool = False,
 ) -> str:
-    """Apply live Theme Studio customizations (custom accent, font scale, corner radius) to QSS."""
+    """Apply live Theme Studio customizations (accent, font scale, corners, density, font family, crisp borders)."""
     out = qss
 
     # 1. Custom Accent Override
@@ -352,7 +369,11 @@ def apply_customizations(
                 out,
             )
 
-    # 2. Global Font Scale (90% / 100% / 110% / 120%)
+    # 2. UI Font Family
+    if font_family and font_family != "Segoe UI":
+        out = out.replace('"Segoe UI", sans-serif', f'"{font_family}", "Segoe UI", sans-serif')
+
+    # 3. Global Font Scale (90% / 100% / 110% / 120%)
     scale = max(85, min(130, int(font_scale or 100)))
     if scale != 100:
         def _scale_px(m: re.Match) -> str:
@@ -360,7 +381,7 @@ def apply_customizations(
             return f"{m.group(1)}{px}{m.group(3)}"
         out = _FONT_PX_RE.sub(_scale_px, out)
 
-    # 3. Corner Radius Style (sharp / modern / soft)
+    # 4. Corner Radius Style (sharp / modern / soft)
     if radius_mode == "sharp":
         def _sharp(m: re.Match) -> str:
             r = int(m.group(2))
@@ -371,5 +392,24 @@ def apply_customizations(
             r = int(m.group(2))
             return f"{m.group(1)}{min(12, r + 4)}{m.group(3)}" if 1 <= r <= 10 else m.group(0)
         out = _RADIUS_PX_RE.sub(_soft, out)
+
+    # 5. UI Density (compact / standard / comfortable)
+    if density == "compact":
+        def _tight(m: re.Match) -> str:
+            v, h = int(m.group(2)), int(m.group(3))
+            return f"{m.group(1)}{max(1, v - 2)}px {max(4, h - 3)}px"
+        out = _PAD_2_RE.sub(_tight, out)
+    elif density == "comfortable":
+        def _roomy(m: re.Match) -> str:
+            v, h = int(m.group(2)), int(m.group(3))
+            return f"{m.group(1)}{min(16, v + 2)}px {min(24, h + 3)}px"
+        out = _PAD_2_RE.sub(_roomy, out)
+
+    # 6. Crisp High-Contrast Borders
+    if crisp_borders:
+        if is_light_theme(theme):
+            out = out.replace("#d8e0ea", "#9eb2c9").replace("#c5d0de", "#7c93ad")
+        else:
+            out = out.replace("#30363d", "#525e6d").replace("#3b434d", "#667486")
 
     return out

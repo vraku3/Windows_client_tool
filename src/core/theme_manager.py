@@ -41,6 +41,9 @@ class ThemeManager(QObject):
         self._accent_override: str = ""
         self._font_scale: int = 100
         self._radius_mode: str = "modern"
+        self._density: str = "standard"
+        self._font_family: str = "Segoe UI"
+        self._crisp_borders: bool = False
 
     @property
     def current_theme(self) -> str:
@@ -58,12 +61,27 @@ class ThemeManager(QObject):
     def radius_mode(self) -> str:
         return self._radius_mode
 
+    @property
+    def density(self) -> str:
+        return self._density
+
+    @property
+    def font_family(self) -> str:
+        return self._font_family
+
+    @property
+    def crisp_borders(self) -> bool:
+        return self._crisp_borders
+
     def apply_theme(
         self,
         theme: str,
         accent_override: Optional[str] = None,
         font_scale: Optional[int] = None,
         radius_mode: Optional[str] = None,
+        density: Optional[str] = None,
+        font_family: Optional[str] = None,
+        crisp_borders: Optional[bool] = None,
     ) -> None:
         if theme not in self.THEMES:
             logger.warning("Unknown theme '%s', falling back to dark", theme)
@@ -74,6 +92,12 @@ class ThemeManager(QObject):
             self._font_scale = int(font_scale)
         if radius_mode is not None:
             self._radius_mode = radius_mode
+        if density is not None:
+            self._density = density
+        if font_family is not None:
+            self._font_family = font_family
+        if crisp_borders is not None:
+            self._crisp_borders = bool(crisp_borders)
 
         is_phosphor = theme in phosphor.PHOSPHOR_THEMES
         is_curated = theme in curated_themes.CURATED_THEMES
@@ -97,6 +121,9 @@ class ThemeManager(QObject):
                 accent_override=self._accent_override,
                 font_scale=self._font_scale,
                 radius_mode=self._radius_mode,
+                density=self._density,
+                font_family=self._font_family,
+                crisp_borders=self._crisp_borders,
             )
             # Colours applied from Python cannot come from the sheet; keep the
             # semantic palette in step before anyone repaints with it.

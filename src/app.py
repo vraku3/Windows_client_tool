@@ -114,7 +114,18 @@ class App:
         accent = self.config.get("app.theme_accent", "")
         scale = int(self.config.get("app.theme_font_scale", 100) or 100)
         radius = self.config.get("app.theme_radius_mode", "modern") or "modern"
-        self.theme.apply_theme(theme, accent_override=accent, font_scale=scale, radius_mode=radius)
+        density = self.config.get("app.theme_density", "standard") or "standard"
+        font_family = self.config.get("app.theme_font_family", "Segoe UI") or "Segoe UI"
+        crisp = bool(self.config.get("app.theme_crisp_borders", False))
+        self.theme.apply_theme(
+            theme,
+            accent_override=accent,
+            font_scale=scale,
+            radius_mode=radius,
+            density=density,
+            font_family=font_family,
+            crisp_borders=crisp,
+        )
         self.module_registry.start_all(self)
 
     def shutdown(self) -> None:

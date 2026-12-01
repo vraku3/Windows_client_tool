@@ -1,18 +1,26 @@
-"""Interactive Theme Studio Dialog — live preview for all 11 themes + Accent, Font Scale & Corner Radius.
+"""Interactive Theme Studio Dialog — live preview for all 11 themes + Designer Customizer.
 
+Supports: Accent Override, Font Family, Font Scale, Corner Radius, UI Density,
+Crisp High-Contrast Borders, and Export / Import Theme Preset (.json).
 Zero inline stylesheets (uses QPainter swatch strips and standard QSS roles).
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -22,6 +30,8 @@ from PyQt6.QtWidgets import (
 from core.curated_themes import (
     ACCENT_OVERRIDES,
     CURATED_THEMES,
+    DENSITY_MODES,
+    FONT_FAMILIES,
     FONT_SCALES,
     RADIUS_MODES,
 )
@@ -58,7 +68,7 @@ class _ThemeSwatchStrip(QWidget):
 
 
 class ThemeStudioDialog(QDialog):
-    """Visual Theme Picker & Live Customizer for all 11 WinClientTool themes."""
+    """Visual Theme Picker & Live Designer Customizer for all 11 WinClientTool themes."""
 
     def __init__(self, app_instance, parent=None) -> None:
         super().__init__(parent)
@@ -67,69 +77,115 @@ class ThemeStudioDialog(QDialog):
         self._orig_accent = app_instance.theme.accent_override
         self._orig_scale = app_instance.theme.font_scale
         self._orig_radius = app_instance.theme.radius_mode
+        self._orig_density = app_instance.theme.density
+        self._orig_family = app_instance.theme.font_family
+        self._orig_crisp = app_instance.theme.crisp_borders
         self._selected_theme = self._orig_theme
         self._card_buttons: dict[str, QPushButton] = {}
 
-        self.setWindowTitle("Theme Studio — 11 Themes & Live Customizer")
-        self.resize(760, 560)
+        self.setWindowTitle("Theme Studio — 11 Themes & Designer Customizer")
+        self.resize(820, 620)
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
 
         intro = QLabel(
             "Pick any of the 11 WCAG-verified themes below for an instant live preview, "
-            "or customize your Accent Color, UI Font Scale, and Corner Style."
+            "or fine-tune Accent Color, Typography, Density, Corner Style, and Border Contrast."
         )
         intro.setObjectName("controlDescription")
         intro.setWordWrap(True)
         root.addWidget(intro)
 
-        # Customizer bar: Accent Override, Font Scale, Corner Radius, Reset
+        # Customizer panel (2 clean rows)
         cust_frame = QFrame(self)
         cust_frame.setObjectName("secFilterBar")
-        cust_lay = QHBoxLayout(cust_frame)
-        cust_lay.setContentsMargins(10, 8, 10, 8)
-        cust_lay.setSpacing(10)
+        cust_outer = QVBoxLayout(cust_frame)
+        cust_outer.setContentsMargins(10, 8, 10, 8)
+        cust_outer.setSpacing(6)
 
-        cust_lay.addWidget(QLabel("Accent:"))
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(QLabel("Accent:"))
         self._accent_combo = QComboBox()
         for aid, (alabel, _d, _l) in ACCENT_OVERRIDES.items():
             self._accent_combo.addItem(alabel, aid)
-        a_idx = self._accent_combo.findData(self._orig_accent)
-        self._accent_combo.setCurrentIndex(max(0, a_idx))
+        self._accent_combo.setCurrentIndex(max(0, self._accent_combo.findData(self._orig_accent)))
         self._accent_combo.setToolTip("Override the active theme's primary accent color")
         self._accent_combo.setAccessibleName("Custom Accent Override")
         self._accent_combo.currentIndexChanged.connect(self._preview_current)
-        cust_lay.addWidget(self._accent_combo)
+        row1.addWidget(self._accent_combo)
 
-        cust_lay.addWidget(QLabel("Font Size:"))
+        row1.addWidget(QLabel("Font:"))
+        self._family_combo = QComboBox()
+        for flabel, fval in FONT_FAMILIES:
+            self._family_combo.addItem(flabel, fval)
+        self._family_combo.setCurrentIndex(max(0, self._family_combo.findData(self._orig_family)))
+        self._family_combo.setToolTip("Choose the global UI typeface")
+        self._family_combo.setAccessibleName("Global UI Font Family")
+        self._family_combo.currentIndexChanged.connect(self._preview_current)
+        row1.addWidget(self._family_combo)
+
+        row1.addWidget(QLabel("Scale:"))
         self._scale_combo = QComboBox()
         for slabel, sval in FONT_SCALES:
             self._scale_combo.addItem(slabel, sval)
-        s_idx = self._scale_combo.findData(self._orig_scale)
-        self._scale_combo.setCurrentIndex(max(0, s_idx))
+        self._scale_combo.setCurrentIndex(max(0, self._scale_combo.findData(self._orig_scale)))
         self._scale_combo.setToolTip("Scale UI font sizes across the entire application")
         self._scale_combo.setAccessibleName("Global UI Font Scale")
         self._scale_combo.currentIndexChanged.connect(self._preview_current)
-        cust_lay.addWidget(self._scale_combo)
+        row1.addWidget(self._scale_combo)
+        row1.addStretch(1)
+        cust_outer.addLayout(row1)
 
-        cust_lay.addWidget(QLabel("Corners:"))
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(QLabel("Corners:"))
         self._radius_combo = QComboBox()
         for rlabel, rval in RADIUS_MODES:
             self._radius_combo.addItem(rlabel, rval)
-        r_idx = self._radius_combo.findData(self._orig_radius)
-        self._radius_combo.setCurrentIndex(max(0, r_idx))
+        self._radius_combo.setCurrentIndex(max(0, self._radius_combo.findData(self._orig_radius)))
         self._radius_combo.setToolTip("Choose Sharp (2px), Modern (6px), or Soft (10px) button and card corners")
         self._radius_combo.setAccessibleName("Corner Radius Style")
         self._radius_combo.currentIndexChanged.connect(self._preview_current)
-        cust_lay.addWidget(self._radius_combo)
+        row2.addWidget(self._radius_combo)
 
-        cust_lay.addStretch(1)
+        row2.addWidget(QLabel("Density:"))
+        self._density_combo = QComboBox()
+        for dlabel, dval in DENSITY_MODES:
+            self._density_combo.addItem(dlabel, dval)
+        self._density_combo.setCurrentIndex(max(0, self._density_combo.findData(self._orig_density)))
+        self._density_combo.setToolTip("Adjust padding density across buttons, tabs, and lists")
+        self._density_combo.setAccessibleName("UI Spacing Density")
+        self._density_combo.currentIndexChanged.connect(self._preview_current)
+        row2.addWidget(self._density_combo)
+
+        self._crisp_chk = QCheckBox("Crisp Borders")
+        self._crisp_chk.setChecked(self._orig_crisp)
+        self._crisp_chk.setToolTip("Increase border contrast for sharper separation on bright or low-contrast monitors")
+        self._crisp_chk.toggled.connect(self._preview_current)
+        row2.addWidget(self._crisp_chk)
+
+        row2.addStretch(1)
+
+        exp_btn = QPushButton("Export...")
+        exp_btn.setObjectName("compactBtn")
+        exp_btn.setToolTip("Export your current Theme Studio preset to a JSON file")
+        exp_btn.clicked.connect(self._export_preset)
+        row2.addWidget(exp_btn)
+
+        imp_btn = QPushButton("Import...")
+        imp_btn.setObjectName("compactBtn")
+        imp_btn.setToolTip("Import a previously saved Theme Studio preset JSON file")
+        imp_btn.clicked.connect(self._import_preset)
+        row2.addWidget(imp_btn)
+
         reset_btn = QPushButton("Reset Style")
         reset_btn.setObjectName("compactBtn")
-        reset_btn.setToolTip("Reset Accent, Font Size, and Corners back to theme defaults")
+        reset_btn.setToolTip("Reset Accent, Typography, Corners, Density, and Crisp Borders back to theme defaults")
         reset_btn.clicked.connect(self._reset_customizations)
-        cust_lay.addWidget(reset_btn)
+        row2.addWidget(reset_btn)
+        cust_outer.addLayout(row2)
         root.addWidget(cust_frame)
 
         # Theme Swatch Grid
@@ -215,20 +271,69 @@ class ThemeStudioDialog(QDialog):
             accent_override=str(self._accent_combo.currentData() or ""),
             font_scale=int(self._scale_combo.currentData() or 100),
             radius_mode=str(self._radius_combo.currentData() or "modern"),
+            density=str(self._density_combo.currentData() or "standard"),
+            font_family=str(self._family_combo.currentData() or "Segoe UI"),
+            crisp_borders=self._crisp_chk.isChecked(),
         )
 
     def _reset_customizations(self) -> None:
         self._accent_combo.setCurrentIndex(0)
-        self._scale_combo.setCurrentIndex(1)  # 100%
-        self._radius_combo.setCurrentIndex(1)  # modern
+        self._family_combo.setCurrentIndex(0)
+        self._scale_combo.setCurrentIndex(1)
+        self._radius_combo.setCurrentIndex(1)
+        self._density_combo.setCurrentIndex(1)
+        self._crisp_chk.setChecked(False)
         self._preview_current()
+
+    def _export_preset(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export Theme Preset", "winclienttool_theme.json", "JSON Files (*.json)")
+        if not path:
+            return
+        data = {
+            "theme": self._selected_theme,
+            "accent_override": str(self._accent_combo.currentData() or ""),
+            "font_family": str(self._family_combo.currentData() or "Segoe UI"),
+            "font_scale": int(self._scale_combo.currentData() or 100),
+            "radius_mode": str(self._radius_combo.currentData() or "modern"),
+            "density": str(self._density_combo.currentData() or "standard"),
+            "crisp_borders": self._crisp_chk.isChecked(),
+        }
+        Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def _import_preset(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import Theme Preset", "", "JSON Files (*.json)")
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if data.get("theme") in self._app.theme.THEMES:
+                self._selected_theme = data["theme"]
+            for combo, key in (
+                (self._accent_combo, "accent_override"),
+                (self._family_combo, "font_family"),
+                (self._scale_combo, "font_scale"),
+                (self._radius_combo, "radius_mode"),
+                (self._density_combo, "density"),
+            ):
+                if key in data:
+                    idx = combo.findData(data[key])
+                    if idx >= 0:
+                        combo.setCurrentIndex(idx)
+            if "crisp_borders" in data:
+                self._crisp_chk.setChecked(bool(data["crisp_borders"]))
+            self._select_theme(self._selected_theme)
+        except Exception as exc:
+            QMessageBox.warning(self, "Could Not Import Preset", str(exc))
 
     def _on_save(self) -> None:
         self._preview_current()
         self._app.config.set("app.theme", self._selected_theme)
         self._app.config.set("app.theme_accent", str(self._accent_combo.currentData() or ""))
+        self._app.config.set("app.theme_font_family", str(self._family_combo.currentData() or "Segoe UI"))
         self._app.config.set("app.theme_font_scale", int(self._scale_combo.currentData() or 100))
         self._app.config.set("app.theme_radius_mode", str(self._radius_combo.currentData() or "modern"))
+        self._app.config.set("app.theme_density", str(self._density_combo.currentData() or "standard"))
+        self._app.config.set("app.theme_crisp_borders", self._crisp_chk.isChecked())
         self._app.config.save()
         self.accept()
 
@@ -238,5 +343,8 @@ class ThemeStudioDialog(QDialog):
             accent_override=self._orig_accent,
             font_scale=self._orig_scale,
             radius_mode=self._orig_radius,
+            density=self._orig_density,
+            font_family=self._orig_family,
+            crisp_borders=self._orig_crisp,
         )
         self.reject()

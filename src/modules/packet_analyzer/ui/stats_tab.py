@@ -26,6 +26,7 @@ from modules.packet_analyzer.analysis.stats import (
     FlowStep,
     IoBucket,
     PacketSizeBucket,
+    PortUsageRow,
     ProcessStatRow,
     ProtocolStatRow,
     ResolvedAddressRow,
@@ -354,6 +355,19 @@ class StatisticsTab(QWidget):
             "All passively resolved hostnames, Cloud/CDN owners, and MAC vendors seen in this capture",
         )
 
+        self._port_tbl = _make_table(
+            [
+                ("Port", "TCP/UDP port number (double-click to filter)"),
+                ("Transport", "TCP or UDP"),
+                ("Service", "Known service name (HTTPS, DNS, SMB, RDP, etc.)"),
+                ("Packets", "Total packets touching this port"),
+                ("Total Bytes", "Combined wire bytes on this port"),
+                ("% Bytes", "Share of total capture bytes"),
+            ],
+            "Port Usage Table",
+            "TCP and UDP ports ranked by bandwidth (double-click any row to filter Packets by that port)",
+        )
+
         # Wire double-click -> instant filter / jump in Packets tab
         self._proto_tbl.cellDoubleClicked.connect(self._on_proto_dblclick)
         self._conv_tbl.cellDoubleClicked.connect(self._on_conv_dblclick)
@@ -361,12 +375,14 @@ class StatisticsTab(QWidget):
         self._proc_tbl.cellDoubleClicked.connect(self._on_proc_dblclick)
         self._flow_tbl.cellDoubleClicked.connect(self._on_flow_dblclick)
         self._resolved_tbl.cellDoubleClicked.connect(self._on_resolved_dblclick)
+        self._port_tbl.cellDoubleClicked.connect(self._on_port_dblclick)
 
         for widget, label, tip in (
             (self._proto_tbl, "Protocol Hierarchy", "Percentage of packets and bytes per protocol (double-click to filter)"),
             (self._conv_tbl, "Conversations", "Endpoint-to-endpoint traffic breakdown (double-click to filter stream)"),
             (self._ep_tbl, "Endpoints", "Unique IP/MAC hosts with resolved hostnames and OUI vendors (double-click to filter)"),
             (self._proc_tbl, "By Process", "Windows apps ranked by network usage and errors (double-click to filter)"),
+            (self._port_tbl, "Port Usage", "TCP/UDP ports ranked by bandwidth and packet count (double-click to filter)"),
             (self._size_tbl, "Packet Lengths", "Packet size distribution across standard MTU buckets"),
             (self._srt_tbl, "Service Response Time", "DNS, HTTP, and SMB2 min/avg/p95/max latency in ms"),
             (self._resolved_tbl, "Resolved Addresses", "All passively learned IP hostnames, CDN owners, and MAC OUI vendors"),
@@ -423,6 +439,11 @@ class StatisticsTab(QWidget):
             else:
                 self.apply_filter_requested.emit(f"host == {addr}")
 
+    def _on_port_dblclick(self, row: int, _col: int) -> None:
+        it = self._port_tbl.item(row, 0)
+        if it is not None and it.text().strip().isdigit():
+            self.apply_filter_requested.emit(f"port == {it.text().strip()}")
+
     def set_stats(
         self,
         buckets: list[IoBucket],
@@ -434,6 +455,7 @@ class StatisticsTab(QWidget):
         processes: list[ProcessStatRow] | None = None,
         sizes: list[PacketSizeBucket] | None = None,
         resolved: list[ResolvedAddressRow] | None = None,
+        ports: list[PortUsageRow] | None = None,
     ) -> None:
         self._conv_rows = conversations
         self._io_graph.set_buckets(buckets)
@@ -496,3 +518,13 @@ class StatisticsTab(QWidget):
             vals = (ra.address, ra.kind, ra.resolved_name, ra.source)
             for c, v in enumerate(vals):
                 self._resolved_tbl.setItem(r, c, QTableWidgetItem(v))
+
+        port_list = ports or []
+        self._port_tbl.setRowCount(len(port_list))
+        for r, po in enumerate(port_list):
+            vals = (
+                str(po.port), po.transport, po.service,
+                str(po.packets), f"{po.bytes:,}", f"{po.pct_bytes:.1f}%",
+            )
+            for c, v in enumerate(vals):
+                self._port_tbl.setItem(r, c, QTableWidgetItem(v))

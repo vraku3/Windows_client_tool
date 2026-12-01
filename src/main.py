@@ -96,6 +96,10 @@ def _parse_args():
         "--game-profile", default="",
         help="Saved Game Mode profile to use with --game-mode on.",
     )
+    parser.add_argument(
+        "--open-pcap", metavar="PCAP_FILE", default="",
+        help="Open a .pcap or .pcapng capture file directly in the Packet Analyzer on startup.",
+    )
     # Ignore unknown args instead of erroring — PyInstaller/Qt may pass extras.
     args, _unknown = parser.parse_known_args()
     return args
@@ -272,6 +276,16 @@ def main():
     qt_app.aboutToQuit.connect(app.shutdown)
 
     window.show()
+    if getattr(args, "open_pcap", ""):
+        pcap_arg = args.open_pcap
+        try:
+            window._navigate_to_module("Packet Analyzer")
+            for mod in app.module_registry.modules:
+                if getattr(mod, "name", "") == "Packet Analyzer" and hasattr(mod, "open_capture_file"):
+                    mod.open_capture_file(pcap_arg)
+                    break
+        except Exception as e:
+            logger.warning("Failed to open --open-pcap '%s': %s", pcap_arg, e)
     exit_code = qt_app.exec()
 
     # Ensure orderly shutdown before interpreter finalization

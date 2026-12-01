@@ -125,6 +125,31 @@ class PacketTableModel(QAbstractTableModel):
                 self.index(row, len(COLUMNS) - 1),
             )
 
+    def sort(self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder) -> None:
+        if len(self._visible) <= 1:
+            return
+        reverse = order == Qt.SortOrder.DescendingOrder
+        s = self._store
+        if column == 0:
+            key_fn = lambda i: i
+        elif column == 1:
+            key_fn = lambda i: s.timestamps[i]
+        elif column == 2:
+            key_fn = lambda i: s.srcs[i]
+        elif column == 3:
+            key_fn = lambda i: s.dsts[i]
+        elif column == 4:
+            key_fn = lambda i: s.protocols[i]
+        elif column == 5:
+            key_fn = lambda i: s.lengths[i]
+        elif column == 6:
+            key_fn = lambda i: s.process_names[i].lower()
+        else:
+            key_fn = lambda i: s.infos[i].lower()
+        self.layoutAboutToBeChanged.emit()
+        self._visible = array("I", sorted(self._visible, key=key_fn, reverse=reverse))
+        self.layoutChanged.emit()
+
     def headerData(
         self,
         section: int,

@@ -1,6 +1,9 @@
 """Capture, File I/O, Time Format, Color Legend, and Examples Toolbar."""
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -108,6 +111,7 @@ class PacketToolbar(QWidget):
     start_capture_requested = pyqtSignal()
     stop_capture_requested = pyqtSignal()
     open_file_requested = pyqtSignal()
+    open_recent_requested = pyqtSignal(str)
     merge_file_requested = pyqtSignal()
     export_requested = pyqtSignal(str)  # "pcapng" | "pcap" | "csv" | "json" | "text" | "html"
     copy_summary_llm_requested = pyqtSignal()
@@ -179,6 +183,16 @@ class PacketToolbar(QWidget):
         self._open_btn.setToolTip("Open an existing .pcap or .pcapng capture file from disk (Ctrl+O)")
         self._open_btn.clicked.connect(self.open_file_requested.emit)
         row1.addWidget(self._open_btn)
+
+        self._recent_btn = QToolButton()
+        self._recent_btn.setText("Recent ▾")
+        self._recent_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._recent_btn.setToolTip("Quickly reopen recently viewed .pcap / .pcapng capture files")
+        self._recent_menu = QMenu(self._recent_btn)
+        self._recent_btn.setMenu(self._recent_menu)
+        self._recent_files: list[str] = self._load_recent_files()
+        self._rebuild_recent_menu()
+        row1.addWidget(self._recent_btn)
 
         self._merge_btn = QPushButton("Merge")
         self._merge_btn.setObjectName("compactBtn")
@@ -321,3 +335,55 @@ class PacketToolbar(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._disabled_color_rules = dlg.disabled_rules()
             self.color_rules_changed.emit(set(self._disabled_color_rules))
+
+    @staticmethod
+    def _recent_path() -> Path:
+        base = os.environ.get("APPDATA") or str(Path.home())
+        return Path(base) / "WindowsTweaker" / "packet_recent.json"
+
+    def _load_recent_files(self) -> list[str]:
+        try:
+            p = self._recent_path()
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    return [str(x) for x in data if isinstance(x, str)][:10]
+        except Exception:
+            pass
+        return []
+
+    def _save_recent_files(self) -> None:
+        try:
+            p = self._recent_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(self._recent_files[:10], indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def record_recent_file(self, path: str) -> None:
+        norm = str(Path(path))
+        self._recent_files = [norm] + [p for p in self._recent_files if p.lower() != norm.lower()]
+        self._recent_files = self._recent_files[:10]
+        self._save_recent_files()
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self) -> None:
+        self._recent_menu.clear()
+        if not self._recent_files:
+            act = self._recent_menu.addAction("(No recent captures yet)")
+            act.setEnabled(False)
+            act.setToolTip("Open a .pcap or .pcapng file to populate recent captures")
+            return
+        for p in self._recent_files:
+            act = self._recent_menu.addAction(Path(p).name)
+            act.setToolTip(p)
+            act.triggered.connect(lambda _c=False, path=p: self.open_recent_requested.emit(path))
+        self._recent_menu.addSeparator()
+        act_clr = self._recent_menu.addAction("Clear Recent List")
+        act_clr.setToolTip("Remove all entries from the recent captures menu")
+        act_clr.triggered.connect(self._clear_recent_files)
+
+    def _clear_recent_files(self) -> None:
+        self._recent_files.clear()
+        self._save_recent_files()
+        self._rebuild_recent_menu()

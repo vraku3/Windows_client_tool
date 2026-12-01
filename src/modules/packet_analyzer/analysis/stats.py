@@ -107,6 +107,16 @@ class ResolvedAddressRow:
     source: str  # "Passive DNS / SNI" | "CDN / Cloud Owner" | "OUI Vendor"
 
 
+@dataclass(frozen=True, slots=True)
+class PortUsageRow:
+    port: int
+    transport: str  # "TCP" | "UDP"
+    service: str
+    packets: int
+    bytes: int
+    pct_bytes: float
+
+
 def compute_protocol_hierarchy(store: PacketStore) -> list[ProtocolStatRow]:
     n = len(store)
     if n == 0:
@@ -413,4 +423,39 @@ def compute_resolved_addresses(store: PacketStore) -> list[ResolvedAddressRow]:
                         )
     rows = list(seen.values())
     rows.sort(key=lambda r: (r.kind, r.resolved_name.lower(), r.address))
+    return rows
+
+
+def compute_port_usage(store: PacketStore) -> list[PortUsageRow]:
+    """Rank busiest TCP/UDP service ports with IANA service names."""
+    n = len(store)
+    if n == 0:
+        return []
+    total_bytes = sum(store.lengths) or 1
+    pkts: dict[tuple[int, str], int] = defaultdict(int)
+    byts: dict[tuple[int, str], int] = defaultdict(int)
+    for i in range(n):
+        ip_p = store.ip_protos[i]
+        if ip_p not in (6, 17):
+            continue
+        sp, dp = store.src_ports[i], store.dst_ports[i]
+        if sp < 0 and dp < 0:
+            continue
+        # Pick the lower (likely server/well-known) port for grouping
+        port = min(p for p in (sp, dp) if p >= 0)
+        tr = "TCP" if ip_p == 6 else "UDP"
+        pkts[(port, tr)] += 1
+        byts[(port, tr)] += store.lengths[i]
+    rows = [
+        PortUsageRow(
+            port=port,
+            transport=tr,
+            service=store.resolver.resolve_port(port) or "-",
+            packets=cnt,
+            bytes=byts[(port, tr)],
+            pct_bytes=(byts[(port, tr)] / total_bytes) * 100.0,
+        )
+        for (port, tr), cnt in pkts.items()
+    ]
+    rows.sort(key=lambda r: (-r.bytes, -r.packets, r.port))
     return rows

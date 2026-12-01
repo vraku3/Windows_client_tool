@@ -662,3 +662,48 @@ def export_all_http_objects(folder: str | Path, objects: list[ExtractedHttpObjec
         dest.write_bytes(obj.body)
         saved += 1
     return saved
+
+
+def format_packet_diff_for_llm(
+    store: PacketStore, idx_a: int, idx_b: int, anonymize: bool = False
+) -> str:
+    """Compare two packets side-by-side (summary + field diffs) for LLM root-cause analysis."""
+    pkt_a = store.get_record(idx_a)
+    pkt_b = store.get_record(idx_b)
+
+    def _flat_fields(idx: int) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for layer in store.get_layers(idx):
+            def _walk(fields: tuple[ProtocolField, ...]) -> None:
+                for f in fields:
+                    out[f.name] = f.value
+                    if f.children:
+                        _walk(f.children)
+            _walk(layer.fields)
+        return out
+
+    fa = _flat_fields(idx_a)
+    fb = _flat_fields(idx_b)
+    all_keys = sorted(set(fa.keys()) | set(fb.keys()))
+    diffs = [(k, fa.get(k, "(absent)"), fb.get(k, "(absent)")) for k in all_keys if fa.get(k) != fb.get(k)]
+
+    lines = [
+        f"# Packet Diff Request — Frame #{pkt_a.frame_number} vs Frame #{pkt_b.frame_number}",
+        "",
+        "## Packets Being Compared",
+        f"- **Baseline (A)**: `#{pkt_a.frame_number} {pkt_a.src} -> {pkt_a.dst} [{pkt_a.protocol}] {pkt_a.info}` (Len={pkt_a.length} B)",
+        f"- **Target (B)**: `#{pkt_b.frame_number} {pkt_b.src} -> {pkt_b.dst} [{pkt_b.protocol}] {pkt_b.info}` (Len={pkt_b.length} B)",
+        f"- **Time Delta (B - A)**: `{pkt_b.timestamp - pkt_a.timestamp:+.6f}s`",
+        "",
+        f"## Field Differences ({len(diffs)} changed fields)",
+        "| Field | Frame A | Frame B |",
+        "|---|---|---|",
+    ]
+    for k, va, vb in diffs[:60]:
+        lines.append(f"| `{k}` | `{va.replace('|', '/')}` | `{vb.replace('|', '/')}` |")
+    lines.extend([
+        "",
+        "Please compare Frame A and Frame B, explain the meaningful differences, and tell me why they behaved differently.",
+    ])
+    out = "\n".join(lines)
+    return anonymize_llm_text(out) if anonymize else out

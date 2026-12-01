@@ -118,6 +118,11 @@ class PacketAnalyzerModule(BaseModule):
             self._shell.shutdown()
         self.cancel_all_workers()
 
+    def open_capture_file(self, path: str) -> None:
+        """Open a .pcap/.pcapng file programmatically (e.g. from --open-pcap CLI flag)."""
+        if self._shell is not None and widget_is_valid(self._shell):
+            self._shell.open_capture_file(path)
+
     def _on_theme_changed(self, new_theme: str) -> None:
         if self._shell is not None and widget_is_valid(self._shell):
             self._shell.set_theme(new_theme)

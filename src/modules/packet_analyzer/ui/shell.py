@@ -30,6 +30,7 @@ from modules.packet_analyzer.analysis.stats import (
     compute_flow_sequence,
     compute_io_buckets,
     compute_packet_size_distribution,
+    compute_port_usage,
     compute_process_stats,
     compute_protocol_hierarchy,
     compute_resolved_addresses,
@@ -61,6 +62,7 @@ from modules.packet_analyzer.export.exporters import (
     format_capture_summary_for_llm,
     format_filtered_view_for_llm,
     format_finding_for_llm,
+    format_packet_diff_for_llm,
     format_packet_for_llm,
     format_stream_for_llm,
 )
@@ -231,6 +233,7 @@ class PacketAnalyzerShell(QWidget):
         self.toolbar.start_capture_requested.connect(self.start_live_capture)
         self.toolbar.stop_capture_requested.connect(self.stop_live_capture)
         self.toolbar.open_file_requested.connect(self.open_capture_dialog)
+        self.toolbar.open_recent_requested.connect(self._open_capture_path)
         self.toolbar.merge_file_requested.connect(self.merge_capture_dialog)
         self.toolbar.export_requested.connect(self.export_dialog)
         self.toolbar.copy_summary_llm_requested.connect(self._copy_capture_summary_for_llm)
@@ -245,11 +248,13 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.packet_selected.connect(self._on_packet_selected)
         self.packet_list.follow_stream_requested.connect(self._follow_stream)
         self.packet_list.apply_filter_requested.connect(self._apply_filter_and_show_packets)
+        self.packet_list.append_filter_requested.connect(self._append_filter)
         self.packet_list.toggle_mark_requested.connect(self._toggle_mark)
         self.packet_list.toggle_ignore_requested.connect(self._toggle_ignore)
         self.packet_list.toggle_time_ref_requested.connect(self._toggle_time_ref)
         self.packet_list.edit_comment_requested.connect(self._edit_comment)
         self.packet_list.copy_for_llm_requested.connect(self._copy_packet_for_llm)
+        self.packet_list.copy_diff_llm_requested.connect(self._copy_packet_diff_for_llm)
         self.packet_list.jump_error_requested.connect(self._jump_error)
         self.packet_list.go_to_packet_requested.connect(self._go_to_packet_dialog)
         self.packet_list.copy_filtered_llm_requested.connect(self._copy_filtered_view_for_llm)
@@ -298,6 +303,10 @@ class PacketAnalyzerShell(QWidget):
         QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self._copy_current_for_llm)
         QShortcut(QKeySequence("Ctrl+Shift+N"), self, activated=lambda: self._jump_marked(1))
         QShortcut(QKeySequence("Ctrl+Shift+P"), self, activated=lambda: self._jump_marked(-1))
+        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._zoom_fonts(1))
+        QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self._zoom_fonts(1))
+        QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self._zoom_fonts(-1))
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=self._reset_fonts)
         QShortcut(QKeySequence("F1"), self, activated=self._show_shortcuts_dialog)
 
     # ------------------------------------------------------------------
@@ -371,6 +380,7 @@ class PacketAnalyzerShell(QWidget):
             compute_process_stats(self.store),
             compute_packet_size_distribution(self.store),
             compute_resolved_addresses(self.store),
+            compute_port_usage(self.store),
         )
         self.packet_model.refresh_colors()
 
@@ -572,6 +582,29 @@ class PacketAnalyzerShell(QWidget):
             f"Copied Frame #{store_idx + 1}{anon_tag} (~{len(bundle) // 4} tokens) to clipboard for LLM."
         )
 
+    def _copy_packet_diff_for_llm(self, idx_a: int, idx_b: int) -> None:
+        if not (0 <= idx_a < len(self.store) and 0 <= idx_b < len(self.store)):
+            return
+        bundle = format_packet_diff_for_llm(
+            self.store, idx_a, idx_b, anonymize=self.toolbar.anonymize_llm()
+        )
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        self._status_lbl.setText(
+            f"Copied Packet Diff (Frame #{idx_a + 1} vs #{idx_b + 1}, ~{len(bundle) // 4} tokens) to clipboard for LLM."
+        )
+
+    def _zoom_fonts(self, delta: int) -> None:
+        self.packet_list.adjust_font_size(delta)
+        self.hex_view.adjust_font_size(delta)
+        self._status_lbl.setText("Zoomed Packet List & Hex View font size (Ctrl+0 to reset).")
+
+    def _reset_fonts(self) -> None:
+        self.packet_list.reset_font_size()
+        self.hex_view.reset_font_size()
+        self._status_lbl.setText("Reset Packet List & Hex View font size to default.")
+
     def _copy_finding_for_llm(self, finding: ExpertFinding) -> None:
         bundle = format_finding_for_llm(finding, self.store)
         if self.toolbar.anonymize_llm():
@@ -649,17 +682,19 @@ class PacketAnalyzerShell(QWidget):
         QMessageBox.information(
             self,
             "Packet Analyzer Keyboard Shortcuts",
-            "Ctrl+L          Focus Display Filter bar\n"
-            "Ctrl+F          Find Packet (Text or Hex)\n"
-            "Ctrl+G          Go To Packet #\n"
-            "F8 / Shift+F8   Jump to Next / Previous Error or Warning\n"
-            "Ctrl+Shift+C    Copy Full Packet for LLM / AI\n"
-            "Ctrl+M          Mark / Unmark Packet\n"
-            "Ctrl+D          Ignore / Unignore Packet (excludes from export)\n"
-            "Ctrl+T          Set / Clear Time Reference (*REF*)\n"
-            "Ctrl+O          Open PCAP / PCAPNG file\n"
-            "Ctrl+S          Export PCAPNG\n"
-            "F1              Show this Shortcuts reference",
+            "Ctrl+L            Focus Display Filter bar\n"
+            "Ctrl+F            Find Packet (Text or Hex)\n"
+            "Ctrl+G            Go To Packet #\n"
+            "F8 / Shift+F8     Jump to Next / Previous Error or Warning\n"
+            "Ctrl+Shift+N / P  Jump to Next / Previous Marked Packet\n"
+            "Ctrl+Shift+C      Copy Full Packet for LLM / AI\n"
+            "Ctrl+M            Mark / Unmark Packet\n"
+            "Ctrl+D            Ignore / Unignore Packet (excludes from export)\n"
+            "Ctrl+T            Set / Clear Time Reference (*REF*)\n"
+            "Ctrl++ / Ctrl+-   Zoom Packet List & Hex View font (Ctrl+0 reset)\n"
+            "Ctrl+O            Open PCAP / PCAPNG file\n"
+            "Ctrl+S            Export PCAPNG\n"
+            "F1                Show this Shortcuts reference",
         )
 
     # ------------------------------------------------------------------
@@ -671,10 +706,15 @@ class PacketAnalyzerShell(QWidget):
         raws = spec.builder()
         self.load_raw_packets(raws, f"Example: {spec.title}")
 
+    def open_capture_file(self, path: str) -> None:
+        """Public helper to open a capture file (used by --open-pcap CLI flag)."""
+        self._open_capture_path(path)
+
     def _open_capture_path(self, path: str) -> None:
         try:
             raws = list(read_capture_file(path))
             self._source_pcap_path = Path(path)
+            self.toolbar.record_recent_file(path)
             self.load_raw_packets(raws, Path(path).name)
         except Exception as exc:
             QMessageBox.warning(self, "Could Not Open Capture", str(exc))

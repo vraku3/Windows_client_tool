@@ -34,11 +34,13 @@ class PacketListContainer(QWidget):
     packet_selected = pyqtSignal(int)  # store_idx (-1 if none)
     follow_stream_requested = pyqtSignal(int)
     apply_filter_requested = pyqtSignal(str)
+    append_filter_requested = pyqtSignal(str, str)  # combinator, expr
     toggle_mark_requested = pyqtSignal(int)
     toggle_ignore_requested = pyqtSignal(int)
     toggle_time_ref_requested = pyqtSignal(int)
     edit_comment_requested = pyqtSignal(int)
     copy_for_llm_requested = pyqtSignal(int)
+    copy_diff_llm_requested = pyqtSignal(int, int)  # idx_a, idx_b
     jump_error_requested = pyqtSignal(int)  # +1 or -1
     go_to_packet_requested = pyqtSignal()
     copy_filtered_llm_requested = pyqtSignal()
@@ -49,6 +51,9 @@ class PacketListContainer(QWidget):
         super().__init__(parent)
         self._store = store
         self._model = model
+        self._diff_baseline: int = -1
+        self._base_font_pt: int = 0
+        self._font_delta: int = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -135,6 +140,7 @@ class PacketListContainer(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
+        self.table.setSortingEnabled(True)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._on_context_menu)
         self.table.setAccessibleName("Captured Packets Table")
@@ -176,6 +182,28 @@ class PacketListContainer(QWidget):
 
     def auto_scroll_enabled(self) -> bool:
         return self._autoscroll_chk.isChecked()
+
+    def adjust_font_size(self, delta: int) -> None:
+        font = self.table.font()
+        if self._base_font_pt <= 0:
+            self._base_font_pt = max(8, font.pointSize() if font.pointSize() > 0 else 9)
+        self._font_delta = max(-3, min(8, self._font_delta + delta))
+        new_pt = max(7, min(18, self._base_font_pt + self._font_delta))
+        font.setPointSize(new_pt)
+        self.table.setFont(font)
+        vh = self.table.verticalHeader()
+        if vh is not None:
+            vh.setDefaultSectionSize(max(18, new_pt + 13))
+
+    def reset_font_size(self) -> None:
+        if self._base_font_pt > 0:
+            self._font_delta = 0
+            font = self.table.font()
+            font.setPointSize(self._base_font_pt)
+            self.table.setFont(font)
+            vh = self.table.verticalHeader()
+            if vh is not None:
+                vh.setDefaultSectionSize(22)
 
     def _jump_first(self) -> None:
         if self._model.rowCount() > 0:
@@ -282,6 +310,24 @@ class PacketListContainer(QWidget):
             act_proc = menu.addAction(f'Filter Process: proc == "{proc}"')
             act_proc.setToolTip("Show only packets belonging to this Windows executable")
 
+        hide_menu = menu.addMenu("Hide Noise (Exclude)...")
+        act_hide_src = hide_menu.addAction(f"Hide Source: !(ip.src == {src})")
+        act_hide_src.setToolTip("Append exclusion to hide packets from this source")
+        act_hide_dst = hide_menu.addAction(f"Hide Destination: !(ip.dst == {dst})")
+        act_hide_dst.setToolTip("Append exclusion to hide packets to this destination")
+        act_hide_proto = hide_menu.addAction(f"Hide Protocol: !({proto})")
+        act_hide_proto.setToolTip("Append exclusion to hide all packets of this protocol")
+
+        menu.addSeparator()
+        act_set_base = menu.addAction(f"Set Frame #{s_idx + 1} as Diff Baseline")
+        act_set_base.setToolTip("Remember this packet so you can compare another packet against it for an LLM")
+        act_diff_llm = None
+        if 0 <= self._diff_baseline < len(self._store) and self._diff_baseline != s_idx:
+            act_diff_llm = menu.addAction(
+                f"Copy Diff (Frame #{self._diff_baseline + 1} vs #{s_idx + 1}) for LLM"
+            )
+            act_diff_llm.setToolTip("Copy a field-by-field comparison between the baseline packet and this packet for an LLM")
+
         menu.addSeparator()
         is_marked = s_idx in self._store.marked
         act_mark = menu.addAction("Unmark Packet (Ctrl+M)" if is_marked else "Mark / Bookmark Packet (Ctrl+M)")
@@ -329,6 +375,16 @@ class PacketListContainer(QWidget):
             self.apply_filter_requested.emit(proto)
         elif chosen == act_proc and proc:
             self.apply_filter_requested.emit(f'proc == "{proc}"')
+        elif chosen == act_hide_src:
+            self.append_filter_requested.emit("&&", f"!(ip.src == {src})")
+        elif chosen == act_hide_dst:
+            self.append_filter_requested.emit("&&", f"!(ip.dst == {dst})")
+        elif chosen == act_hide_proto:
+            self.append_filter_requested.emit("&&", f"!({proto})")
+        elif chosen == act_set_base:
+            self._diff_baseline = s_idx
+        elif act_diff_llm is not None and chosen == act_diff_llm:
+            self.copy_diff_llm_requested.emit(self._diff_baseline, s_idx)
         elif chosen == act_mark:
             self.toggle_mark_requested.emit(s_idx)
         elif chosen == act_ign:

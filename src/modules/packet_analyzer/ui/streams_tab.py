@@ -120,6 +120,25 @@ class StreamsTab(QWidget):
         self._save_btn.setToolTip("Export the reassembled stream conversation to a text file")
         self._save_btn.clicked.connect(self._on_save_stream)
         top_bar.addWidget(self._save_btn)
+
+        self._save_raw_btn = QPushButton("Save Raw .bin...")
+        self._save_raw_btn.setObjectName("compactBtn")
+        self._save_raw_btn.setEnabled(False)
+        self._save_raw_btn.setToolTip("Export the raw concatenated payload bytes of the current direction to a binary .bin file")
+        self._save_raw_btn.clicked.connect(self._on_save_raw_stream)
+        top_bar.addWidget(self._save_raw_btn)
+
+        self._prev_stream_btn = QPushButton("◀")
+        self._prev_stream_btn.setObjectName("compactBtn")
+        self._prev_stream_btn.setToolTip("Jump to previous stream in the list")
+        self._prev_stream_btn.clicked.connect(lambda: self._step_stream(-1))
+        top_bar.addWidget(self._prev_stream_btn)
+
+        self._next_stream_btn = QPushButton("▶")
+        self._next_stream_btn.setObjectName("compactBtn")
+        self._next_stream_btn.setToolTip("Jump to next stream in the list")
+        self._next_stream_btn.clicked.connect(lambda: self._step_stream(1))
+        top_bar.addWidget(self._next_stream_btn)
         sp_lay.addLayout(top_bar)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -228,6 +247,7 @@ class StreamsTab(QWidget):
         self._excl_btn.setEnabled(False)
         self._llm_btn.setEnabled(False)
         self._save_btn.setEnabled(False)
+        self._save_raw_btn.setEnabled(False)
         self._render_stream_list()
         self._render_objects()
         self._sub_tabs.setTabText(0, f"Follow Streams ({len(streams)})")
@@ -275,7 +295,10 @@ class StreamsTab(QWidget):
         if row < 0:
             self._current_stream = None
             self._iso_btn.setEnabled(False)
+            self._excl_btn.setEnabled(False)
+            self._llm_btn.setEnabled(False)
             self._save_btn.setEnabled(False)
+            self._save_raw_btn.setEnabled(False)
             return
         it = self._stream_table.item(row, 0)
         if it is None:
@@ -287,6 +310,7 @@ class StreamsTab(QWidget):
         self._excl_btn.setEnabled(has_s)
         self._llm_btn.setEnabled(has_s)
         self._save_btn.setEnabled(has_s)
+        self._save_raw_btn.setEnabled(has_s)
         self._render_selected_stream()
 
     def _render_selected_stream(self) -> None:
@@ -364,6 +388,30 @@ class StreamsTab(QWidget):
         )
         if path:
             export_stream_text(path, s)
+
+    def _on_save_raw_stream(self) -> None:
+        s = self._current_stream
+        if s is None:
+            return
+        dir_filter = str(self._dir_combo.currentData())
+        raw = b"".join(
+            seg.payload for seg in s.segments
+            if dir_filter == "both" or seg.direction == dir_filter
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Raw Stream Payload", f"stream_{s.stream_id}_{dir_filter}.bin", "Binary Files (*.bin);;All Files (*.*)"
+        )
+        if path:
+            with open(path, "wb") as f:
+                f.write(raw)
+
+    def _step_stream(self, delta: int) -> None:
+        n = self._stream_table.rowCount()
+        if n == 0:
+            return
+        cur = self._stream_table.currentRow()
+        nxt = (cur + delta) % n if cur >= 0 else 0
+        self._stream_table.selectRow(nxt)
 
     def _on_copy_stream_llm(self) -> None:
         if self._current_stream is not None:

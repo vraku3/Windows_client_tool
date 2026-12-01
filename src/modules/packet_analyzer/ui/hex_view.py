@@ -21,6 +21,7 @@ class HexViewWidget(QAbstractScrollArea):
         self._hl_len: int = 0
         self._font = QFont("Consolas", 10)
         self._font.setStyleHint(QFont.StyleHint.Monospace)
+        self._base_font_pt = 10
         self._char_w = 8
         self._line_h = 18
         self._recalc_metrics()
@@ -38,6 +39,22 @@ class HexViewWidget(QAbstractScrollArea):
         fm = QFontMetrics(self._font)
         self._char_w = max(6, fm.horizontalAdvance("0"))
         self._line_h = max(16, fm.height() + 4)
+
+    def adjust_font_size(self, delta: int) -> None:
+        cur = self._font.pointSize()
+        if cur <= 0:
+            cur = self._base_font_pt
+        new_pt = max(7, min(20, cur + delta))
+        self._font.setPointSize(new_pt)
+        self._recalc_metrics()
+        self._update_scrollbars()
+        self.viewport().update()
+
+    def reset_font_size(self) -> None:
+        self._font.setPointSize(self._base_font_pt)
+        self._recalc_metrics()
+        self._update_scrollbars()
+        self.viewport().update()
 
     def set_data(self, raw: bytes) -> None:
         self._data = raw or b""

@@ -392,3 +392,19 @@ def test_wave3_resolved_addresses_and_mutable_color_rules():
     assert all(cid != 0 for cid in store.color_rule_ids)
     store.recompute_colors(set())
     assert sum(1 for cid in store.color_rule_ids if cid == 0) == had_rule0
+
+
+def test_wave4_port_usage_and_packet_diff_llm():
+    from modules.packet_analyzer.analysis.stats import compute_port_usage
+    from modules.packet_analyzer.export.exporters import format_packet_diff_for_llm
+
+    store, _ = _load_sample("all_in_one")
+    ports = compute_port_usage(store)
+    assert len(ports) > 0
+    port_nums = {p.port for p in ports}
+    assert 53 in port_nums or 443 in port_nums or 80 in port_nums
+
+    diff_md = format_packet_diff_for_llm(store, 0, 1, anonymize=True)
+    assert "# Packet Diff Request — Frame #1 vs Frame #2" in diff_md
+    assert "Field" in diff_md
+    assert "192.168.1.10" not in diff_md

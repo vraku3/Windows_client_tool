@@ -1,0 +1,644 @@
+"""Main Packet Analyzer Workspace Shell (PyQt6, zero inline stylesheets)."""
+from __future__ import annotations
+
+from array import array
+import logging
+from pathlib import Path
+from typing import Optional
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.widget_life import widget_is_valid
+from modules.packet_analyzer.analysis.expert import analyze_store
+from modules.packet_analyzer.analysis.stats import (
+    compute_conversations,
+    compute_endpoints,
+    compute_flow_sequence,
+    compute_io_buckets,
+    compute_protocol_hierarchy,
+    compute_service_response_times,
+)
+from modules.packet_analyzer.analysis.streams import build_streams, extract_http_objects
+from modules.packet_analyzer.capture.backends import CaptureManager, is_admin
+from modules.packet_analyzer.capture.base import CaptureOptions, RawPacket
+from modules.packet_analyzer.capture.interfaces import list_capture_interfaces
+from modules.packet_analyzer.capture.pcap_io import read_capture_file
+from modules.packet_analyzer.dissect.registry import deep_dissect, fast_dissect
+from modules.packet_analyzer.dissect.tshark_bridge import (
+    dissect_packet_with_tshark,
+    is_tshark_available,
+)
+from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
+from modules.packet_analyzer.export.exporters import (
+    export_csv,
+    export_json,
+    export_pcap,
+    export_pcapng,
+    export_text,
+)
+from modules.packet_analyzer.filters.engine import CompiledFilter, compile_filter
+from modules.packet_analyzer.store.models import (
+    EXPERT_MASK_ERROR,
+    EXPERT_MASK_WARNING,
+    ExpertFinding,
+)
+from modules.packet_analyzer.store.packet_store import PacketStore
+from modules.packet_analyzer.ui.examples_tab import ExamplesGuideTab
+from modules.packet_analyzer.ui.filter_bar import SmartFilterBar
+from modules.packet_analyzer.ui.findings_tab import FindingsTab
+from modules.packet_analyzer.ui.hex_view import HexViewWidget
+from modules.packet_analyzer.ui.packet_list_view import PacketListContainer
+from modules.packet_analyzer.ui.packet_model import PacketTableModel
+from modules.packet_analyzer.ui.palette import PacketPalette
+from modules.packet_analyzer.ui.protocol_tree import ProtocolTreeWidget
+from modules.packet_analyzer.ui.stats_tab import StatisticsTab
+from modules.packet_analyzer.ui.streams_tab import StreamsTab
+from modules.packet_analyzer.ui.summary_banner import PacketSummaryBanner
+from modules.packet_analyzer.ui.toolbar import PacketToolbar
+from ui.module_intro import module_intro
+
+logger = logging.getLogger(__name__)
+
+_INTRO_TEXT = (
+    "Wireshark-class live packet capture and protocol analyzer built for clarity: "
+    "color-coded traffic, plain-English explanations for every packet and finding, "
+    "simple + Wireshark filters with descriptions & autocomplete, Follow Streams, "
+    "Export HTTP Objects, and 8 built-in troubleshooting examples."
+)
+
+
+class PacketAnalyzerShell(QWidget):
+    """Complete Wireshark-class workspace widget."""
+
+    _live_batch_ready = pyqtSignal(object)  # list[FastDissectResult]
+    _live_status_msg = pyqtSignal(str)
+    _live_capture_ended = pyqtSignal(str)
+
+    def __init__(self, theme: str = "dark", parent=None) -> None:
+        super().__init__(parent)
+        self._palette = PacketPalette(theme)
+        self.store = PacketStore()
+        self.store.set_deep_dissector(deep_dissect)
+        self.capture_manager = CaptureManager()
+        self._findings: list[ExpertFinding] = []
+        self._active_filter_expr: str = ""
+        self._compiled_filter: Optional[CompiledFilter] = None
+        self._source_pcap_path: Optional[Path] = None
+        self._capture_worker = None
+        self._thread_pool = None
+        self._workers: list = []
+        self.setAcceptDrops(True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(8)
+
+        # 1. ModuleIntro (required by tooltip coverage + great onboarding)
+        root.addWidget(module_intro(_INTRO_TEXT))
+
+        # 2. Elevation Notice Banner (shown only when unelevated)
+        self._elev_banner = QFrame()
+        self._elev_banner.setObjectName("secNoticeBanner")
+        eb_lay = QHBoxLayout(self._elev_banner)
+        eb_lay.setContentsMargins(10, 6, 10, 6)
+        eb_lbl = QLabel(
+            "Offline PCAP/PCAPNG analysis and all 8 built-in example traces work without Administrator rights. "
+            "For Live Capture (Windows PktMon / Raw Socket / Admin Npcap), launch WinClientTool as Administrator."
+        )
+        eb_lbl.setWordWrap(True)
+        eb_lay.addWidget(eb_lbl)
+        self._elev_banner.setVisible(not is_admin())
+        root.addWidget(self._elev_banner)
+
+        # 3. Toolbar
+        self.toolbar = PacketToolbar(self._palette, self)
+        root.addWidget(self.toolbar)
+
+        # 4. Smart Filter Bar
+        self.filter_bar = SmartFilterBar(self.store, self)
+        root.addWidget(self.filter_bar)
+
+        # 5. Main Workspace Tabs
+        self.tabs = QTabWidget()
+        self.tabs.setAccessibleName("Packet Analyzer Workspace Tabs")
+
+        # Tab 1: Packets (Plain-English Banner + Packet List + Protocol Tree / Hex Inspector)
+        packets_page = QWidget()
+        pp_lay = QVBoxLayout(packets_page)
+        pp_lay.setContentsMargins(4, 4, 4, 4)
+        pp_lay.setSpacing(6)
+
+        self.summary_banner = PacketSummaryBanner(packets_page)
+        pp_lay.addWidget(self.summary_banner)
+
+        v_split = QSplitter(Qt.Orientation.Vertical)
+        self.packet_model = PacketTableModel(self.store, self._palette, self)
+        self.packet_list = PacketListContainer(self.store, self.packet_model, v_split)
+        v_split.addWidget(self.packet_list)
+
+        bottom_split = QSplitter(Qt.Orientation.Horizontal)
+        self.protocol_tree = ProtocolTreeWidget(bottom_split)
+        self.hex_view = HexViewWidget(self._palette, bottom_split)
+        bottom_split.addWidget(self.protocol_tree)
+        bottom_split.addWidget(self.hex_view)
+        bottom_split.setSizes([580, 420])
+        v_split.addWidget(bottom_split)
+        v_split.setSizes([380, 260])
+        pp_lay.addWidget(v_split, 1)
+
+        self.tabs.addTab(packets_page, "Packets")
+        self.tabs.setTabToolTip(0, "3-pane packet inspector: color-coded Packet List, Protocol Tree, and Hex/ASCII Bytes")
+
+        # Tab 2: Findings & Diagnostics
+        self.findings_tab = FindingsTab(self)
+        self.tabs.addTab(self.findings_tab, "Findings & Diagnostics")
+        self.tabs.setTabToolTip(1, "Automated plain-English error & performance findings with 1-click packet filtering")
+
+        # Tab 3: Streams & Objects
+        self.streams_tab = StreamsTab(self._palette, self)
+        self.tabs.addTab(self.streams_tab, "Streams & Objects")
+        self.tabs.setTabToolTip(2, "Follow TCP/UDP/HTTP/TLS/DNS conversations and export reconstructed HTTP objects")
+
+        # Tab 4: Statistics & IO Graph
+        self.stats_tab = StatisticsTab(self._palette, self)
+        self.tabs.addTab(self.stats_tab, "Statistics & IO Graph")
+        self.tabs.setTabToolTip(3, "Traffic IO Graph, Protocol Hierarchy, Conversations, Endpoints, Service Response Time, and Flow")
+
+        # Tab 5: Examples & Filter Guide
+        self.examples_tab = ExamplesGuideTab(self)
+        self.tabs.addTab(self.examples_tab, "Examples & Filter Guide")
+        self.tabs.setTabToolTip(4, "8 built-in interactive sample traces and a searchable filter & shortcut cheat sheet")
+
+        root.addWidget(self.tabs, 1)
+
+        # 6. Bottom Status Strip
+        self._status_lbl = QLabel("Ready — click 'Load Example' to explore immediately, Open a PCAP/PCAPNG, or Start Live Capture.")
+        self._status_lbl.setObjectName("secSectionMeta")
+        root.addWidget(self._status_lbl)
+
+        self._wire_signals()
+        self._wire_shortcuts()
+
+    def set_thread_pool(self, pool) -> None:
+        self._thread_pool = pool
+
+    def set_theme(self, theme: str) -> None:
+        self._palette.set_theme(theme)
+        self.packet_model.refresh_colors()
+        self.hex_view.viewport().update()
+        self.stats_tab.refresh_theme()
+
+    def probe_environment(self) -> None:
+        """Probe available Windows capture backends and network interfaces."""
+        best = self.capture_manager.select_best()
+        elev = is_admin()
+        self._elev_banner.setVisible(not elev)
+        self.toolbar.set_backend_info(best, elevated=elev)
+        tshark_path = best.binary_path if best.id == "tshark" else None
+        ifaces = list_capture_interfaces(tshark_path=tshark_path)
+        self.toolbar.set_interfaces(ifaces)
+
+    def _wire_signals(self) -> None:
+        self.toolbar.start_capture_requested.connect(self.start_live_capture)
+        self.toolbar.stop_capture_requested.connect(self.stop_live_capture)
+        self.toolbar.open_file_requested.connect(self.open_capture_dialog)
+        self.toolbar.export_requested.connect(self.export_dialog)
+        self.toolbar.load_sample_requested.connect(self.load_sample_trace)
+        self.toolbar.clear_requested.connect(self.clear_all)
+        self.toolbar.time_mode_changed.connect(self.packet_model.set_time_mode)
+        self.toolbar.resolve_names_toggled.connect(self.packet_model.set_resolve_names)
+
+        self.filter_bar.filter_applied.connect(self.apply_filter)
+
+        self.packet_list.packet_selected.connect(self._on_packet_selected)
+        self.packet_list.follow_stream_requested.connect(self._follow_stream)
+        self.packet_list.apply_filter_requested.connect(self._apply_filter_and_show_packets)
+        self.packet_list.toggle_mark_requested.connect(self._toggle_mark)
+        self.packet_list.toggle_ignore_requested.connect(self._toggle_ignore)
+        self.packet_list.toggle_time_ref_requested.connect(self._toggle_time_ref)
+        self.packet_list.edit_comment_requested.connect(self._edit_comment)
+
+        self.summary_banner.follow_stream_requested.connect(self._follow_stream)
+        self.summary_banner.filter_conversation_requested.connect(self._apply_filter_and_show_packets)
+        self.summary_banner.edit_comment_requested.connect(self._edit_comment)
+
+        self.protocol_tree.byte_range_selected.connect(self.hex_view.set_highlight)
+        self.protocol_tree.apply_filter_requested.connect(self._apply_filter_and_show_packets)
+        self.protocol_tree.append_filter_requested.connect(self._append_filter)
+        self.protocol_tree.tshark_enrich_requested.connect(self._enrich_current_with_tshark)
+        self.hex_view.byte_clicked.connect(self.protocol_tree.select_byte_offset)
+
+        self.findings_tab.isolate_filter_requested.connect(self._apply_filter_and_show_packets)
+        self.findings_tab.jump_to_frame_requested.connect(self._jump_to_frame)
+
+        self.streams_tab.filter_stream_requested.connect(self._apply_filter_and_show_packets)
+        self.stats_tab.jump_to_time_requested.connect(self._jump_to_time_offset)
+
+        self.examples_tab.load_sample_requested.connect(self.load_sample_trace)
+        self.examples_tab.try_filter_requested.connect(self._apply_filter_and_show_packets)
+
+        self._live_batch_ready.connect(self._on_live_batch)
+        self._live_status_msg.connect(self._status_lbl.setText)
+        self._live_capture_ended.connect(self._on_live_capture_ended)
+
+    def _wire_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.packet_list.show_find_bar)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=self.filter_bar.focus_input)
+        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_capture_dialog)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=lambda: self.export_dialog("pcapng"))
+        QShortcut(QKeySequence("Ctrl+M"), self, activated=self._toggle_current_mark)
+        QShortcut(QKeySequence("Ctrl+D"), self, activated=self._toggle_current_ignore)
+        QShortcut(QKeySequence("Ctrl+T"), self, activated=self._toggle_current_time_ref)
+        QShortcut(QKeySequence("Ctrl+G"), self, activated=self._go_to_packet_dialog)
+        QShortcut(QKeySequence("F8"), self, activated=lambda: self._jump_error(1))
+        QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self._jump_error(-1))
+
+    # ------------------------------------------------------------------
+    # Drag-and-Drop PCAP / PCAPNG
+    # ------------------------------------------------------------------
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        md = event.mimeData()
+        if md is not None and md.hasUrls():
+            for url in md.urls():
+                if url.isLocalFile() and url.toLocalFile().lower().endswith((".pcapng", ".pcap", ".cap")):
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        md = event.mimeData()
+        if md is not None and md.hasUrls():
+            for url in md.urls():
+                if url.isLocalFile():
+                    path = url.toLocalFile()
+                    if path.lower().endswith((".pcapng", ".pcap", ".cap")):
+                        self._open_capture_path(path)
+                        event.acceptProposedAction()
+                        return
+        super().dropEvent(event)
+
+    # ------------------------------------------------------------------
+    # Ingest, Analysis & Filtering
+    # ------------------------------------------------------------------
+    def load_raw_packets(self, raw_packets: list[RawPacket], source_label: str) -> None:
+        self.store.clear()
+        batch = [fast_dissect(rp) for rp in raw_packets]
+        self.store.append_batch(batch)
+        self._recompute_analysis()
+        self.filter_bar.clear_filter()
+        self._status_lbl.setText(
+            f"Loaded {len(self.store):,} packets from {source_label} — {len(self._findings)} findings detected."
+        )
+        self.tabs.setCurrentIndex(0)
+        if len(self.store) > 0:
+            self.packet_list.select_store_index(0)
+
+    def _recompute_analysis(self) -> None:
+        self._findings = analyze_store(self.store)
+        streams = build_streams(self.store)
+        http_objs = extract_http_objects(self.store)
+
+        self.findings_tab.set_findings(self._findings, len(self.store))
+        self.tabs.setTabText(1, f"Findings & Diagnostics ({len(self._findings)})")
+        self.streams_tab.set_data(streams, http_objs)
+        self.stats_tab.set_stats(
+            compute_io_buckets(self.store),
+            compute_protocol_hierarchy(self.store),
+            compute_conversations(self.store),
+            compute_endpoints(self.store),
+            compute_service_response_times(self.store),
+            compute_flow_sequence(self.store),
+        )
+        self.packet_model.refresh_colors()
+
+    def apply_filter(self, expr: str) -> None:
+        self._active_filter_expr = expr.strip()
+        if not self._active_filter_expr:
+            self._compiled_filter = None
+            self.packet_model.reset_to_all()
+        else:
+            try:
+                cf = compile_filter(self._active_filter_expr)
+                self._compiled_filter = cf
+                matched = cf.match_indices(self.store)
+                self.packet_model.set_visible_indices(matched)
+            except ValueError as exc:
+                self._status_lbl.setText(f"Filter error: {exc}")
+                return
+        self.filter_bar.set_match_counts(self.packet_model.rowCount(), len(self.store))
+        if self.packet_model.rowCount() > 0:
+            self.packet_list.table.selectRow(0)
+        else:
+            self._on_packet_selected(-1)
+
+    def _apply_filter_and_show_packets(self, expr: str) -> None:
+        self.tabs.setCurrentIndex(0)
+        self.filter_bar.set_and_apply(expr)
+
+    def _append_filter(self, combinator: str, expr: str) -> None:
+        cur = self.filter_bar.current_text()
+        combined = f"({cur}) {combinator} ({expr})" if cur else expr
+        self._apply_filter_and_show_packets(combined)
+
+    def _jump_to_frame(self, frame_number: int) -> None:
+        self.tabs.setCurrentIndex(0)
+        self.filter_bar.clear_filter()
+        self.packet_list.select_store_index(max(0, frame_number - 1))
+
+    def _jump_to_time_offset(self, rel_seconds: float) -> None:
+        if len(self.store) == 0:
+            return
+        t0 = self.store.first_timestamp
+        target = t0 + rel_seconds
+        best_idx = 0
+        for i in range(len(self.store)):
+            if self.store.timestamps[i] >= target:
+                best_idx = i
+                break
+        self._jump_to_frame(best_idx + 1)
+        self._status_lbl.setText(f"Jumped to Frame #{best_idx + 1} at {rel_seconds:.2f}s from IO Graph.")
+
+    def _go_to_packet_dialog(self) -> None:
+        if len(self.store) == 0:
+            return
+        num, ok = QInputDialog.getInt(
+            self, "Go To Packet", f"Frame number (1 - {len(self.store)}):", 1, 1, len(self.store), 1
+        )
+        if ok:
+            self._jump_to_frame(num)
+
+    def _jump_error(self, direction: int) -> None:
+        rows = self.packet_model.rowCount()
+        if rows == 0:
+            return
+        cur = self.packet_list.table.currentIndex().row() if self.packet_list.table.currentIndex().isValid() else -1
+        for step in range(1, rows + 1):
+            r = (cur + direction * step) % rows
+            s_idx = self.packet_model.store_index_for_row(r)
+            if s_idx >= 0 and (self.store.expert_masks[s_idx] & (EXPERT_MASK_ERROR | EXPERT_MASK_WARNING)):
+                self.packet_list.table.selectRow(r)
+                self._status_lbl.setText(f"Jumped to finding on Frame #{s_idx + 1}")
+                return
+        self._status_lbl.setText("No error or warning packets in current view.")
+
+    def _enrich_current_with_tshark(self) -> None:
+        s_idx = self.packet_list.current_store_index()
+        if s_idx < 0:
+            return
+        if not is_tshark_available():
+            self._status_lbl.setText(
+                "Wireshark tshark.exe not installed — using built-in pure-Python dissectors."
+            )
+            return
+        if not self._source_pcap_path or not self._source_pcap_path.is_file():
+            self._status_lbl.setText("Export or open a PCAP/PCAPNG file to enrich a frame via tshark.")
+            return
+        layers = dissect_packet_with_tshark(self._source_pcap_path, s_idx + 1)
+        if layers:
+            self.protocol_tree.set_layers(layers)
+            self._status_lbl.setText(f"Frame #{s_idx + 1} enriched with Wireshark tshark (3,000+ protocols).")
+        else:
+            self._status_lbl.setText(f"tshark returned no extra layers for Frame #{s_idx + 1}.")
+
+    def _on_packet_selected(self, store_idx: int) -> None:
+        if store_idx < 0 or store_idx >= len(self.store):
+            self.summary_banner.set_packet(None)
+            self.protocol_tree.set_layers(())
+            self.hex_view.set_data(b"")
+            return
+        pkt = self.store.get_record(store_idx)
+        self.summary_banner.set_packet(pkt, resolver=self.store.resolver)
+        layers = self.store.get_layers(store_idx)
+        self.protocol_tree.set_layers(layers)
+        self.hex_view.set_data(pkt.raw_bytes)
+
+    def _follow_stream(self, stream_id: int) -> None:
+        self.tabs.setCurrentIndex(2)
+        self.streams_tab.focus_stream(stream_id)
+
+    def _toggle_current_mark(self) -> None:
+        idx = self.packet_list.current_store_index()
+        if idx >= 0:
+            self._toggle_mark(idx)
+
+    def _toggle_mark(self, store_idx: int) -> None:
+        self.store.toggle_mark(store_idx)
+        row = self.packet_model.row_for_store_index(store_idx)
+        if row >= 0:
+            self.packet_model.notify_row_changed(row)
+
+    def _toggle_current_ignore(self) -> None:
+        idx = self.packet_list.current_store_index()
+        if idx >= 0:
+            self._toggle_ignore(idx)
+
+    def _toggle_ignore(self, store_idx: int) -> None:
+        ignored = self.store.toggle_ignore(store_idx)
+        row = self.packet_model.row_for_store_index(store_idx)
+        if row >= 0:
+            self.packet_model.notify_row_changed(row)
+        self._status_lbl.setText(
+            f"Frame #{store_idx + 1} {'ignored (excluded from exports)' if ignored else 'restored'}."
+        )
+
+    def _toggle_current_time_ref(self) -> None:
+        idx = self.packet_list.current_store_index()
+        if idx >= 0:
+            self._toggle_time_ref(idx)
+
+    def _toggle_time_ref(self, store_idx: int) -> None:
+        ref = self.store.toggle_time_ref(store_idx)
+        self.packet_model.set_time_mode(self.packet_model._time_mode)
+        if ref is not None:
+            self._status_lbl.setText(f"Time Reference (*REF*) set to Frame #{ref + 1}.")
+        else:
+            self._status_lbl.setText("Time Reference cleared.")
+
+    def _edit_comment(self, store_idx: int) -> None:
+        if store_idx < 0 or store_idx >= len(self.store):
+            return
+        cur = self.store.comments.get(store_idx, "")
+        text, ok = QInputDialog.getText(
+            self,
+            f"Packet #{store_idx + 1} Comment",
+            "Note (persisted in PCAPNG export):",
+            text=cur,
+        )
+        if ok:
+            self.store.set_comment(store_idx, text)
+            row = self.packet_model.row_for_store_index(store_idx)
+            if row >= 0:
+                self.packet_model.notify_row_changed(row)
+            self._on_packet_selected(store_idx)
+
+    # ------------------------------------------------------------------
+    # Sample Traces, Open, Export, Clear
+    # ------------------------------------------------------------------
+    def load_sample_trace(self, sample_id: str) -> None:
+        self._source_pcap_path = None
+        spec = next((s for s in SAMPLE_TRACES if s.id == sample_id), SAMPLE_TRACES[0])
+        raws = spec.builder()
+        self.load_raw_packets(raws, f"Example: {spec.title}")
+
+    def _open_capture_path(self, path: str) -> None:
+        try:
+            raws = list(read_capture_file(path))
+            self._source_pcap_path = Path(path)
+            self.load_raw_packets(raws, Path(path).name)
+        except Exception as exc:
+            QMessageBox.warning(self, "Could Not Open Capture", str(exc))
+
+    def open_capture_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Packet Capture",
+            "",
+            "Packet Captures (*.pcapng *.pcap *.cap);;All Files (*.*)",
+        )
+        if path:
+            self._open_capture_path(path)
+
+    def export_dialog(self, fmt: str) -> None:
+        if len(self.store) == 0:
+            self._status_lbl.setText("Nothing to export — load or capture packets first.")
+            return
+        ext_map = {
+            "pcapng": ("capture.pcapng", "PCAPNG Capture (*.pcapng)"),
+            "pcap": ("capture.pcap", "Classic PCAP (*.pcap)"),
+            "csv": ("packets.csv", "CSV Spreadsheet (*.csv)"),
+            "json": ("packets.json", "JSON Data (*.json)"),
+            "text": ("packets.txt", "Text Report (*.txt)"),
+        }
+        default_name, flt = ext_map.get(fmt, ("capture.pcapng", "PCAPNG (*.pcapng)"))
+        path, _ = QFileDialog.getSaveFileName(self, "Export Packets", default_name, flt)
+        if not path:
+            return
+        vis = [i for i in self.packet_model.visible_indices() if i not in self.store.ignored]
+        try:
+            fn = {
+                "pcapng": export_pcapng,
+                "pcap": export_pcap,
+                "csv": export_csv,
+                "json": export_json,
+                "text": export_text,
+            }[fmt]
+            count = fn(path, self.store, vis)
+            self._status_lbl.setText(f"Exported {count:,} packets to {Path(path).name}.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Export Failed", str(exc))
+
+    def clear_all(self) -> None:
+        self.stop_live_capture()
+        self.store.clear()
+        self._findings.clear()
+        self.packet_model.reset_to_all()
+        self.filter_bar.set_match_counts(0, 0)
+        self.summary_banner.set_packet(None)
+        self.protocol_tree.set_layers(())
+        self.hex_view.set_data(b"")
+        self.findings_tab.set_findings([], 0)
+        self.tabs.setTabText(1, "Findings & Diagnostics")
+        self.streams_tab.set_data([], [])
+        self.stats_tab.set_stats([], [], [], [], [], [])
+        self._status_lbl.setText("Cleared capture buffer.")
+
+    # ------------------------------------------------------------------
+    # Live Capture Orchestration
+    # ------------------------------------------------------------------
+    def start_live_capture(self) -> None:
+        iface = self.toolbar.selected_interface()
+        if iface is None:
+            self._status_lbl.setText("No network interface selected.")
+            return
+
+        from core.worker import Worker
+
+        self.store.clear()
+        self.packet_model.reset_to_all()
+        self.filter_bar.set_match_counts(0, 0)
+        self.toolbar.set_capturing(True)
+
+        backend = self.capture_manager.create_backend()
+        options = CaptureOptions(interface=iface, bpf_filter=self.toolbar.bpf_filter())
+
+        def _run(worker) -> str:
+            def _on_batch(raws: list[RawPacket]) -> None:
+                # Only drop batches if hard-cancelled (shutdown/clear), NOT on normal Stop!
+                if worker.is_cancelled:
+                    return
+                dissected = [fast_dissect(r) for r in raws]
+                self._live_batch_ready.emit(dissected)
+
+            def _on_status(msg: str) -> None:
+                if not worker.is_cancelled:
+                    self._live_status_msg.emit(msg)
+
+            try:
+                self.capture_manager.run_capture(backend, options, on_batch=_on_batch, on_status=_on_status)
+                pcap_p = getattr(backend, "last_pcapng_path", None)
+                if pcap_p is not None:
+                    self._source_pcap_path = pcap_p
+                return "Capture stopped."
+            except Exception as exc:
+                return f"Capture error: {exc}"
+
+        w = Worker(_run)
+        w.signals.result.connect(self._live_capture_ended.emit)
+        w.signals.error.connect(lambda err: self._live_capture_ended.emit(f"Capture error: {err}"))
+        self._capture_worker = w
+        self._workers.append(w)
+        pool = self._thread_pool
+        if pool is not None:
+            pool.start(w)
+        else:
+            from PyQt6.QtCore import QThreadPool
+            QThreadPool.globalInstance().start(w)
+
+    def stop_live_capture(self, hard_cancel: bool = False) -> None:
+        # Stop the backend gracefully so PktMon/tshark can flush & emit their final PCAPNG batch!
+        self.capture_manager.stop_active()
+        if hard_cancel and self._capture_worker is not None:
+            self._capture_worker.cancel()
+            self._capture_worker = None
+        self.toolbar.set_capturing(False)
+
+    def _on_live_batch(self, dissected_batch: list) -> None:
+        if not widget_is_valid(self):
+            return
+        start, end = self.store.append_batch(dissected_batch)
+        cf = self._compiled_filter
+        if cf is None:
+            self.packet_model.append_visible_range(start, end)
+        else:
+            matched = [i for i in range(start, end) if cf.matches(self.store, i)]
+            self.packet_model.append_visible_indices(matched)
+        self.filter_bar.set_match_counts(self.packet_model.rowCount(), len(self.store))
+
+    def _on_live_capture_ended(self, message: str) -> None:
+        if not widget_is_valid(self):
+            return
+        self.toolbar.set_capturing(False)
+        self._capture_worker = None
+        if len(self.store) > 0:
+            self._recompute_analysis()
+            self.apply_filter(self._active_filter_expr)
+        self._status_lbl.setText(f"{message} ({len(self.store):,} packets, {len(self._findings)} findings)")
+
+    def shutdown(self) -> None:
+        self.stop_live_capture(hard_cancel=True)
+        for w in self._workers:
+            w.cancel()
+        self._workers.clear()

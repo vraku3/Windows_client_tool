@@ -306,8 +306,11 @@ def test_the_sidebar_is_31_entries(registered):
     (alongside the new Classic Control Panel tab): 22 - 1 = 21.
 
     20 (2026-11-27): System Management merged into System Utilities as a tab:
-    21 - 1 = 20."""
-    assert len(registered) == 20
+    21 - 1 = 20.
+
+    21 (2026-12-01): Packet Analyzer added as a standalone Wireshark-class
+    TOOLS module (alongside TreeSize and Scripts): 20 + 1 = 21."""
+    assert len(registered) == 21
 
 
 def test_software_inventory_and_control_panel_are_in_system_utilities(registered):

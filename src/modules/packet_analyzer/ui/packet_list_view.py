@@ -1,0 +1,272 @@
+"""Virtualized Packet List QTableView + Context Menu + Integrated Find Bar (Ctrl+F)."""
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from modules.packet_analyzer.store.packet_store import PacketStore
+from modules.packet_analyzer.ui.packet_model import PacketTableModel
+
+
+class PacketListContainer(QWidget):
+    """Wraps the virtualized Packet TableView and an optional Wireshark-style Find Bar."""
+
+    packet_selected = pyqtSignal(int)  # store_idx (-1 if none)
+    follow_stream_requested = pyqtSignal(int)
+    apply_filter_requested = pyqtSignal(str)
+    toggle_mark_requested = pyqtSignal(int)
+    toggle_ignore_requested = pyqtSignal(int)
+    toggle_time_ref_requested = pyqtSignal(int)
+    edit_comment_requested = pyqtSignal(int)
+
+    def __init__(self, store: PacketStore, model: PacketTableModel, parent=None) -> None:
+        super().__init__(parent)
+        self._store = store
+        self._model = model
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        # Hidden-by-default Find Packet bar (Ctrl+F)
+        self._find_bar = QWidget(self)
+        fb_layout = QHBoxLayout(self._find_bar)
+        fb_layout.setContentsMargins(4, 2, 4, 2)
+        fb_layout.setSpacing(6)
+
+        fb_layout.addWidget(QLabel("Find Packet:"))
+        self._find_mode = QComboBox()
+        self._find_mode.addItem("Text (Info / Host / ASCII)", "text")
+        self._find_mode.addItem("Hex Bytes (e.g. 47 45 54)", "hex")
+        self._find_mode.setToolTip("Choose whether to search decoded text/ASCII or raw hexadecimal bytes")
+        self._find_mode.setAccessibleName("Find Packet Mode")
+        fb_layout.addWidget(self._find_mode)
+
+        self._find_input = QLineEdit()
+        self._find_input.setPlaceholderText("Search in packets (Ctrl+F)...")
+        self._find_input.setToolTip("Type text or hex bytes to jump to the next matching packet")
+        self._find_input.setAccessibleName("Find Packet Input")
+        self._find_input.returnPressed.connect(lambda: self._find_step(1))
+        fb_layout.addWidget(self._find_input, 1)
+
+        btn_prev = QPushButton("Prev")
+        btn_prev.setObjectName("compactBtn")
+        btn_prev.setToolTip("Jump to previous matching packet")
+        btn_prev.clicked.connect(lambda: self._find_step(-1))
+        fb_layout.addWidget(btn_prev)
+
+        btn_next = QPushButton("Next")
+        btn_next.setObjectName("compactBtn")
+        btn_next.setToolTip("Jump to next matching packet")
+        btn_next.clicked.connect(lambda: self._find_step(1))
+        fb_layout.addWidget(btn_next)
+
+        self._find_status = QLabel("")
+        self._find_status.setObjectName("secSectionMeta")
+        fb_layout.addWidget(self._find_status)
+
+        btn_close = QPushButton("✕")
+        btn_close.setObjectName("compactBtn")
+        btn_close.setToolTip("Close the Find Packet bar")
+        btn_close.clicked.connect(self._find_bar.hide)
+        fb_layout.addWidget(btn_close)
+
+        self._find_bar.setVisible(False)
+        layout.addWidget(self._find_bar)
+
+        # Virtualized QTableView
+        self.table = QTableView(self)
+        self.table.setModel(model)
+        self.table.setCornerButtonEnabled(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._on_context_menu)
+        self.table.setAccessibleName("Captured Packets Table")
+        self.table.setAccessibleDescription(
+            "Virtualized list of captured or loaded network packets with protocol color coding."
+        )
+        self.table.setToolTip(
+            "Click any packet to inspect its layers and bytes; right-click for Follow Stream, Filter, Mark, or Comment."
+        )
+
+        vh = self.table.verticalHeader()
+        if vh is not None:
+            vh.setVisible(False)
+            vh.setDefaultSectionSize(22)
+            vh.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+
+        hh = self.table.horizontalHeader()
+        if hh is not None:
+            hh.setStretchLastSection(True)
+            hh.setHighlightSections(False)
+        self.table.setColumnWidth(0, 62)   # No.
+        self.table.setColumnWidth(1, 95)   # Time
+        self.table.setColumnWidth(2, 175)  # Source
+        self.table.setColumnWidth(3, 175)  # Destination
+        self.table.setColumnWidth(4, 72)   # Protocol
+        self.table.setColumnWidth(5, 64)   # Length
+        self.table.setColumnWidth(6, 130)  # Process
+
+        sel = self.table.selectionModel()
+        if sel is not None:
+            sel.currentRowChanged.connect(self._on_row_changed)
+
+        layout.addWidget(self.table, 1)
+
+    def show_find_bar(self) -> None:
+        self._find_bar.setVisible(True)
+        self._find_input.setFocus()
+        self._find_input.selectAll()
+
+    def hide_find_bar(self) -> None:
+        self._find_bar.setVisible(False)
+
+    def current_store_index(self) -> int:
+        idx = self.table.currentIndex()
+        if not idx.isValid():
+            return -1
+        return self._model.store_index_for_row(idx.row())
+
+    def select_store_index(self, store_idx: int) -> None:
+        row = self._model.row_for_store_index(store_idx)
+        if row >= 0:
+            self.table.selectRow(row)
+            self.table.scrollTo(self._model.index(row, 0), QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _on_row_changed(self, current, _prev) -> None:
+        if current.isValid():
+            s_idx = self._model.store_index_for_row(current.row())
+            self.packet_selected.emit(s_idx)
+        else:
+            self.packet_selected.emit(-1)
+
+    def _find_step(self, direction: int) -> None:
+        query = self._find_input.text().strip()
+        row_count = self._model.rowCount()
+        if not query or row_count == 0:
+            self._find_status.setText("")
+            return
+
+        mode = str(self._find_mode.currentData())
+        needle_bytes = b""
+        if mode == "hex":
+            try:
+                needle_bytes = bytes.fromhex(query.replace(" ", "").replace(":", ""))
+            except ValueError:
+                self._find_status.setText("Invalid hex bytes")
+                return
+        q_low = query.lower()
+
+        cur_row = self.table.currentIndex().row() if self.table.currentIndex().isValid() else -1
+        for step in range(1, row_count + 1):
+            r = (cur_row + direction * step) % row_count
+            s_idx = self._model.store_index_for_row(r)
+            if s_idx < 0:
+                continue
+            matched = False
+            if mode == "hex":
+                matched = needle_bytes in self._store.raw_frames[s_idx]
+            else:
+                hay = (
+                    f"{self._store.srcs[s_idx]} {self._store.dsts[s_idx]} "
+                    f"{self._store.protocols[s_idx]} {self._store.process_names[s_idx]} "
+                    f"{self._store.infos[s_idx]} {self._store.comments.get(s_idx, '')}"
+                ).lower()
+                matched = (q_low in hay) or (query.encode("latin-1", errors="ignore") in self._store.raw_frames[s_idx])
+            if matched:
+                self.table.selectRow(r)
+                self.table.scrollTo(self._model.index(r, 0), QAbstractItemView.ScrollHint.PositionAtCenter)
+                self._find_status.setText(f"Matched Frame #{s_idx + 1}")
+                return
+        self._find_status.setText("No match found")
+
+    def _on_context_menu(self, pos) -> None:
+        index = self.table.indexAt(pos)
+        if not index.isValid():
+            return
+        s_idx = self._model.store_index_for_row(index.row())
+        if s_idx < 0:
+            return
+
+        src = self._store.srcs[s_idx]
+        dst = self._store.dsts[s_idx]
+        proto = self._store.protocols[s_idx].lower()
+        sid = self._store.stream_ids[s_idx]
+        proc = self._store.process_names[s_idx]
+
+        menu = QMenu(self)
+        act_follow = None
+        if sid >= 0:
+            act_follow = menu.addAction(f"Follow Stream #{sid}")
+            act_follow.setToolTip("Open the reassembled conversation for this stream")
+            menu.addSeparator()
+
+        act_src = menu.addAction(f"Filter Source: ip.src == {src}")
+        act_src.setToolTip("Show only packets sent from this source address")
+        act_dst = menu.addAction(f"Filter Destination: ip.dst == {dst}")
+        act_dst.setToolTip("Show only packets sent to this destination address")
+        act_proto = menu.addAction(f"Filter Protocol: {proto}")
+        act_proto.setToolTip("Show only packets of this protocol")
+        act_proc = None
+        if proc:
+            act_proc = menu.addAction(f'Filter Process: proc == "{proc}"')
+            act_proc.setToolTip("Show only packets belonging to this Windows executable")
+
+        menu.addSeparator()
+        is_marked = s_idx in self._store.marked
+        act_mark = menu.addAction("Unmark Packet (Ctrl+M)" if is_marked else "Mark / Bookmark Packet (Ctrl+M)")
+        act_mark.setToolTip("Toggle bookmark star on this packet")
+        is_ign = s_idx in self._store.ignored
+        act_ign = menu.addAction("Unignore Packet (Ctrl+D)" if is_ign else "Ignore Packet (Ctrl+D)")
+        act_ign.setToolTip("Strike through this packet and exclude it from capture exports")
+        is_ref = self._store.time_ref_idx == s_idx
+        act_ref = menu.addAction("Clear Time Reference (Ctrl+T)" if is_ref else "Set Time Reference *REF* (Ctrl+T)")
+        act_ref.setToolTip("Measure all other packet timestamps relative to this packet")
+        act_comment = menu.addAction("Edit Packet Comment / Note...")
+        act_comment.setToolTip("Add or edit a note saved with this packet in PCAPNG exports")
+        act_copy = menu.addAction("Copy Summary Line")
+        act_copy.setToolTip("Copy this packet's summary text to the clipboard")
+
+        chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen == act_follow and sid >= 0:
+            self.follow_stream_requested.emit(sid)
+        elif chosen == act_src:
+            self.apply_filter_requested.emit(f"ip.src == {src}")
+        elif chosen == act_dst:
+            self.apply_filter_requested.emit(f"ip.dst == {dst}")
+        elif chosen == act_proto:
+            self.apply_filter_requested.emit(proto)
+        elif chosen == act_proc and proc:
+            self.apply_filter_requested.emit(f'proc == "{proc}"')
+        elif chosen == act_mark:
+            self.toggle_mark_requested.emit(s_idx)
+        elif chosen == act_ign:
+            self.toggle_ignore_requested.emit(s_idx)
+        elif chosen == act_ref:
+            self.toggle_time_ref_requested.emit(s_idx)
+        elif chosen == act_comment:
+            self.edit_comment_requested.emit(s_idx)
+        elif chosen == act_copy:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(
+                    f"#{s_idx + 1} {src} -> {dst} [{self._store.protocols[s_idx]}] {self._store.infos[s_idx]}"
+                )

@@ -1,0 +1,208 @@
+"""Comprehensive headless unit tests for Packet Analyzer's Qt-free engine."""
+from __future__ import annotations
+
+import json
+import pytest
+
+from modules.packet_analyzer.analysis.expert import analyze_store
+from modules.packet_analyzer.analysis.stats import (
+    compute_conversations,
+    compute_endpoints,
+    compute_flow_sequence,
+    compute_io_buckets,
+    compute_protocol_hierarchy,
+    compute_service_response_times,
+)
+from modules.packet_analyzer.analysis.streams import build_streams, extract_http_objects
+from modules.packet_analyzer.capture.pcap_io import (
+    read_capture_bytes,
+    read_capture_file,
+    write_pcap_file,
+    write_pcapng_bytes,
+)
+from modules.packet_analyzer.dissect.plain_english import explain_packet
+from modules.packet_analyzer.dissect.registry import deep_dissect, fast_dissect
+from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
+from modules.packet_analyzer.export.exporters import (
+    export_csv,
+    export_http_object,
+    export_json,
+    export_pcap,
+    export_pcapng,
+    export_stream_text,
+    export_text,
+)
+from modules.packet_analyzer.filters.catalog import COMMON_TRACE_PRESETS, FILTER_FIELDS, SHORTCUT_MACROS
+from modules.packet_analyzer.filters.engine import compile_filter, validate_filter
+from modules.packet_analyzer.store.packet_store import PacketStore
+
+
+def _load_sample(sample_id: str) -> tuple[PacketStore, list]:
+    spec = next(s for s in SAMPLE_TRACES if s.id == sample_id)
+    store = PacketStore()
+    store.set_deep_dissector(deep_dissect)
+    raws = spec.builder()
+    store.append_batch([fast_dissect(r) for r in raws])
+    findings = analyze_store(store)
+    return store, findings
+
+
+def test_all_sample_traces_dissect_and_explain_cleanly():
+    assert len(SAMPLE_TRACES) >= 7
+    for spec in SAMPLE_TRACES:
+        store, findings = _load_sample(spec.id)
+        assert len(store) > 0, f"Empty sample: {spec.id}"
+        assert len(findings) > 0, f"Expected findings in {spec.id}"
+        # Deep dissect and plain-English explain every packet
+        for idx in range(len(store)):
+            layers = store.get_layers(idx)
+            assert len(layers) >= 2
+            headline, detail = explain_packet(store.get_record(idx), resolver=store.resolver)
+            assert headline and detail
+
+
+def test_pcapng_and_pcap_round_trip_preserves_comments_and_pktmon_drops(tmp_path):
+    store, _ = _load_sample("nas_smb")
+    store.set_comment(0, "Investigating slow NAS mount")
+    pcapng_path = tmp_path / "out.pcapng"
+    pcap_path = tmp_path / "out.pcap"
+
+    assert export_pcapng(pcapng_path, store) == len(store)
+    assert export_pcap(pcap_path, store) == len(store)
+
+    reloaded_ng = list(read_capture_file(pcapng_path))
+    assert len(reloaded_ng) == len(store)
+    assert reloaded_ng[0].comment == "Investigating slow NAS mount"
+    assert any("WFP" in r.drop_reason for r in reloaded_ng)
+
+    reloaded_pcap = list(read_capture_file(pcap_path))
+    assert len(reloaded_pcap) == len(store)
+
+
+def test_all_presets_and_shortcuts_compile_and_have_descriptions():
+    store, _ = _load_sample("all_in_one")
+    for field in FILTER_FIELDS:
+        assert field.description.strip(), f"Missing description on field {field.name}"
+    for sc in SHORTCUT_MACROS:
+        assert sc.description.strip(), f"Missing description on shortcut {sc.name}"
+        res = validate_filter(sc.name, len(sc.name), store)
+        assert res.valid, f"Shortcut {sc.name} failed validation: {res.error_message}"
+        assert res.canonical_hint, f"Shortcut {sc.name} missing canonical hint"
+        compile_filter(sc.name).match_indices(store)
+    for preset in COMMON_TRACE_PRESETS:
+        assert preset.description.strip()
+        res = validate_filter(preset.expression, len(preset.expression), store)
+        assert res.valid, f"Preset {preset.name} failed: {res.error_message}"
+        compile_filter(preset.expression).match_indices(store)
+
+
+def test_filter_autocomplete_and_cidr_and_operators():
+    store, _ = _load_sample("all_in_one")
+    # Autocomplete on partial word
+    v1 = validate_filter("dns.", 4, store)
+    assert any(s.label == "dns.failed" for s in v1.suggestions)
+    assert any(s.label == "dns.qry.name" for s in v1.suggestions)
+    # Operator autocomplete after field + space
+    v2 = validate_filter("http.response.code ", 19, store)
+    assert any(s.kind == "Operator" and s.label == ">=" for s in v2.suggestions)
+    # Live value autocomplete after operator
+    v3 = validate_filter("ip.src == ", 10, store)
+    assert any(s.kind == "Value" for s in v3.suggestions)
+    # CIDR match
+    cidr_matches = compile_filter("ip.addr == 192.168.1.0/24").match_indices(store)
+    assert len(cidr_matches) > 20
+    # Invalid filter caught cleanly
+    bad = validate_filter("tcp.port == ")
+    assert not bad.valid and bad.error_message
+
+
+def test_filter_audit_regression_edge_cases():
+    store, _ = _load_sample("all_in_one")
+    # 1. Zero-valued numeric fields must match bare presence
+    stream0_pkts = compile_filter("tcp.stream == 0").match_indices(store)
+    all_tcp_stream = compile_filter("tcp.stream").match_indices(store)
+    for idx in stream0_pkts:
+        assert idx in all_tcp_stream
+    # 2. Word-operator lookahead does not split domains starting with 'in.' or 'not-'
+    assert validate_filter("dns.qry.name == in.example.com").valid
+    assert validate_filter("dns.qry.name == not-found.local").valid
+    # 3. Escaped backslashes in quoted strings
+    assert validate_filter(r'frame.info matches "\\d+"').valid
+    # 4. ip.addr does not match non-IP ARP frames
+    arp_and_ip = compile_filter("arp && ip.addr != 1.1.1.1").match_indices(store)
+    assert len(arp_and_ip) == 0
+    # 5. Ignore & Time Reference toggles
+    assert store.toggle_ignore(0) is True
+    assert 0 in store.ignored
+    assert store.toggle_time_ref(0) == 0
+    assert store.toggle_time_ref(0) is None
+
+
+def test_expert_detectors_cover_all_key_network_and_windows_findings():
+    store, findings = _load_sample("all_in_one")
+    ids = {f.finding_id for f in findings}
+    expected = {
+        "pktmon.wfp_drop",
+        "arp.duplicate_ip",
+        "icmp.frag_needed",
+        "icmp.unreachable",
+        "tls.fatal_alert",
+        "tcp.rst",
+        "rdp.rst",
+        "dns.nxdomain",
+        "dns.servfail",
+        "dns.timeout",
+        "dns.slow",
+        "http.5xx",
+        "http.4xx",
+        "http.slow",
+        "tcp.fast_retrans",
+        "tcp.retrans",
+        "tcp.zero_window",
+        "udp.jitter",
+        "smb.error",
+        "smb.slow",
+        "smb.v1",
+        "dhcp.apipa",
+        "windows.llmnr_nbns",
+    }
+    missing = expected - ids
+    assert not missing, f"Missing expected findings: {missing}"
+    for f in findings:
+        assert f.what_happened and f.why_it_matters and f.how_to_fix
+        assert len(f.packet_numbers) > 0
+        # Every finding's 1-click filter must be valid
+        assert validate_filter(f.filter_expr).valid
+
+
+def test_streams_http_objects_stats_and_exporters(tmp_path):
+    store, _ = _load_sample("all_in_one")
+    streams = build_streams(store)
+    assert len(streams) >= 10
+    objs = extract_http_objects(store)
+    assert len(objs) >= 2
+    assert any("WinClientTool Sample Page" in o.body.decode("utf-8", errors="ignore") for o in objs)
+
+    assert len(compute_protocol_hierarchy(store)) >= 8
+    assert len(compute_conversations(store)) >= 10
+    assert len(compute_endpoints(store)) >= 8
+    assert len(compute_io_buckets(store)) >= 5
+    assert len(compute_service_response_times(store)) >= 3
+    assert len(compute_flow_sequence(store)) == len(store)
+
+    csv_p = tmp_path / "pkts.csv"
+    json_p = tmp_path / "pkts.json"
+    txt_p = tmp_path / "pkts.txt"
+    stream_p = tmp_path / "stream.txt"
+    obj_p = tmp_path / "index.html"
+
+    assert export_csv(csv_p, store) == len(store)
+    assert export_json(json_p, store) == len(store)
+    assert export_text(txt_p, store) == len(store)
+    export_stream_text(stream_p, streams[0])
+    export_http_object(obj_p, objs[0])
+
+    parsed_json = json.loads(json_p.read_text(encoding="utf-8"))
+    assert len(parsed_json) == len(store)
+    assert stream_p.stat().st_size > 0
+    assert obj_p.stat().st_size == objs[0].size

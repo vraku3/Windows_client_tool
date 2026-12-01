@@ -1164,3 +1164,74 @@ QScrollArea#tweaksDetailScroll, QWidget#tweaksDetailBody {
     background: transparent;
     border: none;
 }
+
+/* ---- Packet Analyzer --------------------------------------------------- */
+QLineEdit#paFilterInput {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 6px;
+}
+QLineEdit#paFilterInput[filterState="valid"] {
+    border: 1px solid #107c10;
+    background-color: #eef9f0;
+}
+QLineEdit#paFilterInput[filterState="invalid"] {
+    border: 1px solid #b3261e;
+    background-color: #fdeceb;
+}
+QLineEdit#paFilterInput[filterState="empty"] {
+    border: 1px solid #d4d4d4;
+}
+QLabel#paMatchPill {
+    background-color: #efefef;
+    color: #5f5f5f;
+    border: 1px solid #d4d4d4;
+    border-radius: 10px;
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: bold;
+}
+QFrame#paSummaryBanner {
+    background-color: #ffffff;
+    border: 1px solid #d4d4d4;
+    border-left: 4px solid #0067b8;
+    border-radius: 6px;
+}
+QFrame#paSummaryBanner QLabel {
+    background: transparent;
+}
+QLabel#paSummaryTitle {
+    color: #1e1e1e;
+    font-size: 13px;
+    font-weight: bold;
+}
+QLabel#paSummaryBody {
+    color: #5f5f5f;
+    font-size: 12px;
+}
+QFrame#paFindingCard {
+    background-color: #ffffff;
+    border: 1px solid #d4d4d4;
+    border-left: 4px solid #0067b8;
+    border-radius: 8px;
+}
+QFrame#paFindingCard[severity="error"]   { border-left: 4px solid #b3261e; }
+QFrame#paFindingCard[severity="warning"] { border-left: 4px solid #c17900; }
+QFrame#paFindingCard[severity="note"]    { border-left: 4px solid #00639c; }
+QFrame#paFindingCard[severity="chat"]    { border-left: 4px solid #107c10; }
+QFrame#paFindingCard QLabel {
+    background: transparent;
+}
+QFrame#paSampleCard {
+    background-color: #ffffff;
+    border: 1px solid #d4d4d4;
+    border-radius: 8px;
+}
+QFrame#paSampleCard:hover {
+    border-color: #0067b8;
+    background-color: #f6f8fa;
+}
+QFrame#paSampleCard QLabel {
+    background: transparent;
+}

@@ -128,6 +128,7 @@ def register_all_modules(app) -> None:
     from modules.disk_health.disk_health_module import DiskHealthModule
     from modules.restore_manager.restore_module import RestoreManagerModule
     from modules.scripts_hub.scripts_hub_module import ScriptsModule
+    from modules.packet_analyzer.packet_analyzer_module import PacketAnalyzerModule
     from modules.utilities_hub.utilities_hub_module import UtilitiesHubModule
     from modules.about.about_module import AboutModule
     from modules.diagnose.diagnose_module import DiagnoseModule
@@ -156,6 +157,7 @@ def register_all_modules(app) -> None:
     app.module_registry.register(DiskHealthModule())
     app.module_registry.register(RestoreManagerModule())
     app.module_registry.register(ScriptsModule())
+    app.module_registry.register(PacketAnalyzerModule())
     # SoftwareInventory, SystemManagement, ControlPanel, EnvVars, RegistryExplorer, SystemReport — folded into UtilitiesHubModule
     app.module_registry.register(UtilitiesHubModule())
     app.module_registry.register(AboutModule())

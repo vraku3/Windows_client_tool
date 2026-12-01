@@ -1,0 +1,261 @@
+"""Capture, File I/O, Time Format, Color Legend, and Examples Toolbar."""
+from __future__ import annotations
+
+from typing import Optional
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from modules.packet_analyzer.capture.base import BackendInfo, CaptureInterface
+from modules.packet_analyzer.examples.generator import SAMPLE_TRACES
+from modules.packet_analyzer.store.color_rules import DEFAULT_COLOR_RULES
+from modules.packet_analyzer.ui.packet_model import (
+    TIME_MODE_DELTA_CAPTURED,
+    TIME_MODE_DELTA_DISPLAYED,
+    TIME_MODE_EPOCH,
+    TIME_MODE_RELATIVE,
+    TIME_MODE_TIME_OF_DAY,
+)
+from modules.packet_analyzer.ui.palette import PacketPalette
+
+
+class ColorLegendDialog(QDialog):
+    """Modal legend showing all 14 priority-ordered packet color rules."""
+
+    def __init__(self, palette: PacketPalette, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Packet Color Coding Legend")
+        self.resize(720, 440)
+        layout = QVBoxLayout(self)
+
+        intro = QLabel(
+            "Packets are colored top-to-bottom (first matching rule wins) so critical errors, "
+            "packet loss, resets, and protocols stand out immediately."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        table = QTableWidget(len(DEFAULT_COLOR_RULES), 3, self)
+        table.setHorizontalHeaderLabels(["Rule Name", "Matching Filter", "What It Means"])
+        for c, tip in enumerate((
+            "Color-coded rule name (rendered with its actual packet row color)",
+            "Display filter expression that triggers this color",
+            "Plain-English explanation of this traffic category",
+        )):
+            hi = table.horizontalHeaderItem(c)
+            if hi is not None:
+                hi.setToolTip(tip)
+        hdr = table.horizontalHeader()
+        if hdr is not None:
+            hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setAccessibleName("Color Coding Rules Legend Table")
+
+        for idx, rule in enumerate(DEFAULT_COLOR_RULES):
+            brushes = palette.brushes_for_rule(idx)
+            c0 = QTableWidgetItem(rule.name)
+            c1 = QTableWidgetItem(rule.filter_expr)
+            c2 = QTableWidgetItem(rule.description)
+            if brushes is not None:
+                c0.setBackground(brushes[0])
+                c0.setForeground(brushes[1])
+            table.setItem(idx, 0, c0)
+            table.setItem(idx, 1, c1)
+            table.setItem(idx, 2, c2)
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("Close")
+        close_btn.setToolTip("Close the color coding legend")
+        close_btn.clicked.connect(self.accept)
+        layout.addWidget(close_btn)
+
+
+class PacketToolbar(QWidget):
+    """Top capture & file toolbar for Packet Analyzer."""
+
+    start_capture_requested = pyqtSignal()
+    stop_capture_requested = pyqtSignal()
+    open_file_requested = pyqtSignal()
+    export_requested = pyqtSignal(str)  # "pcapng" | "pcap" | "csv" | "json" | "text"
+    load_sample_requested = pyqtSignal(str)  # sample_id
+    clear_requested = pyqtSignal()
+    time_mode_changed = pyqtSignal(str)
+    resolve_names_toggled = pyqtSignal(bool)
+    refresh_interfaces_requested = pyqtSignal()
+
+    def __init__(self, palette: PacketPalette, parent=None) -> None:
+        super().__init__(parent)
+        self._palette = palette
+        self._capturing = False
+        self._interfaces: list[CaptureInterface] = []
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+
+        self._iface_combo = QComboBox()
+        self._iface_combo.setMinimumWidth(220)
+        self._iface_combo.setToolTip("Select the Windows network adapter to capture live packets from")
+        self._iface_combo.setAccessibleName("Network Interface Selector")
+        row1.addWidget(self._iface_combo)
+
+        self._capture_btn = QPushButton("▶ Start Capture")
+        self._capture_btn.setObjectName("secPrimaryBtn")
+        self._capture_btn.setToolTip("Start or stop live packet capture on the selected Windows interface")
+        self._capture_btn.clicked.connect(self._on_capture_toggle)
+        row1.addWidget(self._capture_btn)
+
+        self._bpf_input = QLineEdit()
+        self._bpf_input.setMaximumWidth(175)
+        self._bpf_input.setPlaceholderText("BPF (e.g. port 443)")
+        self._bpf_input.setToolTip(
+            "Optional BPF capture filter (applied pre-capture on tshark/Npcap/Scapy, e.g. 'port 443' or 'host 1.1.1.1')"
+        )
+        self._bpf_input.setAccessibleName("BPF Capture Filter Input")
+        row1.addWidget(self._bpf_input)
+
+        self._backend_pill = QLabel("Engine: Probing...")
+        self._backend_pill.setObjectName("paMatchPill")
+        self._backend_pill.setToolTip(
+            "Active Windows capture engine (auto-selects tshark/Npcap -> Windows PktMon -> Scapy -> Raw Socket)"
+        )
+        row1.addWidget(self._backend_pill)
+
+        row1.addStretch(1)
+
+        self._open_btn = QPushButton("Open PCAP")
+        self._open_btn.setObjectName("compactBtn")
+        self._open_btn.setToolTip("Open an existing .pcap or .pcapng capture file from disk (Ctrl+O)")
+        self._open_btn.clicked.connect(self.open_file_requested.emit)
+        row1.addWidget(self._open_btn)
+
+        self._export_btn = QToolButton()
+        self._export_btn.setText("Export ▾")
+        self._export_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._export_btn.setToolTip("Save displayed or all packets as PCAPNG, PCAP, CSV, JSON, or Plain Text (Ctrl+S)")
+        exp_menu = QMenu(self._export_btn)
+        for fmt, label, tip in (
+            ("pcapng", "Save as PCAPNG (Wireshark native + comments)", "Save capture in PCAPNG format preserving packet comments and PktMon drop tags"),
+            ("pcap", "Save as Classic PCAP", "Save capture in legacy libpcap format"),
+            ("csv", "Export Packet List as CSV", "Export packet summaries to a spreadsheet-friendly CSV file"),
+            ("json", "Export Packet List as JSON", "Export packet summaries as structured JSON"),
+            ("text", "Export Packet List as Plain Text", "Export formatted packet table as a text report"),
+        ):
+            act = exp_menu.addAction(label)
+            act.setToolTip(tip)
+            act.triggered.connect(lambda _c=False, f=fmt: self.export_requested.emit(f))
+        self._export_btn.setMenu(exp_menu)
+        row1.addWidget(self._export_btn)
+
+        self._sample_btn = QToolButton()
+        self._sample_btn.setText("Load Example ▾")
+        self._sample_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._sample_btn.setToolTip("Load a realistic built-in sample trace to explore filters, color coding, and findings immediately")
+        smp_menu = QMenu(self._sample_btn)
+        for spec in SAMPLE_TRACES:
+            act = smp_menu.addAction(f"[{spec.category}] {spec.title}")
+            act.setToolTip(spec.description)
+            act.triggered.connect(lambda _c=False, sid=spec.id: self.load_sample_requested.emit(sid))
+        self._sample_btn.setMenu(smp_menu)
+        row1.addWidget(self._sample_btn)
+
+        self._time_combo = QComboBox()
+        self._time_combo.addItem("Time: Relative", TIME_MODE_RELATIVE)
+        self._time_combo.addItem("Time: Delta Displayed", TIME_MODE_DELTA_DISPLAYED)
+        self._time_combo.addItem("Time: Delta Captured", TIME_MODE_DELTA_CAPTURED)
+        self._time_combo.addItem("Time: Clock (HH:MM:SS)", TIME_MODE_TIME_OF_DAY)
+        self._time_combo.addItem("Time: Epoch", TIME_MODE_EPOCH)
+        self._time_combo.setToolTip("Choose how packet timestamps are displayed in the Time column")
+        self._time_combo.setAccessibleName("Time Display Format")
+        self._time_combo.currentIndexChanged.connect(
+            lambda _i: self.time_mode_changed.emit(str(self._time_combo.currentData()))
+        )
+        row1.addWidget(self._time_combo)
+
+        self._resolve_chk = QCheckBox("Resolve Names")
+        self._resolve_chk.setChecked(True)
+        self._resolve_chk.setToolTip("Display passively learned DNS/SNI hostnames alongside IP addresses (zero extra network traffic)")
+        self._resolve_chk.toggled.connect(self.resolve_names_toggled.emit)
+        row1.addWidget(self._resolve_chk)
+
+        self._legend_btn = QPushButton("Colors")
+        self._legend_btn.setObjectName("compactBtn")
+        self._legend_btn.setToolTip("Open the Packet Color Coding Legend explaining what each row color means")
+        self._legend_btn.clicked.connect(self._show_legend)
+        row1.addWidget(self._legend_btn)
+
+        self._clear_btn = QPushButton("Clear")
+        self._clear_btn.setObjectName("compactBtn")
+        self._clear_btn.setToolTip("Clear all loaded packets, findings, and streams from memory")
+        self._clear_btn.clicked.connect(self.clear_requested.emit)
+        row1.addWidget(self._clear_btn)
+
+        outer.addLayout(row1)
+
+    def set_interfaces(self, interfaces: list[CaptureInterface]) -> None:
+        self._interfaces = interfaces
+        self._iface_combo.clear()
+        for iface in interfaces:
+            self._iface_combo.addItem(iface.display_label, iface)
+        if not interfaces:
+            self._iface_combo.addItem("No network interfaces detected", None)
+
+    def selected_interface(self) -> Optional[CaptureInterface]:
+        return self._iface_combo.currentData()
+
+    def bpf_filter(self) -> str:
+        return self._bpf_input.text().strip()
+
+    def set_backend_info(self, info: BackendInfo, elevated: bool) -> None:
+        self._backend_pill.setText(f"Engine: {info.display_name}")
+        self._backend_pill.setToolTip(
+            f"{info.detail}\n"
+            f"Admin required: {'Yes' if info.requires_admin else 'No'} | "
+            f"Current session: {'Administrator' if elevated else 'Standard User'}"
+        )
+        can_live = info.available and (elevated or not info.requires_admin)
+        self._capture_btn.setEnabled(can_live or self._capturing)
+        if not can_live:
+            self._capture_btn.setToolTip(
+                "Live capture requires Run as administrator (offline PCAP/PCAPNG files and built-in examples work without admin)."
+            )
+
+    def set_capturing(self, active: bool) -> None:
+        self._capturing = active
+        self._iface_combo.setEnabled(not active)
+        self._bpf_input.setEnabled(not active)
+        if active:
+            self._capture_btn.setText("■ Stop Capture")
+            self._capture_btn.setEnabled(True)
+        else:
+            self._capture_btn.setText("▶ Start Capture")
+
+    def _on_capture_toggle(self) -> None:
+        if self._capturing:
+            self.stop_capture_requested.emit()
+        else:
+            self.start_capture_requested.emit()
+
+    def _show_legend(self) -> None:
+        dlg = ColorLegendDialog(self._palette, self)
+        dlg.exec()

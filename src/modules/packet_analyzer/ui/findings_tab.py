@@ -41,6 +41,7 @@ class FindingsTab(QWidget):
 
     isolate_filter_requested = pyqtSignal(str)
     jump_to_frame_requested = pyqtSignal(int)
+    copy_for_llm_requested = pyqtSignal(object)  # ExpertFinding
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -148,6 +149,12 @@ class FindingsTab(QWidget):
                 jump_btn.setToolTip(f"Switch to Packets tab and select Frame #{first_fn}")
                 jump_btn.clicked.connect(lambda _c=False, fn=first_fn: self.jump_to_frame_requested.emit(fn))
                 hdr.addWidget(jump_btn)
+
+            llm_btn = QPushButton("Copy for LLM")
+            llm_btn.setObjectName("compactBtn")
+            llm_btn.setToolTip("Copy this finding and its sample affected packets as Markdown ready to paste into an LLM")
+            llm_btn.clicked.connect(lambda _c=False, finding=f: self.copy_for_llm_requested.emit(finding))
+            hdr.addWidget(llm_btn)
 
             iso_btn = QPushButton("Filter Packets")
             iso_btn.setObjectName("secPrimaryBtn")

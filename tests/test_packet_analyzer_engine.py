@@ -248,3 +248,37 @@ def test_tcp_keepalive_and_pktmon_microsecond_duplicates_not_flagged_as_retrans(
     ids = {f.finding_id for f in findings}
     assert "tcp.retrans" not in ids
     assert "tcp.fast_retrans" not in ids
+
+
+def test_icmp_embedded_packet_dedup_process_stats_and_llm_helpers():
+    import struct
+    from modules.packet_analyzer.analysis.stats import compute_process_stats
+    from modules.packet_analyzer.capture.backends import deduplicate_pktmon_packets
+    from modules.packet_analyzer.capture.base import RawPacket
+    from modules.packet_analyzer.examples.generator import _icmp, _ipv4
+    from modules.packet_analyzer.export.exporters import format_finding_for_llm, format_stream_for_llm
+
+    # 1. Embedded UDP 54120 -> 443 inside ICMP Port Unreachable
+    orig_udp = struct.pack("!HHHH", 54120, 443, 16, 0) + b"QUICDATA"
+    orig_ip = _ipv4("192.168.3.84", "142.251.155.119", 17, orig_udp)
+    icmp_raw = _icmp("142.251.155.119", "192.168.3.84", 3, 3, b"\x00\x00\x00\x00", orig_ip)
+    res = fast_dissect(RawPacket(1.0, icmp_raw, len(icmp_raw), 1))
+    assert "Original UDP 54120->443 to 142.251.155.119" in res.info
+    assert res.app_meta["icmp.orig.dstport"] == 443
+
+    # 2. PktMon deduplication
+    p1 = RawPacket(10.0, icmp_raw, len(icmp_raw), 1)
+    p2 = RawPacket(10.000003, icmp_raw, len(icmp_raw), 1)
+    p3 = RawPacket(10.5, icmp_raw, len(icmp_raw), 1)
+    deduped = deduplicate_pktmon_packets([p1, p2, p3])
+    assert len(deduped) == 2
+
+    # 3. Process stats + Finding & Stream LLM formatters
+    store, findings = _load_sample("all_in_one")
+    pstats = compute_process_stats(store)
+    assert any(p.process_name == "chrome.exe" for p in pstats)
+    f_md = format_finding_for_llm(findings[0], store)
+    assert "## Sample Affected Packets" in f_md
+    streams = build_streams(store)
+    s_md = format_stream_for_llm(streams[0], store)
+    assert "## Reassembled Conversation Turns" in s_md

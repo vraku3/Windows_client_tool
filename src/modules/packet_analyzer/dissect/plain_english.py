@@ -143,14 +143,22 @@ def explain_packet(pkt: PacketRecord, resolver: NameResolver | None = None) -> t
     if proto in ("ICMP", "ICMPV6"):
         itype = meta.get("icmp.type")
         icode = meta.get("icmp.code")
+        orig_p = meta.get("icmp.orig.proto")
+        orig_dp = meta.get("icmp.orig.dstport")
+        orig_dst = meta.get("icmp.orig.dst")
+        orig_note = ""
+        if orig_p and orig_dp:
+            svc = resolver.resolve_port(int(orig_dp)) if resolver else None
+            svc_txt = f" ({svc})" if svc else ""
+            orig_note = f" Triggered by {orig_p} port {orig_dp}{svc_txt} to {orig_dst}."
         if itype == 3 and icode == 4:
             return (
                 f"MTU Blackhole: Packet Too Large (ICMP Fragmentation Needed)",
-                f"Router {src} dropped a packet from {dst} because it exceeded the link MTU ({meta.get('icmp.mtu', 'unknown')}).",
+                f"Router {src} dropped a packet from {dst} because it exceeded the link MTU ({meta.get('icmp.mtu', 'unknown')}).{orig_note}",
             )
         return (
             f"ICMP Control Message: {pkt.info}",
-            f"Diagnostic or network error message sent from {src} to {dst}.",
+            f"Diagnostic or network error message sent from {src} to {dst}.{orig_note}",
         )
 
     if proto in ("SMB", "SMB2", "SMB3"):

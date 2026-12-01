@@ -17,6 +17,7 @@ from modules.packet_analyzer.analysis.stats import (
     EndpointRow,
     FlowStep,
     IoBucket,
+    ProcessStatRow,
     ProtocolStatRow,
     ServiceResponseRow,
 )
@@ -138,12 +139,15 @@ def _make_table(headers: list[tuple[str, str]], acc_name: str, tip: str) -> QTab
 
 
 class StatisticsTab(QWidget):
-    """Wireshark-style Statistics suite: IO Graph, Protocol Hierarchy, Conversations, Endpoints, SRT, Flow."""
+    """Wireshark-style Statistics suite: IO Graph, Protocol Hierarchy, Conversations, Endpoints, By Process, SRT, Flow."""
 
     jump_to_time_requested = pyqtSignal(float)
+    apply_filter_requested = pyqtSignal(str)
+    jump_to_frame_requested = pyqtSignal(int)
 
     def __init__(self, palette: PacketPalette, parent=None) -> None:
         super().__init__(parent)
+        self._conv_rows: list[ConversationRow] = []
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
@@ -219,12 +223,34 @@ class StatisticsTab(QWidget):
             "Chronological sequence of packet exchanges between hosts",
         )
 
+        self._proc_tbl = _make_table(
+            [
+                ("Process", "Windows executable owning the network sockets (double-click to filter)"),
+                ("PIDs", "Process ID(s) seen for this executable"),
+                ("Packets", "Total packets attributed to this process"),
+                ("Total Bytes", "Combined wire bytes transferred"),
+                ("% Bytes", "Share of total capture bandwidth"),
+                ("Streams", "Number of distinct TCP/UDP conversations"),
+                ("Errors", "Number of error packets belonging to this process"),
+            ],
+            "By Process Statistics Table",
+            "Windows processes ranked by network bandwidth (double-click any row to filter Packets by that process)",
+        )
+
+        # Wire double-click -> instant filter / jump in Packets tab
+        self._proto_tbl.cellDoubleClicked.connect(self._on_proto_dblclick)
+        self._conv_tbl.cellDoubleClicked.connect(self._on_conv_dblclick)
+        self._ep_tbl.cellDoubleClicked.connect(self._on_ep_dblclick)
+        self._proc_tbl.cellDoubleClicked.connect(self._on_proc_dblclick)
+        self._flow_tbl.cellDoubleClicked.connect(self._on_flow_dblclick)
+
         for widget, label, tip in (
-            (self._proto_tbl, "Protocol Hierarchy", "Percentage of packets and bytes per protocol"),
-            (self._conv_tbl, "Conversations", "Endpoint-to-endpoint traffic breakdown"),
-            (self._ep_tbl, "Endpoints", "Unique IP/MAC hosts with resolved hostnames and OUI vendors"),
+            (self._proto_tbl, "Protocol Hierarchy", "Percentage of packets and bytes per protocol (double-click to filter)"),
+            (self._conv_tbl, "Conversations", "Endpoint-to-endpoint traffic breakdown (double-click to filter stream)"),
+            (self._ep_tbl, "Endpoints", "Unique IP/MAC hosts with resolved hostnames and OUI vendors (double-click to filter)"),
+            (self._proc_tbl, "By Process", "Windows apps ranked by network usage and errors (double-click to filter)"),
             (self._srt_tbl, "Service Response Time", "DNS, HTTP, and SMB2 min/avg/p95/max latency in ms"),
-            (self._flow_tbl, "Flow Sequence", "Step-by-step packet sequence diagram"),
+            (self._flow_tbl, "Flow Sequence", "Step-by-step packet sequence diagram (double-click to jump to frame)"),
         ):
             idx = self._tabs.addTab(widget, label)
             self._tabs.setTabToolTip(idx, tip)
@@ -234,6 +260,39 @@ class StatisticsTab(QWidget):
     def refresh_theme(self) -> None:
         self._io_graph.update()
 
+    def _on_proto_dblclick(self, row: int, _col: int) -> None:
+        it = self._proto_tbl.item(row, 0)
+        if it is not None and it.text().strip():
+            self.apply_filter_requested.emit(it.text().strip().lower())
+
+    def _on_conv_dblclick(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._conv_rows):
+            cv = self._conv_rows[row]
+            if cv.stream_id >= 0:
+                key = "udp.stream" if cv.protocol.upper() in ("UDP", "DNS", "DHCP", "QUIC", "MDNS", "SSDP") else "tcp.stream"
+                self.apply_filter_requested.emit(f"{key} == {cv.stream_id}")
+            else:
+                self.apply_filter_requested.emit(f"host == {cv.addr_a} && host == {cv.addr_b}")
+
+    def _on_ep_dblclick(self, row: int, _col: int) -> None:
+        it = self._ep_tbl.item(row, 0)
+        if it is not None and it.text().strip():
+            self.apply_filter_requested.emit(f"host == {it.text().strip()}")
+
+    def _on_proc_dblclick(self, row: int, _col: int) -> None:
+        it = self._proc_tbl.item(row, 0)
+        if it is not None:
+            name = it.text().strip()
+            if name and not name.startswith("("):
+                self.apply_filter_requested.emit(f'proc == "{name}"')
+
+    def _on_flow_dblclick(self, row: int, _col: int) -> None:
+        it = self._flow_tbl.item(row, 0)
+        if it is not None:
+            txt = it.text().lstrip("#").strip()
+            if txt.isdigit():
+                self.jump_to_frame_requested.emit(int(txt))
+
     def set_stats(
         self,
         buckets: list[IoBucket],
@@ -242,7 +301,9 @@ class StatisticsTab(QWidget):
         endpoints: list[EndpointRow],
         srt: list[ServiceResponseRow],
         flow: list[FlowStep],
+        processes: list[ProcessStatRow] | None = None,
     ) -> None:
+        self._conv_rows = conversations
         self._io_graph.set_buckets(buckets)
 
         self._proto_tbl.setRowCount(len(protocols))
@@ -279,3 +340,13 @@ class StatisticsTab(QWidget):
             vals = (f"#{st.frame_number}", f"{st.rel_time_s:.4f}", st.src, "───▶", st.dst, st.protocol, st.comment)
             for c, v in enumerate(vals):
                 self._flow_tbl.setItem(r, c, QTableWidgetItem(v))
+
+        proc_list = processes or []
+        self._proc_tbl.setRowCount(len(proc_list))
+        for r, pr in enumerate(proc_list):
+            vals = (
+                pr.process_name, pr.pids, str(pr.packets), f"{pr.bytes:,}",
+                f"{pr.pct_bytes:.1f}%", str(pr.streams), str(pr.errors),
+            )
+            for c, v in enumerate(vals):
+                self._proc_tbl.setItem(r, c, QTableWidgetItem(v))

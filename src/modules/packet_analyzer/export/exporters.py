@@ -300,3 +300,80 @@ def format_packet_for_llm(
         "Please analyze this captured Windows network packet (and its surrounding conversation context), explain what is happening, whether it indicates a problem, and what I should check or fix.",
     ])
     return "\n".join(lines)
+
+
+def format_finding_for_llm(finding: ExpertFinding, store: PacketStore) -> str:
+    """Format an ExpertFinding plus sample affected frames as Markdown for LLM diagnosis."""
+    lines = [
+        f"# Network Finding Analysis Request — [{finding.severity.upper()} | {finding.category}] {finding.title}",
+        "",
+        "## Automated Diagnosis Summary",
+        f"- **What happened**: {finding.what_happened}",
+        f"- **Why it matters**: {finding.why_it_matters}",
+        f"- **Initial suggested fix**: {finding.how_to_fix}",
+        f"- **Display Filter**: `{finding.filter_expr}`",
+        f"- **Affected Frames ({len(finding.packet_numbers)} total)**: {', '.join(f'#{n}' for n in finding.packet_numbers[:15])}",
+        "",
+        "## Sample Affected Packets",
+        "```text",
+    ]
+    t0 = store.first_timestamp
+    for fn in finding.packet_numbers[:10]:
+        idx = fn - 1
+        if 0 <= idx < len(store):
+            ct = store.timestamps[idx] - t0
+            proc = f" [{store.process_names[idx]}]" if store.process_names[idx] else ""
+            lines.append(
+                f"#{fn:<5} +{ct:8.4f}s  {store.srcs[idx]} -> {store.dsts[idx]}  "
+                f"[{store.protocols[idx]}]{proc} {store.infos[idx]}"
+            )
+    lines.extend([
+        "```",
+        "",
+        "Please analyze this network finding from a Windows 10/11 PC capture, confirm whether it is a real issue or benign behavior, and give me concrete step-by-step troubleshooting advice.",
+    ])
+    return "\n".join(lines)
+
+
+def format_stream_for_llm(stream: StreamData, store: Optional[PacketStore] = None) -> str:
+    """Format a reassembled Follow Stream conversation as Markdown for LLM diagnosis."""
+    lines = [
+        f"# Network Stream Analysis Request — Stream #{stream.stream_id} ({stream.protocol})",
+        "",
+        "## Stream Summary",
+        f"- **Endpoints**: `{stream.client_endpoint}` <-> `{stream.server_endpoint}`",
+        f"- **Packets**: `{len(stream.packet_indices)}` | **Bytes**: `{stream.total_bytes:,}` (Client: `{stream.client_bytes:,}`, Server: `{stream.server_bytes:,}`) | **Duration**: `{stream.duration_s:.3f}s`",
+    ]
+    if stream.process_name:
+        lines.append(f"- **Windows Process**: `{stream.process_name}`")
+    if stream.summary:
+        lines.append(f"- **Summary**: {stream.summary}")
+
+    lines.extend(["", "## Reassembled Conversation Turns", "```text"])
+    char_budget = 12_000
+    used = 0
+    for seg in stream.segments:
+        arrow = ">>> CLIENT -> SERVER" if seg.direction == "client_to_server" else "<<< SERVER -> CLIENT"
+        hdr = f"\n[{arrow} | Frame #{seg.frame_number} | {len(seg.payload)} B]"
+        if seg.payload:
+            # Printable ratio check: use hex snippet if binary/encrypted
+            printable = sum(1 for b in seg.payload[:256] if 32 <= b <= 126 or b in (9, 10, 13))
+            if printable / max(1, min(len(seg.payload), 256)) >= 0.7:
+                body = seg.payload.decode("utf-8", errors="replace")[:2000]
+            else:
+                body = f"(Encrypted/Binary payload, first 64 bytes)\n{format_hex_dump(seg.payload, max_bytes=64)}"
+        else:
+            body = seg.summary
+        block = f"{hdr}\n{body}"
+        if used + len(block) > char_budget:
+            lines.append("\n... (remaining turns truncated for LLM context size)")
+            break
+        lines.append(block)
+        used += len(block)
+
+    lines.extend([
+        "```",
+        "",
+        "Please analyze this network stream, explain what the client and server are doing, highlight any errors/latency/security issues, and advise what to check or fix.",
+    ])
+    return "\n".join(lines)

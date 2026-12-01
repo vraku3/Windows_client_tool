@@ -104,6 +104,23 @@ def _capture_temp_dir() -> Path:
     return d
 
 
+def deduplicate_pktmon_packets(packets: list[RawPacket], window_s: float = 0.002) -> list[RawPacket]:
+    """Remove back-to-back identical frames logged by PktMon across multiple Windows stack layers."""
+    if len(packets) <= 1:
+        return packets
+    out: list[RawPacket] = []
+    for pkt in packets:
+        if (
+            out
+            and not pkt.drop_reason
+            and pkt.raw_bytes == out[-1].raw_bytes
+            and abs(pkt.timestamp - out[-1].timestamp) < window_s
+        ):
+            continue
+        out.append(pkt)
+    return out
+
+
 def _attribute_raw_packet(raw: bytes, link_type: int, mapper: Optional[ProcessMapper]) -> tuple[int, str]:
     """Resolve local Windows `(pid, process_name)` for an Ethernet or Raw-IP frame."""
     if mapper is None or not raw:
@@ -407,6 +424,8 @@ class PktMonBackend(CaptureBackend):
                 conv = self._run_pktmon(["etl2pcap", str(etl_path), "-o", str(pcapng_path)], timeout=60)
             if pcapng_path.is_file() and pcapng_path.stat().st_size > 0:
                 packets = list(read_capture_file(pcapng_path))
+                if not options.capture_drops_all_layers:
+                    packets = deduplicate_pktmon_packets(packets)
                 if options.max_packets > 0:
                     packets = packets[: options.max_packets]
                 if mapper is not None:

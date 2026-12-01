@@ -29,6 +29,7 @@ from modules.packet_analyzer.analysis.stats import (
     compute_endpoints,
     compute_flow_sequence,
     compute_io_buckets,
+    compute_process_stats,
     compute_protocol_hierarchy,
     compute_service_response_times,
 )
@@ -49,7 +50,9 @@ from modules.packet_analyzer.export.exporters import (
     export_pcap,
     export_pcapng,
     export_text,
+    format_finding_for_llm,
     format_packet_for_llm,
+    format_stream_for_llm,
 )
 from modules.packet_analyzer.filters.engine import CompiledFilter, compile_filter
 from modules.packet_analyzer.store.models import (
@@ -247,9 +250,13 @@ class PacketAnalyzerShell(QWidget):
 
         self.findings_tab.isolate_filter_requested.connect(self._apply_filter_and_show_packets)
         self.findings_tab.jump_to_frame_requested.connect(self._jump_to_frame)
+        self.findings_tab.copy_for_llm_requested.connect(self._copy_finding_for_llm)
 
         self.streams_tab.filter_stream_requested.connect(self._apply_filter_and_show_packets)
+        self.streams_tab.copy_stream_for_llm_requested.connect(self._copy_stream_for_llm)
         self.stats_tab.jump_to_time_requested.connect(self._jump_to_time_offset)
+        self.stats_tab.apply_filter_requested.connect(self._apply_filter_and_show_packets)
+        self.stats_tab.jump_to_frame_requested.connect(self._jump_to_frame)
 
         self.examples_tab.load_sample_requested.connect(self.load_sample_trace)
         self.examples_tab.try_filter_requested.connect(self._apply_filter_and_show_packets)
@@ -326,6 +333,7 @@ class PacketAnalyzerShell(QWidget):
             compute_endpoints(self.store),
             compute_service_response_times(self.store),
             compute_flow_sequence(self.store),
+            compute_process_stats(self.store),
         )
         self.packet_model.refresh_colors()
 
@@ -504,6 +512,20 @@ class PacketAnalyzerShell(QWidget):
         self._status_lbl.setText(
             f"Copied Frame #{store_idx + 1} (Summary + Protocol Tree + Findings + Hex/ASCII) to clipboard for LLM."
         )
+
+    def _copy_finding_for_llm(self, finding: ExpertFinding) -> None:
+        bundle = format_finding_for_llm(finding, self.store)
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        self._status_lbl.setText(f"Copied Finding '{finding.title}' to clipboard for LLM.")
+
+    def _copy_stream_for_llm(self, stream) -> None:
+        bundle = format_stream_for_llm(stream, self.store)
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        self._status_lbl.setText(f"Copied Stream #{stream.stream_id} ({stream.protocol}) to clipboard for LLM.")
 
     # ------------------------------------------------------------------
     # Sample Traces, Open, Export, Clear

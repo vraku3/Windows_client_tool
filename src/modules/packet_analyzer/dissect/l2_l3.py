@@ -317,6 +317,9 @@ def dissect_icmp(
 
     extra_desc = ""
     next_hop_mtu = 0
+    orig_summary = ""
+    orig_fields: list[ProtocolField] = []
+    orig_meta: dict[str, Any] = {}
     if not is_v6 and icmp_type == 3:
         extra_desc = ICMP_UNREACH_CODES.get(icmp_code, f"Code {icmp_code}")
         if icmp_code == 4 and end - offset >= 8:
@@ -327,7 +330,40 @@ def dissect_icmp(
         ident, seq = struct.unpack_from("!HH", raw, offset + 4)
         extra_desc = f"id=0x{ident:04x}, seq={seq}"
 
+    # Decode embedded original IPv4 + L4 ports inside ICMP Error (Type 3 or 11)
+    if not is_v6 and icmp_type in (3, 11) and end - offset >= 28:
+        emb = offset + 8
+        if (raw[emb] >> 4) == 4:
+            e_ihl = (raw[emb] & 0x0F) * 4
+            if e_ihl >= 20 and emb + e_ihl <= end:
+                e_proto = raw[emb + 9]
+                e_dst = socket.inet_ntoa(raw[emb + 16 : emb + 20])
+                e_pname = IP_PROTOS.get(e_proto, str(e_proto))
+                orig_meta["icmp.orig.proto"] = e_pname
+                orig_meta["icmp.orig.dst"] = e_dst
+                orig_fields.append(
+                    ProtocolField("icmp.orig.dst", "Original Destination IP", e_dst, e_dst, emb + 16, 4,
+                                  "Destination IP of the original packet that triggered this ICMP error.")
+                )
+                if e_proto in (6, 17) and emb + e_ihl + 4 <= end:
+                    e_sp, e_dp = struct.unpack_from("!HH", raw, emb + e_ihl)
+                    orig_meta["icmp.orig.srcport"] = e_sp
+                    orig_meta["icmp.orig.dstport"] = e_dp
+                    orig_summary = f"Original {e_pname} {e_sp}->{e_dp} to {e_dst}"
+                    orig_fields.append(
+                        ProtocolField("icmp.orig.srcport", "Original Source Port", str(e_sp), e_sp,
+                                      emb + e_ihl, 2, "Source port of the failed packet.")
+                    )
+                    orig_fields.append(
+                        ProtocolField("icmp.orig.dstport", "Original Destination Port", str(e_dp), e_dp,
+                                      emb + e_ihl + 2, 2, "Destination port that rejected or dropped the packet.")
+                    )
+                else:
+                    orig_summary = f"Original {e_pname} to {e_dst}"
+
     info = f"{type_label}" + (f" ({extra_desc})" if extra_desc else "")
+    if orig_summary:
+        info += f" [{orig_summary}]"
     fields = [
         ProtocolField("icmp.type", "Type", f"{icmp_type} ({type_label})", icmp_type, offset, 1,
                       "ICMP message type (8=Ping Request, 0=Ping Reply, 3=Destination Unreachable, 11=Time Exceeded)."),
@@ -341,6 +377,7 @@ def dissect_icmp(
             ProtocolField("icmp.mtu", "Next-Hop MTU", str(next_hop_mtu), next_hop_mtu, offset + 6, 2,
                           "Maximum packet size supported by the next network link.")
         )
+    fields.extend(orig_fields)
 
     proto_key = "icmpv6" if is_v6 else "icmp"
     layer = ProtocolLayer(
@@ -355,5 +392,6 @@ def dissect_icmp(
         "icmp.type": icmp_type,
         "icmp.code": icmp_code,
         "icmp.mtu": next_hop_mtu,
+        **orig_meta,
     }
     return layer, info, meta

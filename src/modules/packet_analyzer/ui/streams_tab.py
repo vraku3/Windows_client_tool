@@ -32,6 +32,7 @@ class StreamsTab(QWidget):
     """Stream reassembly viewer and Export HTTP Objects browser."""
 
     filter_stream_requested = pyqtSignal(str)
+    copy_stream_for_llm_requested = pyqtSignal(object)  # StreamData
 
     def __init__(self, palette: PacketPalette, parent=None) -> None:
         super().__init__(parent)
@@ -90,6 +91,13 @@ class StreamsTab(QWidget):
         self._find_stream.setAccessibleName("Find in Stream Input")
         self._find_stream.returnPressed.connect(self._on_find_in_stream)
         top_bar.addWidget(self._find_stream)
+
+        self._llm_btn = QPushButton("Copy for LLM")
+        self._llm_btn.setObjectName("compactBtn")
+        self._llm_btn.setEnabled(False)
+        self._llm_btn.setToolTip("Copy this reassembled conversation formatted as Markdown ready to paste into an LLM")
+        self._llm_btn.clicked.connect(self._on_copy_stream_llm)
+        top_bar.addWidget(self._llm_btn)
 
         self._save_btn = QPushButton("Save Stream...")
         self._save_btn.setObjectName("compactBtn")
@@ -195,6 +203,8 @@ class StreamsTab(QWidget):
         self._current_stream = None
         self._viewer.clear()
         self._iso_btn.setEnabled(False)
+        self._excl_btn.setEnabled(False)
+        self._llm_btn.setEnabled(False)
         self._save_btn.setEnabled(False)
         self._render_stream_list()
         self._render_objects()
@@ -252,6 +262,7 @@ class StreamsTab(QWidget):
         has_s = self._current_stream is not None
         self._iso_btn.setEnabled(has_s)
         self._excl_btn.setEnabled(has_s)
+        self._llm_btn.setEnabled(has_s)
         self._save_btn.setEnabled(has_s)
         self._render_selected_stream()
 
@@ -325,6 +336,10 @@ class StreamsTab(QWidget):
         )
         if path:
             export_stream_text(path, s)
+
+    def _on_copy_stream_llm(self) -> None:
+        if self._current_stream is not None:
+            self.copy_stream_for_llm_requested.emit(self._current_stream)
 
     def _on_save_object(self) -> None:
         row = self._obj_table.currentRow()

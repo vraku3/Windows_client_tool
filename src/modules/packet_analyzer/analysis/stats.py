@@ -78,6 +78,17 @@ class FlowStep:
     comment: str
 
 
+@dataclass(frozen=True, slots=True)
+class ProcessStatRow:
+    process_name: str
+    pids: str
+    packets: int
+    bytes: int
+    pct_bytes: float
+    streams: int
+    errors: int
+
+
 def compute_protocol_hierarchy(store: PacketStore) -> list[ProtocolStatRow]:
     n = len(store)
     if n == 0:
@@ -279,3 +290,42 @@ def compute_flow_sequence(store: PacketStore, limit: int = 200) -> list[FlowStep
             )
         )
     return out
+
+
+def compute_process_stats(store: PacketStore) -> list[ProcessStatRow]:
+    """Group traffic volume, connections, and errors by owning Windows process."""
+    n = len(store)
+    if n == 0:
+        return []
+    total_bytes = sum(store.lengths) or 1
+    pkts: dict[str, int] = defaultdict(int)
+    byts: dict[str, int] = defaultdict(int)
+    pids: dict[str, set[int]] = defaultdict(set)
+    streams: dict[str, set[int]] = defaultdict(set)
+    errs: dict[str, int] = defaultdict(int)
+
+    for i in range(n):
+        pname = store.process_names[i] or "(Unattributed / Offline)"
+        pkts[pname] += 1
+        byts[pname] += store.lengths[i]
+        if store.process_pids[i] >= 0:
+            pids[pname].add(store.process_pids[i])
+        if store.stream_ids[i] >= 0:
+            streams[pname].add(store.stream_ids[i])
+        if store.expert_masks[i] & EXPERT_MASK_ERROR:
+            errs[pname] += 1
+
+    rows = [
+        ProcessStatRow(
+            process_name=name,
+            pids=", ".join(str(p) for p in sorted(pids[name])) if pids[name] else "-",
+            packets=pkts[name],
+            bytes=byts[name],
+            pct_bytes=(byts[name] / total_bytes) * 100.0,
+            streams=len(streams[name]),
+            errors=errs[name],
+        )
+        for name in pkts
+    ]
+    rows.sort(key=lambda r: (-r.bytes, -r.packets, r.process_name))
+    return rows

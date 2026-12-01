@@ -9,6 +9,7 @@ from typing import Optional
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -48,6 +49,7 @@ from modules.packet_analyzer.export.exporters import (
     export_pcap,
     export_pcapng,
     export_text,
+    format_packet_for_llm,
 )
 from modules.packet_analyzer.filters.engine import CompiledFilter, compile_filter
 from modules.packet_analyzer.store.models import (
@@ -230,10 +232,12 @@ class PacketAnalyzerShell(QWidget):
         self.packet_list.toggle_ignore_requested.connect(self._toggle_ignore)
         self.packet_list.toggle_time_ref_requested.connect(self._toggle_time_ref)
         self.packet_list.edit_comment_requested.connect(self._edit_comment)
+        self.packet_list.copy_for_llm_requested.connect(self._copy_packet_for_llm)
 
         self.summary_banner.follow_stream_requested.connect(self._follow_stream)
         self.summary_banner.filter_conversation_requested.connect(self._apply_filter_and_show_packets)
         self.summary_banner.edit_comment_requested.connect(self._edit_comment)
+        self.summary_banner.copy_for_llm_requested.connect(self._copy_packet_for_llm)
 
         self.protocol_tree.byte_range_selected.connect(self.hex_view.set_highlight)
         self.protocol_tree.apply_filter_requested.connect(self._apply_filter_and_show_packets)
@@ -265,6 +269,7 @@ class PacketAnalyzerShell(QWidget):
         QShortcut(QKeySequence("Ctrl+G"), self, activated=self._go_to_packet_dialog)
         QShortcut(QKeySequence("F8"), self, activated=lambda: self._jump_error(1))
         QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self._jump_error(-1))
+        QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self._copy_current_for_llm)
 
     # ------------------------------------------------------------------
     # Drag-and-Drop PCAP / PCAPNG
@@ -483,6 +488,22 @@ class PacketAnalyzerShell(QWidget):
             if row >= 0:
                 self.packet_model.notify_row_changed(row)
             self._on_packet_selected(store_idx)
+
+    def _copy_current_for_llm(self) -> None:
+        idx = self.packet_list.current_store_index()
+        if idx >= 0:
+            self._copy_packet_for_llm(idx)
+
+    def _copy_packet_for_llm(self, store_idx: int) -> None:
+        if store_idx < 0 or store_idx >= len(self.store):
+            return
+        bundle = format_packet_for_llm(self.store, store_idx, findings=self._findings)
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(bundle)
+        self._status_lbl.setText(
+            f"Copied Frame #{store_idx + 1} (Summary + Protocol Tree + Findings + Hex/ASCII) to clipboard for LLM."
+        )
 
     # ------------------------------------------------------------------
     # Sample Traces, Open, Export, Clear

@@ -31,6 +31,7 @@ from modules.packet_analyzer.export.exporters import (
     export_pcapng,
     export_stream_text,
     export_text,
+    format_packet_for_llm,
 )
 from modules.packet_analyzer.filters.catalog import COMMON_TRACE_PRESETS, FILTER_FIELDS, SHORTCUT_MACROS
 from modules.packet_analyzer.filters.engine import compile_filter, validate_filter
@@ -206,3 +207,17 @@ def test_streams_http_objects_stats_and_exporters(tmp_path):
     assert len(parsed_json) == len(store)
     assert stream_p.stat().st_size > 0
     assert obj_p.stat().st_size == objs[0].size
+
+
+def test_format_packet_for_llm_includes_summary_layers_findings_and_hex():
+    store, findings = _load_sample("gaming_udp")
+    # Find the ICMP Destination Unreachable / MTU packet
+    icmp_idx = next(i for i in range(len(store)) if store.protocols[i] == "ICMP")
+    md = format_packet_for_llm(store, icmp_idx, findings=findings)
+    assert f"Frame #{icmp_idx + 1}" in md
+    assert "## Plain-English Interpretation" in md
+    assert "## Automated Findings Triggered on This Frame" in md
+    assert "## Decoded Protocol Layers & Fields" in md
+    assert "icmp.type" in md
+    assert "## Raw Packet Bytes (Hex + ASCII)" in md
+    assert "0000  " in md

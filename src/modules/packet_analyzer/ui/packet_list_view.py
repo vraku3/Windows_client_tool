@@ -31,6 +31,7 @@ class PacketListContainer(QWidget):
     toggle_ignore_requested = pyqtSignal(int)
     toggle_time_ref_requested = pyqtSignal(int)
     edit_comment_requested = pyqtSignal(int)
+    copy_for_llm_requested = pyqtSignal(int)
 
     def __init__(self, store: PacketStore, model: PacketTableModel, parent=None) -> None:
         super().__init__(parent)
@@ -241,7 +242,11 @@ class PacketListContainer(QWidget):
         act_comment = menu.addAction("Edit Packet Comment / Note...")
         act_comment.setToolTip("Add or edit a note saved with this packet in PCAPNG exports")
         act_copy = menu.addAction("Copy Summary Line")
-        act_copy.setToolTip("Copy this packet's summary text to the clipboard")
+        act_copy.setToolTip("Copy this packet's one-line summary text to the clipboard")
+        act_copy_llm = menu.addAction("Copy Full Packet for LLM / AI (Ctrl+Shift+C)")
+        act_copy_llm.setToolTip(
+            "Copy the full packet (summary, plain-English explanation, all protocol fields, findings, and Hex/ASCII dump) formatted for an LLM"
+        )
 
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if chosen is None:
@@ -264,6 +269,8 @@ class PacketListContainer(QWidget):
             self.toggle_time_ref_requested.emit(s_idx)
         elif chosen == act_comment:
             self.edit_comment_requested.emit(s_idx)
+        elif chosen == act_copy_llm:
+            self.copy_for_llm_requested.emit(s_idx)
         elif chosen == act_copy:
             cb = QApplication.clipboard()
             if cb is not None:

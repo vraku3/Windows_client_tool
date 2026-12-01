@@ -15,6 +15,7 @@ class PacketSummaryBanner(QFrame):
     follow_stream_requested = pyqtSignal(int)
     filter_conversation_requested = pyqtSignal(str)
     edit_comment_requested = pyqtSignal(int)
+    copy_for_llm_requested = pyqtSignal(int)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -60,9 +61,18 @@ class PacketSummaryBanner(QFrame):
         self._comment_btn.setToolTip("Attach a comment/note to this packet (saved in PCAPNG export)")
         self._comment_btn.clicked.connect(self._on_comment)
 
+        self._llm_btn = QPushButton("Copy for LLM")
+        self._llm_btn.setObjectName("compactBtn")
+        self._llm_btn.setEnabled(False)
+        self._llm_btn.setToolTip(
+            "Copy this entire packet (plain-English summary, all protocol fields & descriptions, findings, and Hex/ASCII dump) to paste into an AI/LLM (Ctrl+Shift+C)"
+        )
+        self._llm_btn.clicked.connect(self._on_copy_llm)
+
         btn_col.addWidget(self._follow_btn)
         btn_col.addWidget(self._conv_btn)
         btn_col.addWidget(self._comment_btn)
+        btn_col.addWidget(self._llm_btn)
         outer.addLayout(btn_col)
 
     def set_packet(self, pkt: PacketRecord | None, resolver: NameResolver | None = None) -> None:
@@ -75,6 +85,7 @@ class PacketSummaryBanner(QFrame):
             self._follow_btn.setEnabled(False)
             self._conv_btn.setEnabled(False)
             self._comment_btn.setEnabled(False)
+            self._llm_btn.setEnabled(False)
             return
 
         headline, detail = explain_packet(pkt, resolver=resolver)
@@ -85,6 +96,7 @@ class PacketSummaryBanner(QFrame):
         self._follow_btn.setEnabled(pkt.stream_id >= 0)
         self._conv_btn.setEnabled(bool(pkt.src and pkt.dst))
         self._comment_btn.setEnabled(True)
+        self._llm_btn.setEnabled(True)
         self._comment_btn.setText("Edit Note" if pkt.comment else "Add Note")
 
     def _on_follow(self) -> None:
@@ -104,3 +116,7 @@ class PacketSummaryBanner(QFrame):
     def _on_comment(self) -> None:
         if self._current_pkt is not None:
             self.edit_comment_requested.emit(self._current_pkt.index)
+
+    def _on_copy_llm(self) -> None:
+        if self._current_pkt is not None:
+            self.copy_for_llm_requested.emit(self._current_pkt.index)

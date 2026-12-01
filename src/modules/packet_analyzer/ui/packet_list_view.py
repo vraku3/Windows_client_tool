@@ -5,6 +5,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -73,6 +74,10 @@ class PacketListContainer(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(cb)
             nav.addWidget(b)
+        self._autoscroll_chk = QCheckBox("Auto-Scroll")
+        self._autoscroll_chk.setChecked(True)
+        self._autoscroll_chk.setToolTip("Automatically scroll to newest packets during live capture (uncheck to freeze view)")
+        nav.addWidget(self._autoscroll_chk)
         nav.addStretch(1)
         layout.addLayout(nav)
 
@@ -168,6 +173,9 @@ class PacketListContainer(QWidget):
         self._find_bar.setVisible(True)
         self._find_input.setFocus()
         self._find_input.selectAll()
+
+    def auto_scroll_enabled(self) -> bool:
+        return self._autoscroll_chk.isChecked()
 
     def _jump_first(self) -> None:
         if self._model.rowCount() > 0:

@@ -375,3 +375,20 @@ def test_wave2_dissectors_security_detectors_and_cli_repro_tools(tmp_path):
     out_dir = tmp_path / "http_objs"
     assert export_all_http_objects(out_dir, objs) == len(objs)
     assert len(list(out_dir.iterdir())) == len(objs)
+
+
+def test_wave3_resolved_addresses_and_mutable_color_rules():
+    from modules.packet_analyzer.analysis.stats import compute_resolved_addresses
+
+    store, _ = _load_sample("all_in_one")
+    resolved = compute_resolved_addresses(store)
+    assert any(r.resolved_name == "ASUS" for r in resolved)
+    assert any("Cloudflare" in r.resolved_name or "steampowered" in r.resolved_name for r in resolved)
+
+    # Disabling rule 0 (Bad TCP / Errors) changes color assignments cleanly
+    had_rule0 = sum(1 for cid in store.color_rule_ids if cid == 0)
+    assert had_rule0 > 0
+    store.recompute_colors({0})
+    assert all(cid != 0 for cid in store.color_rule_ids)
+    store.recompute_colors(set())
+    assert sum(1 for cid in store.color_rule_ids if cid == 0) == had_rule0

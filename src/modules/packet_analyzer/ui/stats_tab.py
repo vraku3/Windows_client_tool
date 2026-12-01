@@ -1,10 +1,18 @@
 """Statistics Tab: Theme-aware QPainter IO Graph, Protocol Hierarchy, Conversations, Endpoints, SRT, Flow."""
 from __future__ import annotations
 
+import csv
+
 from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
     QHeaderView,
+    QLabel,
+    QMenu,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -20,6 +28,7 @@ from modules.packet_analyzer.analysis.stats import (
     PacketSizeBucket,
     ProcessStatRow,
     ProtocolStatRow,
+    ResolvedAddressRow,
     ServiceResponseRow,
 )
 from modules.packet_analyzer.ui.palette import PacketPalette
@@ -34,6 +43,7 @@ class IoGraphWidget(QWidget):
         super().__init__(parent)
         self._palette = palette
         self._buckets: list[IoBucket] = []
+        self._metric: str = "packets"  # "packets" | "kb" | "errors"
         self._plot_rect = QRectF()
         self.setMinimumHeight(200)
         self.setAccessibleName("Traffic IO Graph")
@@ -46,6 +56,10 @@ class IoGraphWidget(QWidget):
 
     def set_buckets(self, buckets: list[IoBucket]) -> None:
         self._buckets = buckets
+        self.update()
+
+    def set_metric(self, metric: str) -> None:
+        self._metric = metric
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -76,11 +90,22 @@ class IoGraphWidget(QWidget):
         if plot.width() < 20 or plot.height() < 20:
             return
 
-        max_p = max((b.packets for b in self._buckets), default=1) or 1
+        if self._metric == "kb":
+            vals = [b.bytes / 1024.0 for b in self._buckets]
+            max_v = max(vals, default=1.0) or 1.0
+            legend_txt = f"IO Graph — Volume (Peak: {max_v:.1f} KB/bucket)   ■ Kilobytes"
+        elif self._metric == "errors":
+            vals = [float(b.errors + b.retransmissions) for b in self._buckets]
+            max_v = max(vals, default=1.0) or 1.0
+            legend_txt = f"IO Graph — Errors & Retransmissions (Peak: {int(max_v)}/bucket)   ■ Errors   ■ Retransmissions"
+        else:
+            vals = [float(b.packets) for b in self._buckets]
+            max_v = max(vals, default=1.0) or 1.0
+            legend_txt = f"IO Graph — Packets (Peak: {int(max_v)} packets/bucket)   ■ Packets   ■ Errors   ■ Retransmissions"
 
         # Legend
         p.setPen(text_c)
-        p.drawText(pad_l, 18, f"IO Graph (Peak: {max_p} packets/bucket)   ■ Packets   ■ Errors   ■ Retransmissions")
+        p.drawText(pad_l, 18, legend_txt)
 
         # Horizontal grid lines
         p.setPen(QPen(outline, 1, Qt.PenStyle.DotLine))
@@ -88,21 +113,33 @@ class IoGraphWidget(QWidget):
             y = plot.bottom() - (plot.height() * step / 3.0)
             p.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
             p.setPen(muted)
-            p.drawText(6, int(y) + 4, str(int(max_p * step / 3.0)))
+            tick = max_v * step / 3.0
+            p.drawText(4, int(y) + 4, f"{tick:.1f}" if self._metric == "kb" else str(int(tick)))
             p.setPen(QPen(outline, 1, Qt.PenStyle.DotLine))
 
         n = len(self._buckets)
         bar_w = max(4.0, (plot.width() / n) - 3.0)
         for i, b in enumerate(self._buckets):
             x = plot.left() + (i * plot.width() / n) + 1.5
-            h = (b.packets / max_p) * plot.height()
-            p.fillRect(QRectF(x, plot.bottom() - h, bar_w, h), c_pkts)
-            if b.retransmissions > 0:
-                rh = (b.retransmissions / max_p) * plot.height()
-                p.fillRect(QRectF(x, plot.bottom() - rh, bar_w, max(3.0, rh)), c_warn)
-            if b.errors > 0:
-                eh = (b.errors / max_p) * plot.height()
-                p.fillRect(QRectF(x, plot.bottom() - eh, bar_w, max(3.0, eh)), c_err)
+            if self._metric == "kb":
+                h = ((b.bytes / 1024.0) / max_v) * plot.height()
+                p.fillRect(QRectF(x, plot.bottom() - h, bar_w, h), c_pkts)
+            elif self._metric == "errors":
+                if b.retransmissions > 0:
+                    rh = (b.retransmissions / max_v) * plot.height()
+                    p.fillRect(QRectF(x, plot.bottom() - rh, bar_w, max(3.0, rh)), c_warn)
+                if b.errors > 0:
+                    eh = (b.errors / max_v) * plot.height()
+                    p.fillRect(QRectF(x, plot.bottom() - eh, bar_w, max(3.0, eh)), c_err)
+            else:
+                h = (b.packets / max_v) * plot.height()
+                p.fillRect(QRectF(x, plot.bottom() - h, bar_w, h), c_pkts)
+                if b.retransmissions > 0:
+                    rh = (b.retransmissions / max_v) * plot.height()
+                    p.fillRect(QRectF(x, plot.bottom() - rh, bar_w, max(3.0, rh)), c_warn)
+                if b.errors > 0:
+                    eh = (b.errors / max_v) * plot.height()
+                    p.fillRect(QRectF(x, plot.bottom() - eh, bar_w, max(3.0, eh)), c_err)
 
         # X-axis start/end labels
         p.setPen(muted)
@@ -120,6 +157,45 @@ class IoGraphWidget(QWidget):
         super().mousePressEvent(event)
 
 
+def _attach_table_export_menu(tbl: QTableWidget) -> None:
+    tbl.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+    def _on_menu(pos) -> None:
+        menu = QMenu(tbl)
+        act_md = menu.addAction("Copy Table as Markdown")
+        act_md.setToolTip("Copy this statistics table as Markdown (ready to paste into an LLM or report)")
+        act_csv = menu.addAction("Export Table as CSV...")
+        act_csv.setToolTip("Save this statistics table as a CSV spreadsheet")
+        chosen = menu.exec(tbl.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        cols = tbl.columnCount()
+        headers = [tbl.horizontalHeaderItem(c).text() if tbl.horizontalHeaderItem(c) else "" for c in range(cols)]
+        rows = [
+            [tbl.item(r, c).text() if tbl.item(r, c) else "" for c in range(cols)]
+            for r in range(tbl.rowCount())
+        ]
+        if chosen == act_md:
+            lines = [
+                "| " + " | ".join(headers) + " |",
+                "| " + " | ".join("---" for _ in headers) + " |",
+            ]
+            for row in rows:
+                lines.append("| " + " | ".join(cell.replace("|", "/") for cell in row) + " |")
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText("\n".join(lines))
+        elif chosen == act_csv:
+            path, _ = QFileDialog.getSaveFileName(tbl, "Export Statistics Table", "stats.csv", "CSV Files (*.csv)")
+            if path:
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    w = csv.writer(f)
+                    w.writerow(headers)
+                    w.writerows(rows)
+
+    tbl.customContextMenuRequested.connect(_on_menu)
+
+
 def _make_table(headers: list[tuple[str, str]], acc_name: str, tip: str) -> QTableWidget:
     tbl = QTableWidget(0, len(headers))
     tbl.setCornerButtonEnabled(False)
@@ -135,7 +211,8 @@ def _make_table(headers: list[tuple[str, str]], acc_name: str, tip: str) -> QTab
     tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     tbl.setAlternatingRowColors(True)
     tbl.setAccessibleName(acc_name)
-    tbl.setToolTip(tip)
+    tbl.setToolTip(tip + " (Right-click to Copy as Markdown or Export CSV)")
+    _attach_table_export_menu(tbl)
     return tbl
 
 
@@ -153,8 +230,23 @@ class StatisticsTab(QWidget):
         root.setContentsMargins(6, 6, 6, 6)
         root.setSpacing(6)
 
+        io_bar = QHBoxLayout()
+        io_bar.addWidget(QLabel("IO Graph Metric:"))
+        self._io_metric_combo = QComboBox()
+        self._io_metric_combo.addItem("Packets / Bucket", "packets")
+        self._io_metric_combo.addItem("Volume (KB) / Bucket", "kb")
+        self._io_metric_combo.addItem("Errors & Retransmissions Only", "errors")
+        self._io_metric_combo.setToolTip("Switch the IO Graph Y-axis between Packet Count, Kilobytes, and Errors/Retransmissions")
+        self._io_metric_combo.setAccessibleName("IO Graph Metric Selector")
+        io_bar.addWidget(self._io_metric_combo)
+        io_bar.addStretch(1)
+        root.addLayout(io_bar)
+
         self._io_graph = IoGraphWidget(palette, self)
         self._io_graph.bucket_clicked.connect(self.jump_to_time_requested.emit)
+        self._io_metric_combo.currentIndexChanged.connect(
+            lambda _i: self._io_graph.set_metric(str(self._io_metric_combo.currentData()))
+        )
         root.addWidget(self._io_graph)
 
         self._tabs = QTabWidget()
@@ -251,12 +343,24 @@ class StatisticsTab(QWidget):
             "Wireshark-style Packet Lengths distribution (spot small ACK floods vs full-MTU bulk transfers)",
         )
 
+        self._resolved_tbl = _make_table(
+            [
+                ("Address", "IPv4/IPv6 or MAC hardware address (double-click to filter)"),
+                ("Type", "IP/Host or MAC/Hardware"),
+                ("Resolved Name / Vendor", "Passively learned hostname, CDN owner, or MAC OUI vendor"),
+                ("Source", "How this name was resolved (zero extra network traffic)"),
+            ],
+            "Resolved Addresses Table",
+            "All passively resolved hostnames, Cloud/CDN owners, and MAC vendors seen in this capture",
+        )
+
         # Wire double-click -> instant filter / jump in Packets tab
         self._proto_tbl.cellDoubleClicked.connect(self._on_proto_dblclick)
         self._conv_tbl.cellDoubleClicked.connect(self._on_conv_dblclick)
         self._ep_tbl.cellDoubleClicked.connect(self._on_ep_dblclick)
         self._proc_tbl.cellDoubleClicked.connect(self._on_proc_dblclick)
         self._flow_tbl.cellDoubleClicked.connect(self._on_flow_dblclick)
+        self._resolved_tbl.cellDoubleClicked.connect(self._on_resolved_dblclick)
 
         for widget, label, tip in (
             (self._proto_tbl, "Protocol Hierarchy", "Percentage of packets and bytes per protocol (double-click to filter)"),
@@ -265,6 +369,7 @@ class StatisticsTab(QWidget):
             (self._proc_tbl, "By Process", "Windows apps ranked by network usage and errors (double-click to filter)"),
             (self._size_tbl, "Packet Lengths", "Packet size distribution across standard MTU buckets"),
             (self._srt_tbl, "Service Response Time", "DNS, HTTP, and SMB2 min/avg/p95/max latency in ms"),
+            (self._resolved_tbl, "Resolved Addresses", "All passively learned IP hostnames, CDN owners, and MAC OUI vendors"),
             (self._flow_tbl, "Flow Sequence", "Step-by-step packet sequence diagram (double-click to jump to frame)"),
         ):
             idx = self._tabs.addTab(widget, label)
@@ -308,6 +413,16 @@ class StatisticsTab(QWidget):
             if txt.isdigit():
                 self.jump_to_frame_requested.emit(int(txt))
 
+    def _on_resolved_dblclick(self, row: int, _col: int) -> None:
+        it = self._resolved_tbl.item(row, 0)
+        kind_it = self._resolved_tbl.item(row, 1)
+        if it is not None and it.text().strip():
+            addr = it.text().strip()
+            if kind_it is not None and "MAC" in kind_it.text():
+                self.apply_filter_requested.emit(f'eth.addr == "{addr}"')
+            else:
+                self.apply_filter_requested.emit(f"host == {addr}")
+
     def set_stats(
         self,
         buckets: list[IoBucket],
@@ -318,6 +433,7 @@ class StatisticsTab(QWidget):
         flow: list[FlowStep],
         processes: list[ProcessStatRow] | None = None,
         sizes: list[PacketSizeBucket] | None = None,
+        resolved: list[ResolvedAddressRow] | None = None,
     ) -> None:
         self._conv_rows = conversations
         self._io_graph.set_buckets(buckets)
@@ -373,3 +489,10 @@ class StatisticsTab(QWidget):
             vals = (sz.label, str(sz.packets), f"{sz.pct_packets:.1f}%", str(sz.min_len), f"{sz.avg_len:.1f}", str(sz.max_len))
             for c, v in enumerate(vals):
                 self._size_tbl.setItem(r, c, QTableWidgetItem(v))
+
+        res_list = resolved or []
+        self._resolved_tbl.setRowCount(len(res_list))
+        for r, ra in enumerate(res_list):
+            vals = (ra.address, ra.kind, ra.resolved_name, ra.source)
+            for c, v in enumerate(vals):
+                self._resolved_tbl.setItem(r, c, QTableWidgetItem(v))

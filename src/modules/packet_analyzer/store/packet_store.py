@@ -66,6 +66,7 @@ class PacketStore:
         self.marked: set[int] = set()
         self.ignored: set[int] = set()
         self.time_ref_idx: Optional[int] = None
+        self.disabled_color_rules: set[int] = set()
         self.comments: dict[int, str] = {}
         self.drop_reasons: dict[int, str] = {}
 
@@ -147,6 +148,7 @@ class PacketStore:
                     expert_mask,
                     item.app_meta,
                     item.dst,
+                    disabled_rules=self.disabled_color_rules,
                 )
 
                 self.timestamps.append(ts)
@@ -192,6 +194,21 @@ class PacketStore:
                     new_mask,
                     self.app_meta[idx],
                     self.dsts[idx],
+                    disabled_rules=self.disabled_color_rules,
+                )
+
+    def recompute_colors(self, disabled_rules: set[int]) -> None:
+        with self._lock:
+            self.disabled_color_rules = set(disabled_rules)
+            for i in range(len(self.timestamps)):
+                self.color_rule_ids[i] = match_color_rule(
+                    self.protocols[i],
+                    self.protocols_stacks[i],
+                    self.tcp_flags[i],
+                    self.expert_masks[i],
+                    self.app_meta[i],
+                    self.dsts[i],
+                    disabled_rules=self.disabled_color_rules,
                 )
 
     def set_app_meta_value(self, idx: int, key: str, value: Any) -> None:

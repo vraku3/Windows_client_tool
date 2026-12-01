@@ -1,6 +1,9 @@
 """Smart Display Filter Bar with live validation, rich autocomplete popup, presets, and quick chips."""
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 import re
 from typing import Optional
 
@@ -9,6 +12,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -130,6 +134,7 @@ class SmartFilterBar(QWidget):
         super().__init__(parent)
         self._store = store
         self._history: list[str] = []
+        self._saved_filters: dict[str, str] = self._load_saved_filters()
         self._popup = _AutocompletePopup(self)
         self._popup.item_chosen.connect(self._insert_completion)
         self._validate_timer = QTimer(self)
@@ -207,6 +212,21 @@ class SmartFilterBar(QWidget):
         self._rebuild_history_menu()
         top.addWidget(self._history_btn)
 
+        self._save_flt_btn = QPushButton("Save ★")
+        self._save_flt_btn.setObjectName("compactBtn")
+        self._save_flt_btn.setToolTip("Save the current display filter as a named bookmark for future sessions")
+        self._save_flt_btn.clicked.connect(self._on_save_filter)
+        top.addWidget(self._save_flt_btn)
+
+        self._saved_btn = QToolButton()
+        self._saved_btn.setText("Saved ★ ▾")
+        self._saved_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._saved_btn.setToolTip("Apply or delete your saved custom display filter bookmarks")
+        self._saved_menu = QMenu(self._saved_btn)
+        self._saved_btn.setMenu(self._saved_menu)
+        self._rebuild_saved_menu()
+        top.addWidget(self._saved_btn)
+
         self._match_pill = QLabel("0 / 0 packets")
         self._match_pill.setObjectName("paMatchPill")
         self._match_pill.setToolTip("Number of packets matching the current display filter out of total captured packets")
@@ -270,6 +290,67 @@ class SmartFilterBar(QWidget):
             act = self._history_menu.addAction(expr)
             act.setToolTip(f"Re-apply filter: {expr}")
             act.triggered.connect(lambda _c=False, e=expr: self.set_and_apply(e))
+
+    @staticmethod
+    def _saved_filters_path() -> Path:
+        base = Path(os.environ.get("APPDATA", os.path.expanduser("~"))) / "WindowsTweaker"
+        base.mkdir(parents=True, exist_ok=True)
+        return base / "packet_filters.json"
+
+    def _load_saved_filters(self) -> dict[str, str]:
+        try:
+            p = self._saved_filters_path()
+            if p.is_file():
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {str(k): str(v) for k, v in data.items()}
+        except Exception:
+            pass
+        return {}
+
+    def _persist_saved_filters(self) -> None:
+        try:
+            self._saved_filters_path().write_text(
+                json.dumps(self._saved_filters, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            pass
+
+    def _on_save_filter(self) -> None:
+        expr = self._input.text().strip()
+        if not expr:
+            return
+        name, ok = QInputDialog.getText(
+            self, "Save Filter Bookmark", f"Name for filter '{expr}':"
+        )
+        if ok and name.strip():
+            self._saved_filters[name.strip()] = expr
+            self._persist_saved_filters()
+            self._rebuild_saved_menu()
+
+    def _delete_saved_filter(self, name: str) -> None:
+        if name in self._saved_filters:
+            del self._saved_filters[name]
+            self._persist_saved_filters()
+            self._rebuild_saved_menu()
+
+    def _rebuild_saved_menu(self) -> None:
+        self._saved_menu.clear()
+        if not self._saved_filters:
+            empty = self._saved_menu.addAction("(No saved filters — click Save ★)")
+            empty.setEnabled(False)
+            empty.setToolTip("Type any filter and click Save ★ to bookmark it permanently")
+            return
+        for name, expr in sorted(self._saved_filters.items()):
+            act = self._saved_menu.addAction(f"{name}  —  {expr}")
+            act.setToolTip(f"Apply saved filter '{name}': {expr}")
+            act.triggered.connect(lambda _c=False, e=expr: self.set_and_apply(e))
+        self._saved_menu.addSeparator()
+        del_menu = self._saved_menu.addMenu("Delete Saved Filter")
+        for name in sorted(self._saved_filters.keys()):
+            dact = del_menu.addAction(f"Delete '{name}'")
+            dact.setToolTip(f"Remove saved filter '{name}'")
+            dact.triggered.connect(lambda _c=False, n=name: self._delete_saved_filter(n))
 
     def set_and_apply(self, expr: str) -> None:
         self._popup.hide()

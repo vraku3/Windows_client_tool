@@ -32,6 +32,7 @@ from modules.packet_analyzer.analysis.stats import (
     compute_packet_size_distribution,
     compute_process_stats,
     compute_protocol_hierarchy,
+    compute_resolved_addresses,
     compute_service_response_times,
 )
 from modules.packet_analyzer.analysis.streams import build_streams, extract_http_objects
@@ -237,6 +238,7 @@ class PacketAnalyzerShell(QWidget):
         self.toolbar.clear_requested.connect(self.clear_all)
         self.toolbar.time_mode_changed.connect(self.packet_model.set_time_mode)
         self.toolbar.resolve_names_toggled.connect(self.packet_model.set_resolve_names)
+        self.toolbar.color_rules_changed.connect(self._on_color_rules_changed)
 
         self.filter_bar.filter_applied.connect(self.apply_filter)
 
@@ -294,6 +296,8 @@ class PacketAnalyzerShell(QWidget):
         QShortcut(QKeySequence("F8"), self, activated=lambda: self._jump_error(1))
         QShortcut(QKeySequence("Shift+F8"), self, activated=lambda: self._jump_error(-1))
         QShortcut(QKeySequence("Ctrl+Shift+C"), self, activated=self._copy_current_for_llm)
+        QShortcut(QKeySequence("Ctrl+Shift+N"), self, activated=lambda: self._jump_marked(1))
+        QShortcut(QKeySequence("Ctrl+Shift+P"), self, activated=lambda: self._jump_marked(-1))
         QShortcut(QKeySequence("F1"), self, activated=self._show_shortcuts_dialog)
 
     # ------------------------------------------------------------------
@@ -366,6 +370,7 @@ class PacketAnalyzerShell(QWidget):
             compute_flow_sequence(self.store),
             compute_process_stats(self.store),
             compute_packet_size_distribution(self.store),
+            compute_resolved_addresses(self.store),
         )
         self.packet_model.refresh_colors()
 
@@ -438,6 +443,25 @@ class PacketAnalyzerShell(QWidget):
                 self._status_lbl.setText(f"Jumped to finding on Frame #{s_idx + 1}")
                 return
         self._status_lbl.setText("No error or warning packets in current view.")
+
+    def _jump_marked(self, direction: int) -> None:
+        rows = self.packet_model.rowCount()
+        if rows == 0 or not self.store.marked:
+            self._status_lbl.setText("No marked packets (press Ctrl+M to mark any packet).")
+            return
+        cur = self.packet_list.table.currentIndex().row() if self.packet_list.table.currentIndex().isValid() else -1
+        for step in range(1, rows + 1):
+            r = (cur + direction * step) % rows
+            s_idx = self.packet_model.store_index_for_row(r)
+            if s_idx in self.store.marked:
+                self.packet_list.table.selectRow(r)
+                self._status_lbl.setText(f"Jumped to marked Frame #{s_idx + 1}")
+                return
+
+    def _on_color_rules_changed(self, disabled: set[int]) -> None:
+        self.store.recompute_colors(disabled)
+        self.packet_model.refresh_colors()
+        self._status_lbl.setText(f"Updated color rules ({14 - len(disabled)}/14 active).")
 
     def _enrich_current_with_tshark(self) -> None:
         s_idx = self.packet_list.current_store_index()
@@ -819,6 +843,8 @@ class PacketAnalyzerShell(QWidget):
         else:
             matched = [i for i in range(start, end) if cf.matches(self.store, i)]
             self.packet_model.append_visible_indices(matched)
+        if self.packet_list.auto_scroll_enabled():
+            self.packet_list.table.scrollToBottom()
         self.filter_bar.set_match_counts(self.packet_model.rowCount(), len(self.store))
 
     def _on_live_capture_ended(self, message: str) -> None:

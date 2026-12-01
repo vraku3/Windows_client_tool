@@ -76,6 +76,15 @@ class StreamsTab(QWidget):
         self._mode_combo.currentIndexChanged.connect(self._render_selected_stream)
         top_bar.addWidget(self._mode_combo)
 
+        self._dir_combo = QComboBox()
+        self._dir_combo.addItem("Dir: Both", "both")
+        self._dir_combo.addItem("Dir: Client -> Server", "client_to_server")
+        self._dir_combo.addItem("Dir: Server -> Client", "server_to_client")
+        self._dir_combo.setToolTip("Show entire conversation or isolate Client-only / Server-only payloads")
+        self._dir_combo.setAccessibleName("Stream Direction Filter")
+        self._dir_combo.currentIndexChanged.connect(self._render_selected_stream)
+        top_bar.addWidget(self._dir_combo)
+
         self._iso_btn = QPushButton("Filter in Packets")
         self._iso_btn.setObjectName("compactBtn")
         self._iso_btn.setEnabled(False)
@@ -298,7 +307,10 @@ class StreamsTab(QWidget):
             f"Server-&gt;Client: {s.server_bytes:,} B  |  Duration: {s.duration_s:.3f}s</span><br>",
             f"<span style='color:{c_muted};'>{'=' * 78}</span><br>",
         ]
+        dir_filter = str(self._dir_combo.currentData())
         for seg in s.segments:
+            if dir_filter != "both" and seg.direction != dir_filter:
+                continue
             is_cli = seg.direction == "client_to_server"
             color = c_client if is_cli else c_server
             tag = "&gt;&gt;&gt; CLIENT -&gt; SERVER" if is_cli else "&lt;&lt;&lt; SERVER -&gt; CLIENT"

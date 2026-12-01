@@ -195,58 +195,69 @@ def match_color_rule(
     expert_mask: int,
     app_meta: dict | None,
     dst: str,
+    disabled_rules: set[int] | None = None,
 ) -> int:
     """Fast O(1) priority matcher returning index into DEFAULT_COLOR_RULES (or -1)."""
+    dis = disabled_rules or ()
+
+    def _ok(rule_idx: int) -> bool:
+        return rule_idx not in dis
+
     # 0: Bad TCP / Critical Errors
-    if expert_mask & (
-        EXPERT_MASK_ERROR
-        | EXPERT_MASK_RETRANS
-        | EXPERT_MASK_ZERO_WINDOW
-        | EXPERT_MASK_PKTMON_DROP
+    if _ok(0) and (
+        expert_mask
+        & (
+            EXPERT_MASK_ERROR
+            | EXPERT_MASK_RETRANS
+            | EXPERT_MASK_ZERO_WINDOW
+            | EXPERT_MASK_PKTMON_DROP
+        )
     ):
         return 0
     # 1: TCP Reset
-    if tcp_flags & TCP_RST:
+    if _ok(1) and (tcp_flags & TCP_RST):
         return 1
     # 2: ICMP Errors
     proto_upper = protocol.upper()
-    if proto_upper in ("ICMP", "ICMPV6") and app_meta:
+    if _ok(2) and proto_upper in ("ICMP", "ICMPV6") and app_meta:
         icmp_type = app_meta.get("icmp.type")
         if icmp_type in _ICMP_ERROR_TYPES:
             return 2
     # 3: TCP Warnings (Dup ACK / Out of Order)
-    if expert_mask & (EXPERT_MASK_DUP_ACK | EXPERT_MASK_OUT_OF_ORDER):
+    if _ok(3) and (expert_mask & (EXPERT_MASK_DUP_ACK | EXPERT_MASK_OUT_OF_ORDER)):
         return 3
     # 4: TCP Handshake / Close
-    if tcp_flags & (TCP_SYN | TCP_FIN):
+    if _ok(4) and (tcp_flags & (TCP_SYN | TCP_FIN)):
         return 4
     # 5: TLS / HTTPS
-    if proto_upper in ("TLS", "SSL", "HTTPS") or "tls" in protocols_stack:
+    if _ok(5) and (proto_upper in ("TLS", "SSL", "HTTPS") or "tls" in protocols_stack):
         return 5
     # 6: HTTP
-    if proto_upper == "HTTP" or "http" in protocols_stack:
+    if _ok(6) and (proto_upper == "HTTP" or "http" in protocols_stack):
         return 6
     # 7: DNS / mDNS / LLMNR
-    if proto_upper in ("DNS", "MDNS", "LLMNR", "NBNS"):
+    if _ok(7) and proto_upper in ("DNS", "MDNS", "LLMNR", "NBNS"):
         return 7
     # 8: SMB
-    if proto_upper in ("SMB", "SMB2", "SMB3") or "smb" in protocols_stack:
+    if _ok(8) and (proto_upper in ("SMB", "SMB2", "SMB3") or "smb" in protocols_stack):
         return 8
     # 9: DHCP & ARP
-    if proto_upper in ("DHCP", "ARP", "RARP", "DHCPV6"):
+    if _ok(9) and proto_upper in ("DHCP", "ARP", "RARP", "DHCPV6"):
         return 9
     # 12: Broadcast / Multicast check before generic UDP/TCP for chatter like SSDP
-    if proto_upper == "SSDP" or dst in ("255.255.255.255", "ff:ff:ff:ff:ff:ff") or dst.startswith(
-        ("224.", "239.", "ff02::")
+    if _ok(12) and (
+        proto_upper == "SSDP"
+        or dst in ("255.255.255.255", "ff:ff:ff:ff:ff:ff")
+        or dst.startswith(("224.", "239.", "ff02::"))
     ):
         return 12
     # 10: QUIC / Gaming / UDP
-    if proto_upper in ("QUIC", "UDP", "STUN", "NTP", "RTP") or "udp" in protocols_stack:
+    if _ok(10) and (proto_upper in ("QUIC", "UDP", "STUN", "NTP", "RTP", "WIREGUARD") or "udp" in protocols_stack):
         return 10
     # 11: ICMP Ping
-    if proto_upper in ("ICMP", "ICMPV6"):
+    if _ok(11) and proto_upper in ("ICMP", "ICMPV6"):
         return 11
     # 13: Default TCP
-    if proto_upper in ("TCP", "RDP") or "tcp" in protocols_stack:
+    if _ok(13) and (proto_upper in ("TCP", "RDP") or "tcp" in protocols_stack):
         return 13
     return -1

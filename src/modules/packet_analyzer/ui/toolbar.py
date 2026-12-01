@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -35,56 +35,71 @@ from modules.packet_analyzer.ui.palette import PacketPalette
 
 
 class ColorLegendDialog(QDialog):
-    """Modal legend showing all 14 priority-ordered packet color rules."""
+    """Interactive Coloring Rules Manager & Legend for all 14 priority color rules."""
 
-    def __init__(self, palette: PacketPalette, parent=None) -> None:
+    def __init__(self, palette: PacketPalette, disabled_rules: set[int] | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Packet Color Coding Legend")
-        self.resize(720, 440)
+        self.setWindowTitle("Packet Coloring Rules & Legend")
+        self.resize(760, 460)
+        self._disabled: set[int] = set(disabled_rules or ())
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "Packets are colored top-to-bottom (first matching rule wins) so critical errors, "
-            "packet loss, resets, and protocols stand out immediately."
+            "Packets are colored top-to-bottom (first enabled matching rule wins). "
+            "Uncheck any rule below to disable its row tinting immediately."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        table = QTableWidget(len(DEFAULT_COLOR_RULES), 3, self)
-        table.setHorizontalHeaderLabels(["Rule Name", "Matching Filter", "What It Means"])
+        self._table = QTableWidget(len(DEFAULT_COLOR_RULES), 3, self)
+        self._table.setCornerButtonEnabled(False)
+        self._table.setHorizontalHeaderLabels(["Enabled / Rule Name", "Matching Filter", "What It Means"])
         for c, tip in enumerate((
-            "Color-coded rule name (rendered with its actual packet row color)",
+            "Check or uncheck to toggle this color rule on/off",
             "Display filter expression that triggers this color",
             "Plain-English explanation of this traffic category",
         )):
-            hi = table.horizontalHeaderItem(c)
+            hi = self._table.horizontalHeaderItem(c)
             if hi is not None:
                 hi.setToolTip(tip)
-        hdr = table.horizontalHeader()
+        hdr = self._table.horizontalHeader()
         if hdr is not None:
             hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
             hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
             hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        table.setAccessibleName("Color Coding Rules Legend Table")
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.setAccessibleName("Color Coding Rules Legend Table")
 
         for idx, rule in enumerate(DEFAULT_COLOR_RULES):
             brushes = palette.brushes_for_rule(idx)
             c0 = QTableWidgetItem(rule.name)
+            c0.setFlags(c0.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            c0.setCheckState(
+                Qt.CheckState.Unchecked if idx in self._disabled else Qt.CheckState.Checked
+            )
             c1 = QTableWidgetItem(rule.filter_expr)
             c2 = QTableWidgetItem(rule.description)
             if brushes is not None:
                 c0.setBackground(brushes[0])
                 c0.setForeground(brushes[1])
-            table.setItem(idx, 0, c0)
-            table.setItem(idx, 1, c1)
-            table.setItem(idx, 2, c2)
-        layout.addWidget(table, 1)
+            self._table.setItem(idx, 0, c0)
+            self._table.setItem(idx, 1, c1)
+            self._table.setItem(idx, 2, c2)
+        layout.addWidget(self._table, 1)
 
-        close_btn = QPushButton("Close")
-        close_btn.setToolTip("Close the color coding legend")
+        close_btn = QPushButton("Apply & Close")
+        close_btn.setObjectName("secPrimaryBtn")
+        close_btn.setToolTip("Apply color rule toggles and close")
         close_btn.clicked.connect(self.accept)
         layout.addWidget(close_btn)
+
+    def disabled_rules(self) -> set[int]:
+        out: set[int] = set()
+        for idx in range(self._table.rowCount()):
+            it = self._table.item(idx, 0)
+            if it is not None and it.checkState() == Qt.CheckState.Unchecked:
+                out.add(idx)
+        return out
 
 
 class PacketToolbar(QWidget):
@@ -101,12 +116,14 @@ class PacketToolbar(QWidget):
     time_mode_changed = pyqtSignal(str)
     resolve_names_toggled = pyqtSignal(bool)
     refresh_interfaces_requested = pyqtSignal()
+    color_rules_changed = pyqtSignal(object)  # set[int] disabled rule indices
 
     def __init__(self, palette: PacketPalette, parent=None) -> None:
         super().__init__(parent)
         self._palette = palette
         self._capturing = False
         self._interfaces: list[CaptureInterface] = []
+        self._disabled_color_rules: set[int] = set()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -300,5 +317,7 @@ class PacketToolbar(QWidget):
             self.start_capture_requested.emit()
 
     def _show_legend(self) -> None:
-        dlg = ColorLegendDialog(self._palette, self)
-        dlg.exec()
+        dlg = ColorLegendDialog(self._palette, disabled_rules=self._disabled_color_rules, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._disabled_color_rules = dlg.disabled_rules()
+            self.color_rules_changed.emit(set(self._disabled_color_rules))

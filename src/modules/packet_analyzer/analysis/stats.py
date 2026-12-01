@@ -99,6 +99,14 @@ class PacketSizeBucket:
     max_len: int
 
 
+@dataclass(frozen=True, slots=True)
+class ResolvedAddressRow:
+    address: str
+    kind: str  # "IPv4 / Host" | "MAC / Hardware"
+    resolved_name: str
+    source: str  # "Passive DNS / SNI" | "CDN / Cloud Owner" | "OUI Vendor"
+
+
 def compute_protocol_hierarchy(store: PacketStore) -> list[ProtocolStatRow]:
     n = len(store)
     if n == 0:
@@ -374,3 +382,35 @@ def compute_packet_size_distribution(store: PacketStore) -> list[PacketSizeBucke
         else:
             out.append(PacketSizeBucket(label=label, packets=0, pct_packets=0.0, min_len=0, avg_len=0.0, max_len=0))
     return out
+
+
+def compute_resolved_addresses(store: PacketStore) -> list[ResolvedAddressRow]:
+    """Build directory of all resolved IP->Hostname/CDN and MAC->Vendor entries seen in the capture."""
+    seen: dict[str, ResolvedAddressRow] = {}
+    for i in range(len(store)):
+        for ip in (store.srcs[i], store.dsts[i]):
+            if ip and ip not in seen:
+                name = store.resolver.resolve_ip(ip)
+                if name:
+                    seen[ip] = ResolvedAddressRow(
+                        address=ip,
+                        kind="IP / Host",
+                        resolved_name=name,
+                        source="Passive DNS / SNI / CDN",
+                    )
+        meta = store.app_meta[i]
+        if meta:
+            for mkey in ("eth.src", "eth.dst"):
+                mac = str(meta.get(mkey, ""))
+                if mac and mac not in seen:
+                    vendor = store.resolver.resolve_mac_vendor(mac)
+                    if vendor:
+                        seen[mac] = ResolvedAddressRow(
+                            address=mac,
+                            kind="MAC / Hardware",
+                            resolved_name=vendor,
+                            source="Local OUI Table",
+                        )
+    rows = list(seen.values())
+    rows.sort(key=lambda r: (r.kind, r.resolved_name.lower(), r.address))
+    return rows

@@ -132,6 +132,23 @@ class ExamplesGuideTab(QWidget):
         try_btn.clicked.connect(self._on_try_selected)
         rlay.addWidget(try_btn)
 
+        # Quick "What Does This Error Code Mean?" Lookup
+        err_hdr = QLabel("Quick Error Code Lookup (ICMP / DNS / HTTP / TLS / SMB)")
+        err_hdr.setObjectName("secSectionTitle")
+        rlay.addWidget(err_hdr)
+
+        self._err_lookup = QLineEdit()
+        self._err_lookup.setPlaceholderText("Type an error code (e.g. NXDOMAIN, 502, 45, 0xC0000022, Type 3 Code 4)...")
+        self._err_lookup.setToolTip("Instantly look up what any common network error code means in plain English")
+        self._err_lookup.setAccessibleName("Error Code Lookup Input")
+        self._err_lookup.textChanged.connect(self._on_error_lookup)
+        rlay.addWidget(self._err_lookup)
+
+        self._err_result = QLabel("Enter a code above for an instant plain-English explanation.")
+        self._err_result.setObjectName("controlDescription")
+        self._err_result.setWordWrap(True)
+        rlay.addWidget(self._err_result)
+
         splitter.addWidget(right)
         splitter.setSizes([500, 500])
         root.addWidget(splitter, 1)
@@ -163,3 +180,36 @@ class ExamplesGuideTab(QWidget):
         r = self._table.currentRow()
         if r >= 0:
             self._on_row_double_clicked(r, 3)
+
+    def _on_error_lookup(self, text: str) -> None:
+        q = text.strip().lower()
+        if not q:
+            self._err_result.setText("Enter a code above for an instant plain-English explanation.")
+            return
+        glossary = (
+            ("nxdomain", "DNS RCODE 3 (NXDOMAIN): Domain name does not exist (typo, ad-blocker/Pi-hole, or HOSTS block)."),
+            ("servfail", "DNS RCODE 2 (SERVFAIL): Your DNS server failed internally or timed out contacting upstream."),
+            ("refused", "DNS RCODE 5 (REFUSED): DNS server explicitly refused your query (policy/ACL)."),
+            ("type 3 code 3", "ICMP Port Unreachable: Target UDP port is closed or blocked by a firewall."),
+            ("type 3 code 4", "ICMP Fragmentation Needed: Packet exceeded link MTU (common on VPN/PPPoE — lower MTU)."),
+            ("type 11", "ICMP Time Exceeded: Packet TTL reached 0 in transit (normal for tracert, or a routing loop)."),
+            ("401", "HTTP 401 Unauthorized: Missing or expired login credentials / auth token."),
+            ("403", "HTTP 403 Forbidden: Server understood request but denied permission."),
+            ("404", "HTTP 404 Not Found: Requested URL/resource does not exist on the server."),
+            ("429", "HTTP 429 Too Many Requests: Rate-limited by the server/API."),
+            ("500", "HTTP 500 Internal Server Error: Crash or bug on the remote web/API server."),
+            ("502", "HTTP 502 Bad Gateway: Reverse proxy/CDN got an invalid response from upstream backend."),
+            ("503", "HTTP 503 Service Unavailable: Server is overloaded or down for maintenance."),
+            ("40", "TLS Alert 40 (handshake_failure): Client & server share no compatible TLS version or cipher suite."),
+            ("42", "TLS Alert 42 (bad_certificate): Server certificate is corrupt or invalid."),
+            ("45", "TLS Alert 45 (certificate_expired): Server cert expired OR your Windows clock is wrong!"),
+            ("48", "TLS Alert 48 (unknown_ca): Certificate signed by untrusted CA (self-signed or AV HTTPS scanning)."),
+            ("0xc0000022", "SMB2 STATUS_ACCESS_DENIED: Wrong NAS/share credentials or missing NTFS folder permissions."),
+            ("0xc000006d", "SMB2 STATUS_LOGON_FAILURE: Invalid username or password for Windows/NAS share."),
+            ("0xc00000cc", "SMB2 STATUS_BAD_NETWORK_NAME: Shared folder name does not exist on the target host."),
+        )
+        hits = [desc for key, desc in glossary if q in key or q in desc.lower()]
+        if hits:
+            self._err_result.setText("\n".join(hits[:3]))
+        else:
+            self._err_result.setText(f"No built-in glossary match for '{text.strip()}'. Try NXDOMAIN, 404, 502, 45, Type 3 Code 4, or 0xC0000022.")

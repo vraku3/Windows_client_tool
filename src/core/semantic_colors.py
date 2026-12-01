@@ -19,7 +19,7 @@ from typing import Dict, List
 #: What each theme paints a pane, and therefore what these colours sit on.
 PANE_BACKGROUND: Dict[str, str] = {
     "dark": "#0d1117",
-    "light": "#f5f5f5",
+    "light": "#f3f6fa",
 }
 
 SEMANTIC_PALETTES: Dict[str, Dict[str, str]] = {
@@ -34,14 +34,13 @@ SEMANTIC_PALETTES: Dict[str, Dict[str, str]] = {
         # severity.
         "match": "#bc8cff",
     },
-    # Darkened rather than recoloured: the same hues, taken down until they
-    # clear 4.5:1 on a light pane. A light-theme "OK" should still read green.
+    # Cohesive Fluent Slate Light semantic accents (all >= 5.0:1 on #f3f6fa).
     "light": {
-        "success": "#00695c",
-        "warning": "#8a5300",
-        "error": "#b3261e",
-        "info": "#00639c",
-        "match": "#6f42c1",
+        "success": "#147030",
+        "warning": "#8f5900",
+        "error": "#c21f2c",
+        "info": "#0860ca",
+        "match": "#7340d3",
     },
 }
 
@@ -71,15 +70,15 @@ CHROME_PALETTES: Dict[str, Dict[str, str]] = {
     },
     "light": {
         "surface": "#ffffff",
-        "surface_selected": "#e3f2e6",
-        "surface_inactive": "#ededed",
-        "outline": "#9e9e9e",
-        "text": "#202020",
-        "text_muted": "#5f5f5f",
-        "overlay_surface": "#141414",
-        "overlay_text": "#f0f0f0",
-        "overlay_text_muted": "#b0b0b0",
-        "notice_border": "#c8b96a",
+        "surface_selected": "#e8f3ff",
+        "surface_inactive": "#edf1f7",
+        "outline": "#c5d0de",
+        "text": "#16202a",
+        "text_muted": "#516072",
+        "overlay_surface": "#16202a",
+        "overlay_text": "#f3f6fa",
+        "overlay_text_muted": "#9eb2c9",
+        "notice_border": "#dfc170",
     },
 }
 

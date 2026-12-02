@@ -231,4 +231,89 @@ def test_lower_io_priority_demotes_battle_net_and_webview2_but_not_adrenalin():
     assert 30 not in demoted, "AMDRSServ.exe disk I/O should stay normal for Instant Replay"
 
 
+def test_power_latency_guard_and_restore_roundtrip():
+    values = {
+        ("SCHEME", "SUB_PCIEXPRESS", "ASPM"): 1,
+        ("SCHEME", "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"): 1,
+        ("SCHEME", "SUB_DISK", "DISKIDLE"): 1200,
+    }
+    recorded = []
+
+    class FakeSys:
+        def active_plan(self):
+            return "SCHEME"
+
+        def get_power_ac(self, scheme, sub, setting):
+            return values.get((scheme, sub, setting))
+
+        def set_power_ac(self, scheme, sub, setting, val):
+            values[(scheme, sub, setting)] = val
+            return None
+
+    class FakeJournal:
+        def record(self, entry):
+            recorded.append(entry)
+            return entry
+
+        def mark_done(self, entry):
+            entry["done"] = True
+
+    sys_ = FakeSys()
+    applier = session._On(sys_, FakeJournal(), lambda _l, _m: None)
+    applier.power_latency_guard(elevated=True)
+    assert len(recorded) == 3
+    assert all(v == 0 for v in values.values())
+
+    for e in recorded:
+        assert session._valid_entry(sys_, e)
+        assert session._restore_power_setting(sys_, e, lambda _l, _m: None, {}) is True
+    assert values[("SCHEME", "SUB_PCIEXPRESS", "ASPM")] == 1
+    assert values[("SCHEME", "SUB_DISK", "DISKIDLE")] == 1200
+
+
+def test_lower_memory_priority_demotes_helpers_and_restores():
+    from modules.game_mode.engine.system import Proc
+
+    mem_prios = {10: 5, 20: 5, 40: 5}
+    recorded = []
+
+    class FakeSys:
+        def processes(self):
+            return [
+                Proc(10, 0, "Wow.exe", 1, 100, 1.0),
+                Proc(20, 0, "Battle.net.exe", 1, 100, 1.0),
+                Proc(40, 0, "msedgewebview2.exe", 1, 100, 1.0),
+            ]
+
+        def alive(self, pid, ct):
+            return True
+
+        def memory_priority(self, pid):
+            return mem_prios.get(pid)
+
+        def set_memory_priority(self, pid, val):
+            mem_prios[pid] = val
+            return None
+
+    class FakeJournal:
+        def record(self, entry):
+            recorded.append(entry)
+            return entry
+
+        def mark_done(self, entry):
+            entry["done"] = True
+
+    sys_ = FakeSys()
+    applier = session._On(sys_, FakeJournal(), lambda _l, _m: None)
+    applier.lower_memory_priority([], set(), bound_game="Wow.exe")
+    assert mem_prios[10] == 5, "Wow.exe memory priority must stay Normal"
+    assert mem_prios[20] == 1 and mem_prios[40] == 1
+
+    for e in recorded:
+        assert session._valid_entry(sys_, e)
+        assert session._restore_memory_priority(sys_, e, lambda _l, _m: None, {}) is True
+    assert mem_prios[20] == 5 and mem_prios[40] == 5
+
+
+
 

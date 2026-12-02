@@ -853,6 +853,80 @@ class _On:
         if lowered:
             self.log(OK, f"Background disk I/O demoted to Very Low ({lowered} process(es))")
 
+    def lower_memory_priority(self, groups: List[AppGroup], closed: Set[str],
+                              bound_game: str = "") -> None:
+        """Demote background apps & helpers to Memory Priority Very Low (1) so Windows
+        always pages them out before touching the game's working set."""
+        wanted_name = os.path.basename(bound_game).casefold() if bound_game else ""
+        lowered = 0
+        seen_pids: Set[int] = set()
+
+        def _demote(pid: int, create_time: float, exe: str) -> None:
+            nonlocal lowered
+            if pid in seen_pids:
+                return
+            seen_pids.add(pid)
+            before = getattr(self.s, "memory_priority", lambda _pid: None)(pid)
+            if before is None or before <= 1:
+                return
+            entry = self.j.record({"kind": "memory_priority", "pid": pid,
+                                   "create_time": create_time, "exe": exe,
+                                   "before": before, "after": 1})
+            if self.s.alive(pid, create_time) and getattr(self.s, "set_memory_priority", lambda _p, _v: "unsupported")(pid, 1) is None:
+                self.j.mark_done(entry)
+                lowered += 1
+
+        for g in groups:
+            if g.exe in closed or (wanted_name and g.exe.casefold() == wanted_name):
+                continue
+            for p in g.procs:
+                _demote(p.pid, p.create_time, g.exe)
+
+        try:
+            all_procs = self.s.processes()
+        except Exception:
+            all_procs = []
+        for p in all_procs:
+            low = p.name.casefold()
+            if low in self._IO_DEMOTE_HELPERS and low != wanted_name and low not in closed:
+                _demote(p.pid, p.create_time, low)
+
+        if lowered:
+            self.log(OK, f"Background memory priority demoted to Very Low ({lowered} process(es) — game RAM protected)")
+
+    _POWER_LATENCY_SETTINGS = (
+        ("SUB_PCIEXPRESS", "ASPM", 0, "PCIe Link State Power Management (Off)"),
+        ("2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", 0, "USB Selective Suspend (Disabled)"),
+        ("SUB_DISK", "DISKIDLE", 0, "Hard Disk Turn-Off Timeout (Never)"),
+    )
+
+    def power_latency_guard(self, elevated: bool) -> None:
+        """Disable PCIe ASPM, USB selective suspend, and disk idle sleep on the active AC
+        plan (keeping Balanced active for X3D V-Cache core parking!). Reverted on OFF."""
+        if not elevated:
+            return
+        scheme = self.s.active_plan()
+        if not scheme:
+            return
+        getter = getattr(self.s, "get_power_ac", None)
+        setter = getattr(self.s, "set_power_ac", None)
+        if not callable(getter) or not callable(setter):
+            return
+        tuned = []
+        for subgroup, setting, target, label in self._POWER_LATENCY_SETTINGS:
+            before = getter(scheme, subgroup, setting)
+            if before is None or before == target:
+                continue
+            entry = self.j.record({
+                "kind": "power_setting", "scheme": scheme, "subgroup": subgroup,
+                "setting": setting, "before": before, "after": target, "label": label,
+            })
+            if setter(scheme, subgroup, setting, target) is None:
+                self.j.mark_done(entry)
+                tuned.append(label)
+        if tuned:
+            self.log(OK, "Active power plan anti-stutter tuning: " + ", ".join(tuned))
+
     _CCD_ISOLATE_HELPERS = frozenset({
         "battle.net.exe", "agent.exe", "steam.exe", "steamwebhelper.exe",
         "epicgameslauncher.exe", "epicwebhelper.exe", "eadesktop.exe",
@@ -979,8 +1053,9 @@ class _On:
         else:
             self.log(WARN, "MMCSS tuning refused: no registry values could be written")
 
-    def trim_memory(self, groups: List[AppGroup], closed: Set[str], bound_game: str) -> None:
-        """Trim working sets of background processes to flush unneeded pages to pagefile."""
+    def trim_memory(self, groups: List[AppGroup], closed: Set[str], bound_game: str,
+                    elevated: bool = False) -> None:
+        """Trim working sets of background processes and purge Standby RAM when elevated."""
         wanted_name = os.path.basename(bound_game).casefold() if bound_game else ""
         wanted_path = os.path.normcase(os.path.abspath(bound_game)) if bound_game and os.path.sep in bound_game else ""
         trimmed = 0
@@ -997,6 +1072,14 @@ class _On:
                         trimmed += 1
         if trimmed:
             self.log(OK, f"Trimmed background process working sets ({trimmed} process(es) trimmed to maximize game RAM)")
+        if elevated:
+            try:
+                from core.memory_standby import purge_standby_list
+                ok, _msg, freed_mb = purge_standby_list()
+                if ok and freed_mb >= 1.0:
+                    self.log(OK, f"Standby RAM list purged ({freed_mb:.0f} MB released to Free RAM)")
+            except Exception as exc:
+                logger.debug("game mode: standby RAM purge skipped: %s", exc)
 
     def game_dvr(self, suppress: bool) -> None:
         if not suppress:
@@ -1127,6 +1210,7 @@ def _turn_on(system, choices: Choices, journal: Journal, log: Log, own_pid: int,
         on.timer_resolution(choices.high_resolution_timer)
     if choices.plan:
         on.plan(system.cpu_name())
+        on.power_latency_guard(elevated)
     if choices.gamebar:
         on.gamebar()
     if choices.vcache:
@@ -1166,8 +1250,9 @@ def _turn_on(system, choices: Choices, journal: Journal, log: Log, own_pid: int,
         on.lower(groups, choices.close)
     if choices.lower_apps_io_priority:
         on.lower_io_priority(groups, choices.close)
+        on.lower_memory_priority(groups, choices.close, target_game)
     if choices.trim_background_memory:
-        on.trim_memory(groups, choices.close, target_game)
+        on.trim_memory(groups, choices.close, target_game, elevated=elevated)
     if target_game:
         on.boost_priority(target_game, effective_prio)
         if effective_io != "off":
@@ -1546,6 +1631,11 @@ def _valid_entry(system, e) -> bool:
         return type(e.get("before")) is int and e["before"] in PRIORITY_NAMES
     if kind == "io_priority":
         return type(e.get("before")) is int and e["before"] in (0, 1, 2, 3)
+    if kind == "memory_priority":
+        return type(e.get("before")) is int and e["before"] in (1, 2, 3, 4, 5)
+    if kind == "power_setting":
+        return (isinstance(e.get("scheme"), str) and isinstance(e.get("subgroup"), str)
+                and isinstance(e.get("setting"), str) and type(e.get("before")) is int)
     if kind == "timer_resolution":
         return type(e.get("period_100ns")) is int and e["period_100ns"] > 0
     if kind == "affinity":
@@ -1811,8 +1901,41 @@ def _restore_explorer(_system, e, say, _ctx) -> bool:
     return True
 
 
+def _restore_memory_priority(system, e, say, _ctx) -> bool:
+    if not system.alive(e["pid"], e["create_time"]):
+        return True
+    current = getattr(system, "memory_priority", lambda _pid: None)(e["pid"])
+    if not system.alive(e["pid"], e["create_time"]):
+        return True
+    if current is None or current != e.get("after"):
+        return True
+    error = getattr(system, "set_memory_priority", lambda _p, _v: "unsupported")(e["pid"], e["before"])
+    if error:
+        if not system.alive(e["pid"], e["create_time"]):
+            return True
+        say(BAD, f"{e['exe']} ({e['pid']}): memory priority not restored ({error})")
+        return False
+    say(OK, f"{e['exe']}: memory priority restored")
+    return True
+
+
+def _restore_power_setting(system, e, say, _ctx) -> bool:
+    setter = getattr(system, "set_power_ac", None)
+    if not callable(setter):
+        return True
+    label = e.get("label") or e.get("setting") or "Power setting"
+    error = setter(e["scheme"], e["subgroup"], e["setting"], e["before"])
+    if error:
+        say(BAD, f"{label}: not restored ({error})")
+        return False
+    say(OK, f"{label}: restored to {e['before']}")
+    return True
+
+
 _RESTORE = {"explorer_restart": _restore_explorer, "priority": _restore_priority,
-            "io_priority": _restore_io_priority, "timer_resolution": _restore_timer_resolution,
+            "io_priority": _restore_io_priority, "memory_priority": _restore_memory_priority,
+            "power_setting": _restore_power_setting,
+            "timer_resolution": _restore_timer_resolution,
             "app_close": _restore_app,
             "service_stop": _restore_service_stop, "service_start": _restore_service_start,
             "registry": _restore_registry, "plan": _restore_plan, "task": _restore_task,

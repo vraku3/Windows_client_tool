@@ -149,6 +149,24 @@ class WinSystem:
             return (res.stderr or res.stdout).strip() or f"powercfg exited {res.returncode}"
         return None
 
+    def get_power_ac(self, scheme: str, subgroup: str, setting: str) -> Optional[int]:
+        """Read Current AC Power Setting Index (int) for a powercfg setting."""
+        res = run(["powercfg", "/q", scheme, subgroup, setting], timeout=15)
+        if res.returncode != 0:
+            return None
+        match = re.search(r"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)", res.stdout or "")
+        return int(match.group(1), 16) if match else None
+
+    def set_power_ac(self, scheme: str, subgroup: str, setting: str, value: int) -> Optional[str]:
+        """Set AC value index for a powercfg setting and re-apply the active scheme."""
+        res = run(["powercfg", "/setacvalueindex", scheme, subgroup, setting, str(int(value))], timeout=15)
+        if res.returncode != 0:
+            return (res.stderr or res.stdout).strip() or f"powercfg exited {res.returncode}"
+        act = run(["powercfg", "/setactive", scheme], timeout=15)
+        if act.returncode != 0:
+            return (act.stderr or act.stdout).strip() or f"powercfg /setactive exited {act.returncode}"
+        return None
+
     # ---- services ------------------------------------------------------------------------------
     def service(self, name: str) -> Optional[ServiceState]:
         """None = not installed on this machine."""
@@ -322,6 +340,47 @@ class WinSystem:
             status = ntdll.NtSetInformationProcess(handle, 33, ctypes.byref(prio), ctypes.sizeof(prio))
             if status != 0:
                 return f"NtSetInformationProcess refused (0x{status & 0xffffffff:x})"
+            return None
+        except Exception as error:  # noqa: BLE001
+            return str(error)
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def memory_priority(self, pid: int) -> Optional[int]:
+        """Read process memory priority (1=Very Low .. 5=Normal) via kernel32."""
+        class _MEM_PRIO(ctypes.Structure):
+            _fields_ = [("MemoryPriority", ctypes.c_ulong)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        try:
+            info = _MEM_PRIO()
+            ok = kernel32.GetProcessInformation(handle, 0, ctypes.byref(info), ctypes.sizeof(info))
+            return int(info.MemoryPriority) if ok else None
+        except Exception as error:  # noqa: BLE001
+            logger.debug("game mode: memory_priority for pid %s unreadable: %s", pid, error)
+            return None
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def set_memory_priority(self, pid: int, value: int) -> Optional[str]:
+        """Set process memory priority (1=Very Low .. 5=Normal) via kernel32."""
+        if value not in (1, 2, 3, 4, 5):
+            return f"invalid memory priority {value}"
+
+        class _MEM_PRIO(ctypes.Structure):
+            _fields_ = [("MemoryPriority", ctypes.c_ulong)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.OpenProcess(0x0200, False, pid)
+        if not handle:
+            return f"OpenProcess refused ({ctypes.get_last_error()})"
+        try:
+            info = _MEM_PRIO(MemoryPriority=value)
+            if not kernel32.SetProcessInformation(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
+                return f"SetProcessInformation refused ({ctypes.get_last_error()})"
             return None
         except Exception as error:  # noqa: BLE001
             return str(error)

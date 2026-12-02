@@ -66,6 +66,66 @@ class _ResetBaseConfirmDialog:
         return self._dialog.exec() == QDialog.DialogCode.Accepted
 
 
+class _FixAllSafeDialog:
+    """Checklist dialog for applying safe, reversible System Health remediations."""
+
+    def __init__(self, pairs, parent=None):
+        from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit, QDialogButtonBox
+        self._pairs = list(pairs)
+        self._dialog = QDialog(parent)
+        self._dialog.setWindowTitle("Fix All Safe — Review & Confirm")
+        self._dialog.resize(620, 440)
+        lay = QVBoxLayout(self._dialog)
+        lay.addWidget(QLabel(
+            f"Select which of the {len(self._pairs)} safe remediation action(s) to apply.\n"
+            "All actions below are reversible or non-destructive local admin fixes."
+        ))
+
+        self._list = QListWidget()
+        for finding, plan in self._pairs:
+            item = QListWidgetItem(f"{plan.label}  —  {finding.title}")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            self._list.addItem(item)
+        self._list.currentRowChanged.connect(self._on_row)
+        lay.addWidget(self._list, 1)
+
+        self._preview = QPlainTextEdit()
+        self._preview.setReadOnly(True)
+        self._preview.setMaximumHeight(120)
+        lay.addWidget(self._preview)
+        if self._pairs:
+            self._list.setCurrentRow(0)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        ok_btn.setText("Apply Selected Fixes")
+        buttons.accepted.connect(self._dialog.accept)
+        buttons.rejected.connect(self._dialog.reject)
+        lay.addWidget(buttons)
+
+    def _on_row(self, row: int) -> None:
+        if 0 <= row < len(self._pairs):
+            _finding, plan = self._pairs[row]
+            self._preview.setPlainText(f"{plan.description}\n\nCommand / Action:\n{plan.command_preview}")
+        else:
+            self._preview.clear()
+
+    def selected_plans(self):
+        out = []
+        for idx, (_finding, plan) in enumerate(self._pairs):
+            item = self._list.item(idx)
+            if item is not None and item.checkState() == Qt.CheckState.Checked:
+                out.append(plan)
+        return out
+
+    def exec(self) -> bool:
+        from PyQt6.QtWidgets import QDialog
+        return self._dialog.exec() == QDialog.DialogCode.Accepted
+
+
 class SystemHealthModule(BaseModule):
     name = "System Health"
     icon = "🩺"
@@ -80,6 +140,7 @@ class SystemHealthModule(BaseModule):
         self._findings_worker = None
         self._latency_worker = None
         self._servicing_busy = False
+        self._remediation_busy = False
         self._latency_loaded = False
         self._last_health_score = None
         self._diff_info = {}
@@ -124,23 +185,33 @@ class SystemHealthModule(BaseModule):
         toolbar.addWidget(self._findings_status_lbl)
         lay.addLayout(toolbar)
 
+        self._fix_finding_btn = QPushButton("🔧  Fix Selected")
+        self._fix_all_safe_btn = QPushButton("⚡  Fix All Safe (0)")
         self._copy_finding_btn = QPushButton("Copy finding")
         self._copy_fix_btn = QPushButton("Copy fix cmd")
         self._jump_btn = QPushButton("Open related tab")
         self._export_report_btn = QPushButton("Export Audit Report...")
+        self._fix_finding_btn.setEnabled(False)
+        self._fix_all_safe_btn.setEnabled(False)
         self._copy_finding_btn.setEnabled(False)
         self._copy_fix_btn.setEnabled(False)
         self._jump_btn.setEnabled(False)
+        self._fix_finding_btn.setToolTip("Apply the safe one-click local administrator repair for the selected finding")
+        self._fix_all_safe_btn.setToolTip("Review and apply all safe, reversible one-click repairs for current findings")
+        self._fix_finding_btn.clicked.connect(self._fix_selected_finding)
+        self._fix_all_safe_btn.clicked.connect(self._fix_all_safe)
         self._copy_finding_btn.clicked.connect(self._copy_finding)
         self._copy_fix_btn.setToolTip("Copy the recommended local administrator fix command to the clipboard")
         self._copy_fix_btn.clicked.connect(self._copy_fix_cmd)
         self._jump_btn.clicked.connect(self._jump_to_finding)
         self._export_report_btn.setToolTip("Export a standalone HTML / Markdown system health audit report")
         self._export_report_btn.clicked.connect(self._export_audit_report)
-        toolbar.insertWidget(1, self._copy_finding_btn)
-        toolbar.insertWidget(2, self._copy_fix_btn)
-        toolbar.insertWidget(3, self._jump_btn)
-        toolbar.insertWidget(4, self._export_report_btn)
+        toolbar.insertWidget(1, self._fix_finding_btn)
+        toolbar.insertWidget(2, self._fix_all_safe_btn)
+        toolbar.insertWidget(3, self._copy_finding_btn)
+        toolbar.insertWidget(4, self._copy_fix_btn)
+        toolbar.insertWidget(5, self._jump_btn)
+        toolbar.insertWidget(6, self._export_report_btn)
 
         # Health score & baseline diff banner
         self._score_banner = QLabel("Health Score: —  ·  Run Refresh Findings to compute score & baseline diff")
@@ -500,6 +571,12 @@ class SystemHealthModule(BaseModule):
                 self._filter_warnings_btn.setText(f"Warnings ({warnings})")
                 self._filter_info_btn.setText(f"Info ({infos})")
 
+            if hasattr(self, "_fix_all_safe_btn"):
+                from modules.system_health.remediation import get_safe_remediations
+                safe_count = len(get_safe_remediations(results))
+                self._fix_all_safe_btn.setText(f"⚡  Fix All Safe ({safe_count})")
+                self._fix_all_safe_btn.setEnabled(safe_count > 0 and not self._remediation_busy)
+
             try:
                 from modules.system_health import history as _hist
                 app_data = getattr(self.app, "app_data_dir", None)
@@ -572,6 +649,7 @@ class SystemHealthModule(BaseModule):
         self._filtered_findings = []
         self._findings_list.clear()
 
+        from modules.system_health.remediation import plan_remediation
         new_ids = set(self._diff_info.get("new_ids") or ())
         for finding in self._findings_data:
             if sev_filter == "error" and finding.severity not in ("error", "danger", "critical"):
@@ -597,9 +675,13 @@ class SystemHealthModule(BaseModule):
                 icon = "ℹ️"
                 color = semantic("info")
 
+            plan = plan_remediation(finding)
+            fix_tag = ""
+            if plan is not None:
+                fix_tag = "   [🔧 Auto-Fix]" if plan.safety == "safe" else "   [🔧 Fix]"
             new_tag = " [NEW]" if finding.id in new_ids else ""
             jump_suffix = f"   [→ {finding.jump}]" if finding.jump else ""
-            item = QListWidgetItem(f"{icon}  {finding.title}{new_tag}{jump_suffix}\n{finding.detail}")
+            item = QListWidgetItem(f"{icon}  {finding.title}{new_tag}{fix_tag}{jump_suffix}\n{finding.detail}")
             item.setToolTip(finding.copy_text())
             item.setForeground(QColor(color))
             self._findings_list.addItem(item)
@@ -615,11 +697,224 @@ class SystemHealthModule(BaseModule):
         return data[row] if 0 <= row < len(data) else None
 
     def _on_finding_selected(self, _row: int) -> None:
+        from modules.system_health.remediation import plan_remediation
         finding = self._current_finding()
+        plan = plan_remediation(finding) if finding is not None else None
         self._copy_finding_btn.setEnabled(finding is not None)
         self._copy_fix_btn.setEnabled(bool(finding and getattr(finding, "fix_cmd", "")))
         self._jump_btn.setEnabled(bool(finding and finding.jump))
-        self._finding_detail.setPlainText(finding.copy_text() if finding else "")
+        if hasattr(self, "_fix_finding_btn"):
+            self._fix_finding_btn.setEnabled(plan is not None and not self._remediation_busy)
+            if plan is not None:
+                self._fix_finding_btn.setToolTip(f"{plan.label}\n\n{plan.description}\n\n{plan.command_preview}")
+            else:
+                self._fix_finding_btn.setToolTip("No automated one-click repair available for this finding")
+        if finding is not None:
+            text = finding.copy_text()
+            if plan is not None:
+                badge = "SAFE AUTO-FIX" if plan.safety == "safe" else "MANUAL CONFIRM FIX"
+                text += f"\n\n--- One-Click Remediation ({badge}) ---\n{plan.label}\n{plan.command_preview}"
+            self._finding_detail.setPlainText(text)
+        else:
+            self._finding_detail.setPlainText("")
+
+    def _is_elevated(self) -> bool:
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+
+    def _set_remediation_busy(self, busy: bool) -> None:
+        self._remediation_busy = busy
+        if widget_is_valid(self._refresh_findings_btn):
+            self._refresh_findings_btn.setEnabled(not busy)
+        if hasattr(self, "_fix_finding_btn") and widget_is_valid(self._fix_finding_btn):
+            from modules.system_health.remediation import plan_remediation
+            plan = plan_remediation(self._current_finding())
+            self._fix_finding_btn.setEnabled((not busy) and (plan is not None))
+        if hasattr(self, "_fix_all_safe_btn") and widget_is_valid(self._fix_all_safe_btn):
+            from modules.system_health.remediation import get_safe_remediations
+            safe_count = len(get_safe_remediations(self._findings_data))
+            self._fix_all_safe_btn.setEnabled((not busy) and safe_count > 0)
+
+    def _fix_selected_finding(self) -> None:
+        from modules.system_health.remediation import plan_remediation, execute_remediation
+        if self._remediation_busy:
+            return
+        finding = self._current_finding()
+        plan = plan_remediation(finding) if finding is not None else None
+        if plan is None:
+            return
+        if plan.requires_admin and not self._is_elevated():
+            QMessageBox.information(
+                self._tabs,
+                "Administrator Required",
+                f"'{plan.label}' requires Administrator privileges.\n\n"
+                "Please restart WinClientTool using 'Run as administrator' to apply repairs.",
+            )
+            return
+        ans = QMessageBox.question(
+            self._tabs,
+            f"Confirm Repair — {plan.label}",
+            f"{plan.description}\n\nAction / Command:\n{plan.command_preview}\n\nApply this fix now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        self._set_remediation_busy(True)
+        self._findings_status_lbl.setText(f"Applying fix: {plan.label}...")
+        self._finding_detail.setPlainText(f"Running: {plan.label}\n\n{plan.command_preview}\n")
+
+        def _run(worker):
+            return execute_remediation(plan, is_cancelled=lambda: worker.is_cancelled)
+
+        def _done(res):
+            self._set_remediation_busy(False)
+            if not widget_is_valid(self._finding_detail):
+                return
+            app_data = getattr(self.app, "app_data_dir", None)
+            if app_data:
+                try:
+                    from modules.system_health import history as _hist
+                    cmd_first = (plan.command_preview.splitlines() or [plan.label])[0]
+                    _hist.append_run(
+                        app_data,
+                        action=f"Fix: {plan.label}",
+                        command=cmd_first,
+                        returncode=res.returncode,
+                        findings_count=len(self._findings_data),
+                    )
+                    self._refresh_servicing_history()
+                except Exception:
+                    logger.debug("Could not log remediation run", exc_info=True)
+
+            status_prefix = "✓" if res.success else "✗"
+            self._findings_status_lbl.setText(f"{status_prefix} {plan.label}: {res.summary}")
+            self._finding_detail.setPlainText(
+                f"=== {plan.label} ===\nStatus: {res.summary}\n\n{res.output or '(no output)'}"
+            )
+            if not res.success:
+                QMessageBox.warning(self._tabs, f"Repair Failed — {plan.label}", f"{res.summary}\n\n{res.output[:600]}")
+            else:
+                if res.requires_reboot:
+                    QMessageBox.information(
+                        self._tabs,
+                        "Reboot Required",
+                        f"{plan.label} succeeded.\nA restart is required for this change to take full effect.",
+                    )
+                self._refresh_findings()
+
+        def _err(msg: str):
+            self._set_remediation_busy(False)
+            if widget_is_valid(self._findings_status_lbl):
+                self._findings_status_lbl.setText(f"Repair error: {msg}")
+                QMessageBox.warning(self._tabs, "Repair Error", msg)
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._set_remediation_busy(False))
+        self._start_worker(w)
+
+    def _fix_all_safe(self) -> None:
+        from modules.system_health.remediation import get_safe_remediations, execute_remediation
+        if self._remediation_busy:
+            return
+        pairs = get_safe_remediations(self._findings_data)
+        if not pairs:
+            return
+        if not self._is_elevated():
+            QMessageBox.information(
+                self._tabs,
+                "Administrator Required",
+                "Applying safe repairs requires Administrator privileges.\n\n"
+                "Please restart WinClientTool using 'Run as administrator'.",
+            )
+            return
+        dlg = _FixAllSafeDialog(pairs, parent=self._tabs)
+        if not dlg.exec():
+            return
+        plans = dlg.selected_plans()
+        if not plans:
+            return
+
+        self._set_remediation_busy(True)
+        self._findings_status_lbl.setText(f"Applying {len(plans)} safe remediation(s)...")
+        self._finding_detail.setPlainText(f"Running {len(plans)} safe remediation(s)...\n")
+
+        def _run(worker):
+            outcomes = []
+            for plan in plans:
+                if worker.is_cancelled:
+                    break
+                res = execute_remediation(plan, is_cancelled=lambda: worker.is_cancelled)
+                outcomes.append((plan, res))
+            return outcomes
+
+        def _done(outcomes):
+            self._set_remediation_busy(False)
+            if not widget_is_valid(self._finding_detail):
+                return
+            ok_cnt = 0
+            fail_cnt = 0
+            needs_reboot = False
+            lines = ["=== Batch Remediation Results ==="]
+            app_data = getattr(self.app, "app_data_dir", None)
+            for plan, res in outcomes:
+                if res.success:
+                    ok_cnt += 1
+                else:
+                    fail_cnt += 1
+                if res.requires_reboot:
+                    needs_reboot = True
+                mark = "✓" if res.success else "✗"
+                lines.append(f"\n[{mark}] {plan.label} — {res.summary}")
+                if res.output:
+                    lines.append(res.output)
+                if app_data:
+                    try:
+                        from modules.system_health import history as _hist
+                        cmd_first = (plan.command_preview.splitlines() or [plan.label])[0]
+                        _hist.append_run(
+                            app_data,
+                            action=f"Fix: {plan.label}",
+                            command=cmd_first,
+                            returncode=res.returncode,
+                            findings_count=len(self._findings_data),
+                        )
+                    except Exception:
+                        pass
+            try:
+                self._refresh_servicing_history()
+            except Exception:
+                pass
+            self._finding_detail.setPlainText("\n".join(lines))
+            self._findings_status_lbl.setText(
+                f"Repairs finished: {ok_cnt} succeeded, {fail_cnt} failed — refreshing findings..."
+            )
+            if needs_reboot:
+                QMessageBox.information(
+                    self._tabs,
+                    "Reboot Recommended",
+                    f"Applied {ok_cnt} repair(s) ({fail_cnt} failed).\n"
+                    "At least one change requires a restart to take full effect.",
+                )
+            self._refresh_findings()
+
+        def _err(msg: str):
+            self._set_remediation_busy(False)
+            if widget_is_valid(self._findings_status_lbl):
+                self._findings_status_lbl.setText(f"Batch repair error: {msg}")
+                QMessageBox.warning(self._tabs, "Repair Error", msg)
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._set_remediation_busy(False))
+        self._start_worker(w)
 
     def _copy_finding(self) -> None:
         from PyQt6.QtWidgets import QApplication

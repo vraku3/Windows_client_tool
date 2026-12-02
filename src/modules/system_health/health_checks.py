@@ -1840,9 +1840,12 @@ def evaluate_app_stability(rc: Optional[int], xml_output: str, days: int = 7) ->
 
 
 def check_app_stability(days: int = 7) -> List[Finding]:
-    """Query Application log for Event 1000 (crash) and 1002 (hang) over the last N days via wevtutil."""
+    """Query Application log for Event 1000 (Application Error) and 1002 (Application Hang) over the last N days via wevtutil."""
     ms = int(days) * 86_400_000
-    query = f"*[System[(EventID=1000 or EventID=1002) and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+    query = (
+        f"*[System[Provider[@Name='Application Error' or @Name='Application Hang'] "
+        f"and (EventID=1000 or EventID=1002) and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+    )
     rc, output = _run(["wevtutil", "qe", "Application", f"/q:{query}", "/c:50", "/f:xml"], 20)
     return evaluate_app_stability(rc, output, days=days)
 

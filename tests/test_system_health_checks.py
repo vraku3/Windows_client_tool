@@ -719,6 +719,66 @@ def test_check_antivirus_health_real_machine():
         assert f.jump == "Security Dashboard"
 
 
+def test_evaluate_all_volumes_free_space_healthy():
+    vols = [
+        {"drive": "C:\\", "total_gb": 500.0, "free_gb": 120.0, "free_pct": 24.0},
+        {"drive": "D:\\", "total_gb": 1863.0, "free_gb": 400.0, "free_pct": 21.5},
+    ]
+    assert h.evaluate_all_volumes_free_space(vols) == []
+
+
+def test_evaluate_all_volumes_free_space_ignores_small_partitions():
+    vols = [
+        {"drive": "E:\\", "total_gb": 0.5, "free_gb": 0.02, "free_pct": 4.0},
+        {"drive": "F:\\", "total_gb": 16.0, "free_gb": 1.0, "free_pct": 6.25},
+        {"drive": "C:\\", "total_gb": 500.0, "free_gb": 200.0, "free_pct": 40.0},
+    ]
+    assert h.evaluate_all_volumes_free_space(vols) == []
+
+
+def test_evaluate_all_volumes_free_space_warning_threshold():
+    vols = [
+        {"drive": "C:\\", "total_gb": 100.0, "free_gb": 12.0, "free_pct": 12.0},  # < 15 GB -> warning
+        {"drive": "D:\\", "total_gb": 1000.0, "free_gb": 80.0, "free_pct": 8.0},  # < 10% -> warning
+        {"drive": "E:\\", "total_gb": 500.0, "free_gb": 250.0, "free_pct": 50.0},
+    ]
+    findings = h.evaluate_all_volumes_free_space(vols)
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.id == "disk_space:low_volumes"
+    assert f.severity == "warning"
+    assert f.jump == "Cleanup"
+    assert "• C:\\ — 12.0 GB free of 100.0 GB (12.0%)" in f.evidence
+    assert "• D:\\ — 80.0 GB free of 1000.0 GB (8.0%)" in f.evidence
+    assert "E:\\" not in f.evidence
+    assert "SSD write amplification" in f.detail
+
+
+def test_evaluate_all_volumes_free_space_critical_error_threshold():
+    vols = [
+        {"drive": "C:\\", "total_gb": 500.0, "free_gb": 40.0, "free_pct": 8.0},   # warning
+        {"drive": "D:\\", "total_gb": 1863.0, "free_gb": 8.4, "free_pct": 0.5},   # < 5% -> error
+        {"drive": "G:\\", "total_gb": 60.0, "free_gb": 4.2, "free_pct": 7.0},     # < 5 GB -> error
+    ]
+    findings = h.evaluate_all_volumes_free_space(vols)
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.id == "disk_space:low_volumes"
+    assert f.severity == "error"
+    assert f.jump == "Cleanup"
+    assert "• D:\\ — 8.4 GB free of 1863.0 GB (0.5%)" in f.evidence
+    assert "• G:\\ — 4.2 GB free of 60.0 GB (7.0%)" in f.evidence
+    assert "• C:\\ — 40.0 GB free of 500.0 GB (8.0%)" in f.evidence
+
+
+def test_check_all_volumes_free_space_real_machine():
+    findings = h.check_all_volumes_free_space()
+    assert isinstance(findings, list)
+    for f in findings:
+        assert isinstance(f, Finding)
+        assert f.jump == "Cleanup"
+
+
 def test_real_machine_checks_return_findings_and_do_not_raise():
     out = h.run_all()
     assert all(isinstance(f, Finding) for f in out)

@@ -121,16 +121,29 @@ def _esc(v) -> str:
     return html.escape(str(v) if v is not None else "")
 
 
+def _format_trend(trend: Optional[Sequence[int]]) -> str:
+    if not trend:
+        return ""
+    points = [str(int(v)) for v in trend]
+    if len(points) < 2:
+        return ""
+    return " → ".join(points)
+
+
 def render_health_report_html(
     findings: Sequence,
     metadata: Optional[dict] = None,
     score: Optional[int] = None,
+    trend: Optional[Sequence[int]] = None,
+    dismissed_count: int = 0,
 ) -> str:
     meta = metadata or {}
     hostname = meta.get("hostname") or socket.gethostname()
     generated = meta.get("generated") or datetime.now().strftime("%A, %d %B %Y, %H:%M")
     os_name = meta.get("os_name", "Windows")
     resolved_score = score if score is not None else meta.get("score")
+    resolved_trend = trend if trend is not None else meta.get("trend")
+    resolved_dismissed = dismissed_count if dismissed_count else int(meta.get("dismissed_count") or 0)
 
     errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical", "danger")]
     warnings = [f for f in findings if getattr(f, "severity", "") == "warning"]
@@ -187,6 +200,10 @@ def render_health_report_html(
             f'    </div>\n'
         )
 
+    trend_str = _format_trend(resolved_trend)
+    trend_meta_html = f" &nbsp;|&nbsp; Score Trend: {_esc(trend_str)}" if trend_str else ""
+    dismissed_lbl_html = f" ({resolved_dismissed} dismissed)" if resolved_dismissed > 0 else ""
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -198,12 +215,12 @@ def render_health_report_html(
 </head>
 <body>
   <h1>System Health Audit Report</h1>
-  <div class="meta">Host: <b>{_esc(hostname)}</b> &nbsp;|&nbsp; Generated: <b>{_esc(generated)}</b> &nbsp;|&nbsp; Platform: <b>{_esc(os_name)}</b>{score_meta_html}</div>
+  <div class="meta">Host: <b>{_esc(hostname)}</b> &nbsp;|&nbsp; Generated: <b>{_esc(generated)}</b> &nbsp;|&nbsp; Platform: <b>{_esc(os_name)}</b>{score_meta_html}{trend_meta_html}</div>
 
   <div class="summary-bar">
 {score_card_html}    <div class="stat-card">
       <div class="val {'ok' if not errors and not warnings else 'err'}">{len(findings)}</div>
-      <div class="lbl">Total Findings</div>
+      <div class="lbl">Total Findings{dismissed_lbl_html}</div>
     </div>
     <div class="stat-card">
       <div class="val {'err' if errors else 'ok'}">{len(errors)}</div>
@@ -231,11 +248,15 @@ def render_health_report_markdown(
     findings: Sequence,
     metadata: Optional[dict] = None,
     score: Optional[int] = None,
+    trend: Optional[Sequence[int]] = None,
+    dismissed_count: int = 0,
 ) -> str:
     meta = metadata or {}
     hostname = meta.get("hostname") or socket.gethostname()
     generated = meta.get("generated") or datetime.now().strftime("%Y-%m-%d %H:%M")
     resolved_score = score if score is not None else meta.get("score")
+    resolved_trend = trend if trend is not None else meta.get("trend")
+    resolved_dismissed = dismissed_count if dismissed_count else int(meta.get("dismissed_count") or 0)
 
     errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical", "danger")]
     warnings = [f for f in findings if getattr(f, "severity", "") == "warning"]
@@ -248,8 +269,12 @@ def render_health_report_markdown(
     ]
     if resolved_score is not None:
         lines.append(f"**Health Score:** {resolved_score}/100")
+    trend_str = _format_trend(resolved_trend)
+    if trend_str:
+        lines.append(f"Score Trend: {trend_str}")
+    dismissed_suffix = f" ({resolved_dismissed} dismissed)" if resolved_dismissed > 0 else ""
     lines.extend([
-        f"**Summary:** {len(findings)} finding(s) ({len(errors)} error(s), {len(warnings)} warning(s), {len(infos)} info(s))",
+        f"**Summary:** {len(findings)} finding(s) ({len(errors)} error(s), {len(warnings)} warning(s), {len(infos)} info(s)){dismissed_suffix}",
         "",
     ])
 

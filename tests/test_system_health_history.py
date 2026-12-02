@@ -5,7 +5,13 @@ don't fit Update Center's own {ts, freed, updates, wg} shape.
 import json
 import os
 
-from modules.system_health.history import append_run, load_history, MAX_ENTRIES
+from modules.system_health.history import (
+    append_run,
+    get_score_trend,
+    load_history,
+    MAX_ENTRIES,
+    save_findings_snapshot,
+)
 
 
 def test_load_history_on_a_fresh_install_returns_empty_list(tmp_path):
@@ -42,3 +48,37 @@ def test_load_history_on_corrupt_json_returns_empty_list_not_a_crash(tmp_path):
         f.write("{not valid json")
 
     assert load_history(str(tmp_path)) == []
+
+
+def test_get_score_trend_missing_empty_and_corrupt(tmp_path):
+    missing = tmp_path / "missing_findings.json"
+    assert get_score_trend(str(missing)) == []
+
+    empty = tmp_path / "empty_findings.json"
+    empty.write_text("[]", encoding="utf-8")
+    assert get_score_trend(str(empty)) == []
+
+    corrupt = tmp_path / "corrupt_findings.json"
+    corrupt.write_text("{corrupt", encoding="utf-8")
+    assert get_score_trend(str(corrupt)) == []
+
+
+def test_get_score_trend_returns_chronological_scores(tmp_path):
+    path = str(tmp_path / "findings_history.json")
+    save_findings_snapshot([{"id": f"e{i}", "severity": "error"} for i in range(6)], path=path)  # 10
+    save_findings_snapshot([{"id": "w1", "severity": "warning"}, {"id": "w2", "severity": "warning"}], path=path)  # 90
+    save_findings_snapshot([], path=path)  # 100
+
+    assert get_score_trend(path) == [10, 90, 100]
+
+
+def test_get_score_trend_respects_limit(tmp_path):
+    path = str(tmp_path / "findings_history.json")
+    # Scores: 100, 95, 90, 85, 80, 75, 70
+    for warn_count in range(7):
+        findings = [{"id": f"w{i}", "severity": "warning"} for i in range(warn_count)]
+        save_findings_snapshot(findings, path=path)
+
+    assert get_score_trend(path, limit=3) == [80, 75, 70]
+    assert get_score_trend(path, limit=5) == [90, 85, 80, 75, 70]
+    assert get_score_trend(path, limit=0) == []

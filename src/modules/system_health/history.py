@@ -161,6 +161,25 @@ def diff_with_previous(findings_list: Sequence[Any], path: Optional[str] = None)
     }
 
 
+def get_score_trend(path: Optional[str] = None, limit: int = 5) -> List[int]:
+    """Return the last `limit` persisted health scores in chronological order."""
+    if limit <= 0:
+        return []
+    history = _load_findings_history(path)
+    scores: List[int] = []
+    for entry in history:
+        if not isinstance(entry, dict):
+            continue
+        val = entry.get("score")
+        if isinstance(val, bool) or val is None:
+            continue
+        try:
+            scores.append(int(val))
+        except (TypeError, ValueError):
+            continue
+    return scores[-limit:]
+
+
 def _dismissed_path(app_data_dir: str) -> str:
     return os.path.join(app_data_dir, "system_health", "dismissed_findings.json")
 

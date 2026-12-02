@@ -30,12 +30,13 @@ def test_module_declares_the_right_admin_model():
 def test_create_widget_builds_tabs(qapp):
     module, app = _module(qapp)
     try:
-        assert module._tabs.count() == 5
+        assert module._tabs.count() == 6
         assert module._tabs.tabText(0) == "Findings"
         assert module._tabs.tabText(1) == "Servicing"
         assert module._tabs.tabText(2) == "Latency & Timers"
         assert module._tabs.tabText(3) == "Storage & Boot Health"
         assert module._tabs.tabText(4) == "Crash & Stability"
+        assert module._tabs.tabText(5) == "Power & Thermal"
         # Verify upgraded widgets exist and are initialized
         assert hasattr(module, "_score_banner")
         assert hasattr(module, "_fix_finding_btn")
@@ -57,6 +58,7 @@ def test_create_widget_builds_tabs(qapp):
         assert hasattr(module, "_lbl_bcd_val")
         assert hasattr(module, "_latency_out")
         assert module._crash_stability_tab is not None
+        assert module._power_thermal_tab is not None
     finally:
         app.shutdown()
 

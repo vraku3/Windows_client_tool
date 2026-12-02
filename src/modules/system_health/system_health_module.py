@@ -153,8 +153,10 @@ class SystemHealthModule(BaseModule):
         self._diff_info = {}
         self._dismissed_ids = set()
         self._msi_devices = []
+        self._score_trend = []
         self._storage_boot_tab = None
         self._crash_stability_tab = None
+        self._power_thermal_tab = None
 
     def on_start(self, app) -> None:
         self.app = app
@@ -163,6 +165,7 @@ class SystemHealthModule(BaseModule):
         from PyQt6.QtWidgets import QTabWidget
         from modules.system_health.storage_boot_tab import StorageBootTab
         from modules.system_health.crash_stability_tab import CrashStabilityTab
+        from modules.system_health.power_thermal_tab import PowerThermalTab
         outer = QWidget()
         layout = QVBoxLayout(outer)
         self._tabs = QTabWidget()
@@ -170,11 +173,13 @@ class SystemHealthModule(BaseModule):
 
         self._storage_boot_tab = StorageBootTab()
         self._crash_stability_tab = CrashStabilityTab()
+        self._power_thermal_tab = PowerThermalTab()
         self._tabs.addTab(self._build_findings_tab(), "Findings")
         self._tabs.addTab(self._build_servicing_tab(), "Servicing")
         self._tabs.addTab(self._build_latency_tab(), "Latency & Timers")
         self._tabs.addTab(self._storage_boot_tab, "Storage & Boot Health")
         self._tabs.addTab(self._crash_stability_tab, "Crash & Stability")
+        self._tabs.addTab(self._power_thermal_tab, "Power & Thermal")
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
         explain(outer, INTRO, CONTROLS, HEADERS, TABS)
@@ -856,6 +861,10 @@ class SystemHealthModule(BaseModule):
                 parts.append(f"• {res_cnt} resolved")
             if dismissed_cnt:
                 parts.append(f"• {dismissed_cnt} dismissed")
+            trend = _hist.get_score_trend(path=snap_path, limit=5)
+            self._score_trend = trend
+            if len(trend) >= 2:
+                parts.append(f"• Trend: {' → '.join(str(s) for s in trend)}")
             self._score_banner.setText("  ".join(parts))
         except Exception:
             logger.debug("Could not compute health score/diff", exc_info=True)
@@ -1230,6 +1239,7 @@ class SystemHealthModule(BaseModule):
             "Latency & Timers": 2,
             "Storage & Boot Health": 3,
             "Crash & Stability": 4,
+            "Power & Thermal": 5,
         }
         if finding.jump in internal and hasattr(self, "_tabs"):
             self._tabs.setCurrentIndex(internal[finding.jump])
@@ -1250,8 +1260,19 @@ class SystemHealthModule(BaseModule):
 
         app_data = getattr(self.app, "app_data_dir", None)
         export_list = self._active_findings() or self._findings_data
-        html_text = render_health_report_html(export_list, score=self._last_health_score)
-        md_text = render_health_report_markdown(export_list, score=self._last_health_score)
+        dismissed_cnt = sum(1 for f in self._findings_data if f.id in self._dismissed_ids)
+        html_text = render_health_report_html(
+            export_list,
+            score=self._last_health_score,
+            trend=self._score_trend,
+            dismissed_count=dismissed_cnt,
+        )
+        md_text = render_health_report_markdown(
+            export_list,
+            score=self._last_health_score,
+            trend=self._score_trend,
+            dismissed_count=dismissed_cnt,
+        )
 
         from PyQt6.QtWidgets import QApplication
         app = QApplication.instance()
@@ -1883,6 +1904,8 @@ class SystemHealthModule(BaseModule):
                 self._storage_boot_tab.load()
         elif self._crash_stability_tab is not None and self._tabs.widget(index) is self._crash_stability_tab:
             self._crash_stability_tab.auto_load()
+        elif self._power_thermal_tab is not None and self._tabs.widget(index) is self._power_thermal_tab:
+            self._power_thermal_tab.auto_load()
 
     def on_activate(self) -> None:
         self._refresh_findings()
@@ -1894,6 +1917,8 @@ class SystemHealthModule(BaseModule):
             self._latency_worker.cancel()
         if hasattr(self, "_crash_stability_tab") and self._crash_stability_tab is not None:
             self._crash_stability_tab.cancel()
+        if hasattr(self, "_power_thermal_tab") and self._power_thermal_tab is not None:
+            self._power_thermal_tab.cancel()
 
     def on_stop(self) -> None:
         self.cancel_all_workers()
@@ -1901,6 +1926,8 @@ class SystemHealthModule(BaseModule):
             self._storage_boot_tab.cancel()
         if hasattr(self, "_crash_stability_tab") and self._crash_stability_tab is not None:
             self._crash_stability_tab.cancel()
+        if hasattr(self, "_power_thermal_tab") and self._power_thermal_tab is not None:
+            self._power_thermal_tab.cancel()
 
     def get_status_info(self) -> str:
         return "System Health"

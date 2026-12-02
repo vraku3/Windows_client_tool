@@ -50,3 +50,47 @@ def test_write_health_report(tmp_path):
     assert "health-audit-" in path
     from pathlib import Path
     assert Path(path).read_text(encoding="utf-8") == "<html>Health Test</html>"
+
+
+def test_render_health_report_html_with_trend_and_dismissed():
+    findings = [
+        SimpleNamespace(id="warn1", severity="warning", title="Orphaned Task",
+                        detail="Target exe missing", evidence="", jump=""),
+    ]
+    html = render_health_report_html(
+        findings,
+        {"hostname": "TREND-PC"},
+        score=90,
+        trend=[15, 72, 90],
+        dismissed_count=3,
+    )
+    assert "Score Trend: 15 → 72 → 90" in html
+    assert "(3 dismissed)" in html
+
+
+def test_render_health_report_html_omits_short_trend_and_zero_dismissed():
+    html = render_health_report_html([], {"hostname": "CLEAN-PC"}, score=100, trend=[100], dismissed_count=0)
+    assert "Score Trend:" not in html
+    assert "dismissed" not in html
+
+
+def test_render_health_report_markdown_with_trend_and_dismissed():
+    findings = [
+        SimpleNamespace(id="err1", severity="error", title="Corrupt Store",
+                        detail="CBS error", evidence="", jump=""),
+    ]
+    md = render_health_report_markdown(
+        findings,
+        {"hostname": "TREND-PC"},
+        score=85,
+        trend=[15, 72, 90],
+        dismissed_count=2,
+    )
+    assert "Score Trend: 15 → 72 → 90" in md
+    assert "(2 dismissed)" in md
+
+
+def test_render_health_report_markdown_omits_short_trend_and_zero_dismissed():
+    md = render_health_report_markdown([], {"hostname": "CLEAN-PC"}, score=100, trend=[100], dismissed_count=0)
+    assert "Score Trend:" not in md
+    assert "dismissed" not in md

@@ -1991,6 +1991,95 @@ def check_vss_shadow_storage() -> List[Finding]:
     return evaluate_vss_shadow_storage(rc, output)
 
 
+# ---- multi-volume disk free space ------------------------------------------------
+
+def evaluate_all_volumes_free_space(volumes: List[Dict[str, Any]]) -> List[Finding]:
+    """Evaluate fixed-volume free space across all drives >= 20 GB."""
+    flagged: List[Tuple[str, str, str]] = []  # (drive, severity, evidence_line)
+    has_error = False
+
+    for v in volumes:
+        if not isinstance(v, dict):
+            continue
+        total_gb = float(v.get("total_gb") or 0.0)
+        if total_gb < 20.0:
+            continue
+        free_gb = float(v.get("free_gb") or 0.0)
+        raw_pct = v.get("free_pct")
+        free_pct = float(raw_pct) if raw_pct is not None else ((free_gb / total_gb) * 100.0 if total_gb > 0 else 0.0)
+        drive = str(v.get("drive") or "Unknown")
+
+        if free_pct < 5.0 or free_gb < 5.0:
+            sev = "error"
+            has_error = True
+        elif free_pct < 10.0 or free_gb < 15.0:
+            sev = "warning"
+        else:
+            continue
+
+        line = f"• {drive} — {free_gb:.1f} GB free of {total_gb:.1f} GB ({free_pct:.1f}%)"
+        flagged.append((drive, sev, line))
+
+    if not flagged:
+        return []
+
+    severity = "error" if has_error else "warning"
+    if len(flagged) == 1:
+        title = (
+            f"Critically low disk space on {flagged[0][0]}"
+            if has_error else f"Low disk space on {flagged[0][0]}"
+        )
+    else:
+        title = (
+            f"Critically low disk space on {len(flagged)} volume(s)"
+            if has_error else f"Low disk space on {len(flagged)} volume(s)"
+        )
+
+    return [Finding(
+        id="disk_space:low_volumes",
+        title=title,
+        detail=(
+            "Running fixed volumes near capacity increases SSD write amplification, degrades NTFS "
+            "performance, and can cause GPU shader cache, game patch, and Windows Update failures. "
+            "Free up space in Cleanup or inspect large folders in TreeSize."
+        ),
+        severity=severity,
+        evidence="\n".join(line for _, _, line in flagged),
+        jump="Cleanup",
+    )]
+
+
+def check_all_volumes_free_space() -> List[Finding]:
+    """Read fixed-volume free space via psutil with per-mountpoint OSError protection."""
+    import psutil
+    try:
+        parts = psutil.disk_partitions(all=False)
+    except OSError as exc:
+        logger.warning("Could not enumerate disk partitions: %s", exc)
+        return [_unknown("disk_space", "volume free space", str(exc), jump="Cleanup")]
+
+    gb = 1024 ** 3
+    volumes: List[Dict[str, Any]] = []
+    for p in parts:
+        opts = (p.opts or "").lower()
+        if "cdrom" in opts or "fixed" not in opts:
+            continue
+        try:
+            usage = psutil.disk_usage(p.mountpoint)
+        except OSError as exc:
+            logger.debug("Could not read disk usage for %s: %s", p.mountpoint, exc)
+            continue
+        if usage.total <= 0:
+            continue
+        volumes.append({
+            "drive": p.mountpoint,
+            "total_gb": usage.total / gb,
+            "free_gb": usage.free / gb,
+            "free_pct": (usage.free / usage.total) * 100.0,
+        })
+    return evaluate_all_volumes_free_space(volumes)
+
+
 # ---- entry point -----------------------------------------------------------------
 
 CHECKS: Tuple[Tuple[str, Callable[[], List[Finding]]], ...] = (
@@ -2020,6 +2109,7 @@ CHECKS: Tuple[Tuple[str, Callable[[], List[Finding]]], ...] = (
     ("thermal/power throttling", check_thermal_power_throttling),
     ("application stability", check_app_stability),
     ("VSS shadow storage", check_vss_shadow_storage),
+    ("volume free space", check_all_volumes_free_space),
 )
 
 

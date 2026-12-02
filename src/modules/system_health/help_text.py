@@ -29,5 +29,8 @@ TABS = {'Findings': 'Read-only checks for pending servicing, orphaned tasks, upg
                           'or rebooting into WinRE require confirmation and administrator rights.',
  'Crash & Stability': 'Inspect decoded BSOD / BugCheck history (Event 1001), Minidump and LiveKernelReports '
                       'dump files, and recent Application Error / Hang crash rankings. Supports cleaning old '
-                      'dump files and launching Windows Memory Diagnostic.'}
+                      'dump files and launching Windows Memory Diagnostic.',
+ 'Power & Thermal': 'Inspect active Power Plan settings (CPU min/max, boost mode, PCIe ASPM, USB Selective '
+                    'Suspend, Disk Idle), sleep blockers (powercfg /requests), last wake source, wake timers, '
+                    'and wake-armed devices with one-click disarm and 5-second Energy Report generation.'}
 

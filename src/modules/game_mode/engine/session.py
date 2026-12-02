@@ -1244,6 +1244,13 @@ def _turn_on(system, choices: Choices, journal: Journal, log: Log, own_pid: int,
     if effective_io == "off" and target_game:
         effective_io = "high"
 
+    journal.data["game_tuning"] = {
+        "bound_game": choices.bound_game,
+        "affinity_mode": effective_affinity if (is_x3d or choices.affinity_mode != "off") else "off",
+        "priority_boost": effective_prio if (target_game or choices.priority_boost != "off") else "high",
+        "game_io_priority": effective_io if (target_game or choices.game_io_priority != "off") else "high",
+        "disable_power_throttling": bool(choices.disable_power_throttling),
+    }
     if target_game and choices.prefer_discrete_gpu:
         on.discrete_gpu(target_game, choices.prefer_discrete_gpu)
     if choices.lower:
@@ -1355,9 +1362,44 @@ def _enforce(system, journal: Journal, log: Log,
             log(INFO, f"{label} was started again by Windows -- stopped it again")
 
     # Keep newly spawned helper processes (Battle.net/WebView2/Adrenalin) pinned to
-    # the background CCD if this session is actively using Dual-CCD X3D Isolation.
+    # the background CCD, and tune the bound game if it was launched after Game Mode ON.
+    _enforce_late_game_tuning(system, journal, log)
     _enforce_ccd_isolation(system, journal, log, cancel_check)
     return count
+
+
+def _enforce_late_game_tuning(system, journal: Journal, log: Log) -> int:
+    """If the bound/detected game started AFTER Game Mode turned ON, tune it immediately."""
+    cfg = journal.data.get("game_tuning")
+    if not isinstance(cfg, dict):
+        return 0
+    target_game = detect_running_game(system, cfg.get("bound_game", ""))
+    if not target_game:
+        return 0
+    wanted = os.path.basename(target_game).casefold()
+    already_pids = {
+        e.get("pid") for e in journal.actions
+        if isinstance(e, dict) and e.get("done") and not e.get("undone")
+        and (e.get("exe") or "").casefold() == wanted
+        and e.get("kind") in ("priority", "affinity", "io_priority")
+    }
+    try:
+        procs = [p for p in system.processes() if p.name.casefold() == wanted and p.pid not in already_pids]
+    except Exception:
+        return 0
+    if not procs:
+        return 0
+    on = _On(system, journal, log)
+    prio = cfg.get("priority_boost") or "high"
+    io_prio = cfg.get("game_io_priority") or "high"
+    aff = cfg.get("affinity_mode") or ("ccd0" if dual_ccd_x3d(system.cpu_name()) else "off")
+    if prio != "off":
+        on.boost_priority(target_game, prio)
+    if io_prio != "off":
+        on.boost_io_priority(target_game, io_prio)
+    on.tune_game(target_game, aff, bool(cfg.get("disable_power_throttling", True)), os.cpu_count() or 0)
+    journal.save()
+    return len(procs)
 
 
 def _enforce_ccd_isolation(system, journal: Journal, log: Log,

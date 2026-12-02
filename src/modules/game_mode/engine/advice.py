@@ -91,6 +91,7 @@ class Facts:
     active_overlays: List[str] = field(default_factory=list)
     l3_summary: str = ""
     shader_caches: List[tuple] = field(default_factory=list)  # (label, bytes)
+    nic_power_saving: List[str] = field(default_factory=list)  # e.g. ["Realtek PCIe 5GbE: Green Ethernet, Power Saving Mode"]
 
 
 # ---- reading -------------------------------------------------------------------------------------
@@ -213,6 +214,50 @@ def _read_shader_caches() -> List[tuple]:
     return out
 
 
+def _read_nic_power_saving() -> List[str]:
+    """Read NIC registry class keys for Realtek/Intel power-saving flags (no NIC reset, zero PowerShell)."""
+    import winreg
+    cls_path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"
+    checks = (
+        ("EnableGreenEthernet", "Green Ethernet"),
+        ("PowerSavingMode", "Power Saving Mode"),
+        ("EEE", "Energy-Efficient Ethernet"),
+        ("*EEE", "Energy-Efficient Ethernet"),
+    )
+    findings_out: List[str] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, cls_path) as root:
+            idx = 0
+            while True:
+                try:
+                    sub_name = winreg.EnumKey(root, idx)
+                    idx += 1
+                except OSError:
+                    break
+                if not sub_name.isdigit():
+                    continue
+                try:
+                    with winreg.OpenKey(root, sub_name) as sub:
+                        desc = str(winreg.QueryValueEx(sub, "DriverDesc")[0] or "")
+                        if not desc or any(skip in desc.lower() for skip in ("virtual", "hyper-v", "loopback", "wan miniport", "bluetooth", "tap-", "wintun")):
+                            continue
+                        enabled = []
+                        for val_name, label in checks:
+                            try:
+                                raw = str(winreg.QueryValueEx(sub, val_name)[0]).strip()
+                                if raw in ("1", "2") and label not in enabled:
+                                    enabled.append(label)
+                            except OSError:
+                                continue
+                        if enabled:
+                            findings_out.append(f"{desc}: {', '.join(enabled)}")
+                except OSError:
+                    continue
+    except OSError as exc:
+        logger.debug("game mode: NIC class registry unreadable: %s", exc)
+    return findings_out
+
+
 def _read_topology_summary() -> str:
     try:
         from . import cpu_topology
@@ -286,6 +331,7 @@ def collect(system, own_pid: int, session: int) -> Facts:
     f.timer_cur_ms, f.timer_max_ms, f.timer_min_ms = _query_timer_resolution()
     f.l3_summary = _read_topology_summary()
     f.shader_caches = _read_shader_caches()
+    f.nic_power_saving = _read_nic_power_saving()
     speed = _reg_value(system, r"Control Panel\Mouse", "MouseSpeed")
     f.mouse_speed = None if speed is None else str(speed)
     f.displays = _displays()
@@ -545,11 +591,20 @@ def _apps(f: Facts) -> List[Finding]:
 
 
 def _network(f: Facts) -> List[Finding]:
+    out: List[Finding] = []
     if f.vpn_up:
-        return [Finding(INFO, "A VPN adapter is up: " + ", ".join(f.vpn_up),
-                        "If the VPN is connected, game traffic goes through it -- more latency.",
-                        "Disconnect it (or split-tunnel the game) before online play.")]
-    return []
+        out.append(Finding(INFO, "A VPN adapter is up: " + ", ".join(f.vpn_up),
+                           "If the VPN is connected, game traffic goes through it -- more latency.",
+                           "Disconnect it (or split-tunnel the game) before online play."))
+    for item in f.nic_power_saving:
+        out.append(Finding(
+            WARN, f"NIC power-saving enabled ({item})",
+            "Ethernet power-saving features (Green Ethernet, Power Saving Mode, EEE) can cause "
+            "random 50-200 ms latency spikes or brief disconnects in online games. "
+            "Game Mode does not toggle them mid-session because changing NIC settings drops the link briefly.",
+            "Device Manager > Network adapters > Properties > Advanced > disable before launching your game.",
+        ))
+    return out
 
 
 def _antivirus(f: Facts) -> List[Finding]:

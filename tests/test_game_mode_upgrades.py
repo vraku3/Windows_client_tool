@@ -315,5 +315,93 @@ def test_lower_memory_priority_demotes_helpers_and_restores():
     assert mem_prios[20] == 5 and mem_prios[40] == 5
 
 
+def test_nic_power_saving_finding_and_real_reader():
+    # Real machine reader must not raise and returns list of strings
+    real = advice._read_nic_power_saving()
+    assert isinstance(real, list)
+
+    f = advice.Facts(nic_power_saving=["Realtek PCIe 5GbE: Green Ethernet, Power Saving Mode"])
+    found = advice.findings(f)
+    nic = next(x for x in found if "NIC power-saving enabled" in x.title)
+    assert nic.level == advice.WARN
+    assert "Green Ethernet" in nic.title
+
+
+def test_enforce_tunes_late_launched_wow():
+    from modules.game_mode.engine.system import Proc
+
+    boosted = {}
+    pinned = {}
+
+    class FakeSys:
+        def cpu_name(self):
+            return "AMD Ryzen 9 9950X3D 16-Core Processor"
+
+        def processes(self):
+            return [Proc(777, 0, "Wow.exe", 1, 100, 1.0)]
+
+        def details(self, pid):
+            return (r"C:\Games\Wow.exe", "", False)
+
+        def alive(self, pid, ct):
+            return True
+
+        def priority(self, pid):
+            return 32
+
+        def set_priority(self, pid, val):
+            boosted[pid] = val
+            return None
+
+        def io_priority(self, pid):
+            return 2
+
+        def set_io_priority(self, pid, val):
+            return None
+
+        def get_affinity(self, pid):
+            return 0xFFFFFFFF
+
+        def set_affinity(self, pid, mask):
+            pinned[pid] = mask
+            return None
+
+        def power_throttling(self, pid):
+            return True
+
+        def set_power_throttling(self, pid, enabled):
+            return None
+
+    class FakeJournal:
+        def __init__(self):
+            self.data = {
+                "game_tuning": {
+                    "bound_game": "Wow.exe",
+                    "affinity_mode": "ccd0",
+                    "priority_boost": "high",
+                    "game_io_priority": "high",
+                    "disable_power_throttling": True,
+                }
+            }
+            self.actions = []
+
+        def record(self, entry):
+            self.actions.append(entry)
+            return entry
+
+        def mark_done(self, entry):
+            entry["done"] = True
+
+        def save(self):
+            pass
+
+    j = FakeJournal()
+    count = session._enforce_late_game_tuning(FakeSys(), j, lambda _l, _m: None)
+    assert count == 1
+    assert 777 in boosted
+    assert 777 in pinned
+
+
+
 
 

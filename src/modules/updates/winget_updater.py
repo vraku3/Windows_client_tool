@@ -261,17 +261,29 @@ def find_install_location(winget_id: str, package_name: str = "") -> Optional[st
 
 
 def _exclusive_available(path: str) -> bool:
-    """Probe a staged file with zero sharing; never modify or delete it."""
-    import win32file
-    import win32con
-    import pywintypes
-    try:
-        handle = win32file.CreateFile(path, win32con.GENERIC_READ, 0, None,
-                                      win32con.OPEN_EXISTING, 0, None)
-        handle.Close()
+    """Probe a staged file with zero sharing via native kernel32; never modify or delete it."""
+    import ctypes
+    from ctypes import wintypes
+
+    GENERIC_READ = 0x80000000
+    OPEN_EXISTING = 3
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.CreateFileW(
+        path, GENERIC_READ, 0, None, OPEN_EXISTING, 0, None,
+    )
+    if handle != INVALID_HANDLE_VALUE:
+        kernel32.CloseHandle(handle)
         return True
-    except (OSError, pywintypes.error):
-        return not os.path.exists(path)
+    return not os.path.exists(path)
 
 
 def _wait_staged_installer(winget_id: str, version: str, log: Callable[[str], None]) -> bool:

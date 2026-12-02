@@ -146,7 +146,7 @@ def run_wu_stage(app, log: LogFn, is_cancelled: CancelFn, *, context="run_all") 
         log(f"Windows Update: skipped — {reason}")
         return {"results": waiting, "reboot_required": bool(waiting), "installed_count": 0,
                 "pending_restart_count": len(waiting), "held": held,
-                "deferred": deferred}
+                "deferred": deferred, "status": "SKIPPED", "error": reason}
 
     if app.config.get("updates.restore_point_before_install", True):
         from core.system_restore import create_restore_point

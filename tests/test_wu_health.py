@@ -18,12 +18,28 @@ def test_running_services_and_start_types_are_named():
     assert row["error"] == ""
 
 
-def test_a_stopped_service_is_a_problem():
-    row = wu_health.read_service("bits", "BITS",
-                                 lambda _n: status(1), lambda _n: config(3))
-    assert row["state"] == "Stopped"
-    assert wu_health.problems([row]) == [row]
-    assert "BITS: Stopped" in wu_health.summary([row])
+def test_a_stopped_automatic_service_is_a_problem_but_manual_is_idle():
+    auto_stopped = wu_health.read_service("cryptsvc", "Cryptographic Services",
+                                          lambda _n: status(1), lambda _n: config(2))
+    assert auto_stopped["state"] == "Stopped"
+    assert wu_health.problems([auto_stopped]) == [auto_stopped]
+    assert "Cryptographic Services: Stopped" in wu_health.summary([auto_stopped])
+
+    manual_stopped = wu_health.read_service("msiserver", "Windows Installer",
+                                            lambda _n: status(1), lambda _n: config(3))
+    assert manual_stopped["state"] == "Stopped"
+    assert wu_health.problems([manual_stopped]) == []
+
+    disabled = wu_health.read_service("wuauserv", "Windows Update",
+                                      lambda _n: status(1), lambda _n: config(4))
+    assert wu_health.problems([disabled]) == [disabled]
+    assert "Disabled" in wu_health.summary([disabled])
+
+
+def test_real_native_scm_reads_windows_update_services():
+    rows = wu_health.read_all()
+    assert len(rows) == len(wu_health.SERVICES)
+    assert all(r["state"] != "Unreadable" for r in rows)
 
 
 def test_an_unreadable_service_keeps_its_reason():
@@ -47,8 +63,8 @@ def test_an_unreadable_start_type_does_not_hide_a_running_state():
     assert row["start_type"].startswith("Unreadable")
 
 
-def test_summary_says_all_running_when_they_are():
-    rows = [{"label": "A", "state": "Running", "error": ""},
-            {"label": "B", "state": "Running", "error": ""}]
-    assert wu_health.summary(rows) == "All Windows Update services are running."
+def test_summary_says_all_healthy_when_they_are():
+    rows = [{"label": "A", "state": "Running", "start_type": "Automatic", "error": ""},
+            {"label": "B", "state": "Stopped", "start_type": "Manual", "error": ""}]
+    assert wu_health.summary(rows) == "All Windows Update services are healthy."
     assert wu_health.problems(rows) == []

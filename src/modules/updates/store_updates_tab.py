@@ -219,9 +219,17 @@ class _StoreUpdatesTab(QWidget):
         w = Worker(_run)
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.result.connect(self._on_update_done)
+        w.signals.cancelled.connect(self._on_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
+
+    def _on_cancelled(self) -> None:
+        self._updating = False
+        if not _widget_valid(self._status_lbl):
+            return
+        self._sync_buttons()
+        self._status_lbl.setText("Cancelled.")
 
     def _on_update_done(self, results) -> None:
         self._updating = False
@@ -235,7 +243,8 @@ class _StoreUpdatesTab(QWidget):
             self._finish_callback()
 
     def _do_trigger(self):
-        self._trigger_btn.setEnabled(False)
+        self._updating = True
+        self._sync_buttons()
         self._status_lbl.setText("Verifying Store updates (up to 90s)...")
         self._log.clear()
         self._log.appendPlainText(
@@ -263,19 +272,23 @@ class _StoreUpdatesTab(QWidget):
         w = COMWorker(_run)
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.result.connect(self._on_trigger_done)
+        w.signals.cancelled.connect(self._on_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
 
     def _on_trigger_done(self, result) -> None:
-        self._sync_buttons()
+        self._updating = False
         if not _widget_valid(self._status_lbl):
             return
+        self._sync_buttons()
         self._status_lbl.setText(result.message)
         self._log.appendPlainText(result.message)
 
     def _on_error(self, err: str):
         self._updating = False
+        if not _widget_valid(self._status_lbl):
+            return
         self._sync_buttons()
         self._reset_btn.setEnabled(True)
         self._log.appendPlainText(f"Error: {err}")
@@ -316,10 +329,11 @@ class _StoreUpdatesTab(QWidget):
         QThreadPool.globalInstance().start(w)
 
     def _on_reset_done(self, _result) -> None:
+        if not _widget_valid(self._reset_btn):
+            return
         self._reset_btn.setEnabled(True)
         self._log.appendPlainText("Store cache reset.")
 
     def _cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        from core.worker import retire
+        retire(self._workers)

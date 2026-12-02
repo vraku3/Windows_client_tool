@@ -34,9 +34,13 @@ def render(update) -> str:
     def text(value):
         return html.escape(str(value or "—"))
 
+    from modules.updates.windows_updater import reboot_text
+    reboot_val = getattr(update, "reboot", "")
+    if isinstance(reboot_val, int):
+        reboot_val = reboot_text(update)
     rows = [("Classification", getattr(update, "classification", "")),
             ("Severity", getattr(update, "severity", "")),
-            ("Restart behaviour", getattr(update, "reboot", "")),
+            ("Restart behaviour", reboot_val),
             ("Released", getattr(update, "release_date", ""))]
     if getattr(update, "driver", False):
         rows += [("Driver class", getattr(update, "driver_class", "")),

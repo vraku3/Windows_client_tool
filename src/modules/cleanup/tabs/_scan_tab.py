@@ -1103,6 +1103,8 @@ class _ScanTab(QWidget):
         treesize_act.setToolTip("Open and analyze this folder in TreeSize")
         copy_act = menu.addAction("Copy path")
         copy_act.setToolTip("Copy the full path to the clipboard")
+        locks_act = menu.addAction("Check what's locking this…")
+        locks_act.setToolTip("Inspect which running processes hold open handles to files here (Restart Manager)")
         exclude_act = menu.addAction("Exclude this path from all scans…")
         exclude_act.setToolTip("Never offer or clean this path again, on any Cleanup tab")
         chosen = menu.exec(self._tree.viewport().mapToGlobal(pos))
@@ -1112,6 +1114,8 @@ class _ScanTab(QWidget):
             self._open_treesize(si.path if si.is_dir else os.path.dirname(si.path))
         elif chosen == copy_act:
             self._copy_path(si.path)
+        elif chosen == locks_act:
+            self._check_locks(si.path, si.is_dir)
         elif chosen == exclude_act:
             self._exclude_path(si.path)
 
@@ -1138,6 +1142,86 @@ class _ScanTab(QWidget):
     def _copy_path(self, path: str):
         QApplication.clipboard().setText(path)
         self._status.setText(f"Copied: {path}")
+
+    def _check_locks(self, path: str, is_dir: bool) -> None:
+        """Query Windows Restart Manager off the UI thread for processes locking `path`."""
+        self._status.setText(f"Checking file locks on {os.path.basename(path) or path}…")
+
+        def _run(worker):
+            from modules.cleanup.cleanup_scanner.lock_owners import owners_of
+
+            files = []
+            if not is_dir:
+                if os.path.isfile(path):
+                    files.append(path)
+            else:
+                stack = [path]
+                while stack and len(files) < 200:
+                    if worker.is_cancelled:
+                        return None
+                    cur = stack.pop()
+                    try:
+                        with os.scandir(cur) as it:
+                            for entry in it:
+                                if len(files) >= 200:
+                                    break
+                                try:
+                                    if entry.is_symlink():
+                                        continue
+                                    if entry.is_file(follow_symlinks=False):
+                                        files.append(entry.path)
+                                    elif entry.is_dir(follow_symlinks=False):
+                                        stack.append(entry.path)
+                                except OSError:
+                                    continue
+                    except OSError:
+                        continue
+            if not files:
+                return (0, {})
+            return (len(files), owners_of(files))
+
+        def _done(res):
+            if not widget_is_valid(self) or res is None:
+                return
+            checked_count, owners = res
+            if not checked_count:
+                self._status.setText("No files found to check for locks.")
+                QMessageBox.information(
+                    self, "Lock Inspector",
+                    f"No files were found under:\n{path}")
+                return
+            by_proc = {}
+            for fpath, procs in owners.items():
+                for proc in procs:
+                    by_proc.setdefault(proc, []).append(os.path.basename(fpath))
+            if not by_proc:
+                self._status.setText(f"Checked {checked_count} file(s): no locks found.")
+                QMessageBox.information(
+                    self, "Lock Inspector",
+                    f"Checked {checked_count} file(s) under:\n{path}\n\n"
+                    "No running processes currently hold Restart Manager locks on them.")
+                return
+            lines = [
+                f"• {proc} — {len(fnames)} file(s) (e.g. {', '.join(fnames[:3])})"
+                for proc, fnames in sorted(by_proc.items(), key=lambda kv: -len(kv[1]))
+            ]
+            self._status.setText(f"{len(by_proc)} process(es) locking files under {os.path.basename(path) or path}.")
+            QMessageBox.information(
+                self, "Lock Inspector",
+                f"Processes holding open handles under:\n{path}\n\n"
+                + "\n".join(lines[:15])
+                + "\n\nClose these applications before cleaning to reclaim the locked files.")
+
+        def _err(msg: str):
+            if not widget_is_valid(self):
+                return
+            self._status.setText(f"Lock check failed: {msg}")
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
 
     def _exclude_path(self, path: str) -> None:
         """Never offer `path` (or anything under it) again, on any tab.

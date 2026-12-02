@@ -1,9 +1,11 @@
 """Pause and resume Windows Update through the UX settings key.
 
 Windows Settings writes these values under
-HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\UX\\Settings.
-Pausing is reversible by deleting the values; the real limit (35 days) is
-Windows', not an arbitrary app rule. Writes need administrator rights.
+HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings (verified on Windows 11
+26H2: SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\UX\\Settings
+does not exist). Pausing is reversible by deleting the values; the real limit
+(35 days) is Windows', not an arbitrary app rule. Writes need administrator
+rights.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-UX_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\UX\Settings"
+UX_KEY = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings"
 VALUE_NAMES = (
     "PauseFeatureUpdatesStartTime",
     "PauseFeatureUpdatesEndTime",

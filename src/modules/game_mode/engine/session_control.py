@@ -57,10 +57,39 @@ def priority_value(mode: str) -> Optional[int]:
     return {"above": ABOVE_NORMAL, "high": HIGH}.get((mode or "").lower())
 
 
-def affinity_mask(mode: str, total_threads: int) -> Optional[int]:
-    """Low/high half mask for CCD0/CCD1 on a 2-CCD CPU; None when off/unknown."""
+def affinity_mask(mode: str, total_threads: int, topology=None) -> Optional[int]:
+    """Hardware-accurate affinity mask for CCD0/CCD1/P-cores/E-cores.
+
+    Uses native `GetLogicalProcessorInformationEx` L3 CCD / EfficiencyClass
+    masks when available (falling back to low/high half split for synthetic
+    `total_threads` values or single-domain CPUs).
+    """
     mode = (mode or "").lower()
-    if mode not in ("ccd0", "ccd1") or not total_threads or total_threads < 2:
+    if mode not in ("ccd0", "ccd1", "pcores", "ecores") or not total_threads or total_threads < 2:
+        return None
+    if topology is None:
+        try:
+            from . import cpu_topology
+            topo = cpu_topology.query_topology()
+            # Only trust live topology if its group-0 thread count matches total_threads
+            # (preserves synthetic unit tests that pass total_threads=16 on a 32-thread host).
+            topo_threads = sum(d.threads for d in topo.l3_domains if d.group == 0)
+            if topo_threads == int(total_threads):
+                topology = topo
+        except Exception:
+            topology = None
+
+    if topology is not None:
+        if mode == "ccd0" and topology.vcache_mask:
+            return topology.vcache_mask
+        if mode == "ccd1" and topology.non_vcache_mask:
+            return topology.non_vcache_mask
+        if mode == "pcores" and topology.pcore_mask:
+            return topology.pcore_mask
+        if mode == "ecores" and topology.ecore_mask:
+            return topology.ecore_mask
+
+    if mode in ("pcores", "ecores"):
         return None
     half = max(1, int(total_threads) // 2)
     low = (1 << half) - 1

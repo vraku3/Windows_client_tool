@@ -40,6 +40,7 @@ DEFAULT_TTL_SECONDS = 60.0
 
 _lock = threading.Lock()
 _entries: Dict[Tuple[str, int], Tuple[float, ScanResult]] = {}
+_generation: int = 0
 
 
 def _copy(result: ScanResult) -> ScanResult:
@@ -90,19 +91,24 @@ def cached_scan(scanner: Callable[..., ScanResult], min_age_days: int = 0,
         entry = _entries.get(key)
         if entry is not None and now - entry[0] < ttl_seconds:
             return _excluded(_copy(entry[1]))
+        start_gen = _generation
 
     # Deliberately outside the lock: scans are seconds long, and holding it
     # would serialise every tab's worker behind the slowest walk.
     result = scanner(min_age_days=min_age_days)
 
     with _lock:
-        _entries[key] = (time.monotonic(), result)
+        # Only cache if invalidate() did not run while this scan was in flight.
+        if _generation == start_gen:
+            _entries[key] = (time.monotonic(), result)
     return _excluded(_copy(result))
 
 
 def invalidate() -> None:
     """Forget every measurement. Called after anything is deleted."""
+    global _generation
     with _lock:
+        _generation += 1
         count = len(_entries)
         _entries.clear()
     if count:

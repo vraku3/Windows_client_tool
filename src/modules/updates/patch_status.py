@@ -130,6 +130,33 @@ def read_history(limit: int = 1000, operations=(1,)) -> Tuple[Optional[List[Hist
     return out, ""
 
 
+def read_os_build() -> str:
+    """Return '26H2 · 26300.10075' from CurrentVersion, or '' if unreadable."""
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            0,
+            winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+        ) as key:
+            def _q(name: str) -> str:
+                try:
+                    return str(winreg.QueryValueEx(key, name)[0] or "")
+                except OSError:
+                    return ""
+            ver = _q("DisplayVersion") or _q("ReleaseId")
+            build = _q("CurrentBuildNumber")
+            ubr = _q("UBR")
+            full_build = f"{build}.{ubr}" if build and ubr else build
+            if ver and full_build:
+                return f"{ver} · {full_build}"
+            return full_build or ver
+    except OSError as exc:
+        logger.debug("Could not read OS build from registry: %s", exc)
+        return ""
+
+
 def read_patch_status(reader: Callable = read_history) -> Tuple[Optional[PatchStatus], str]:
     entries, reason = reader()
     if entries is None:

@@ -279,7 +279,7 @@ class _AppUpdatesTab(QWidget):
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("Filter:"))
         self._filter_edit = QLineEdit()
-        self._filter_edit.setPlaceholderText("Filter by name, id, or sourceâ€¦")
+        self._filter_edit.setPlaceholderText("Filter by name, id, or source…")
         filter_row.addWidget(self._filter_edit, 1)
         self._source_filter = QComboBox()
         self._source_filter.addItem("All sources", None)
@@ -666,21 +666,33 @@ class _AppUpdatesTab(QWidget):
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.progress.connect(self._progress.setValue)
         w.signals.result.connect(self._on_update_done)
+        w.signals.cancelled.connect(self._on_update_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
+
+    def _on_update_cancelled(self):
+        self._installing = False
+        if not _widget_valid(self._progress):
+            return
+        self._progress.hide()
+        self._empty_state.action_button.setEnabled(True)
+        self._refresh_btn.setEnabled(True)
+        self._sync_action_buttons()
+        self._status_lbl.setText("App updates cancelled.")
 
     def _on_update_done(self, outcomes: dict):
         from core.timeline import record
         count = sum(bool(o) for o in outcomes.values())
         failed = sum(getattr(o, "state", "") in ("FAILED", "BROKEN", "STILL RUNNING") for o in outcomes.values())
         record(getattr(self.app, "app_data_dir", None), "updates", "install_failed" if failed else "install_complete", f"App updates: {count}/{len(outcomes)} confirmed installed", {"installed": count, "attempted": len(outcomes), "failed": failed}, "error" if failed else "warning" if count < len(outcomes) else "info")
-        self._package_activity.refresh()
         self._installing = False
+        if not _widget_valid(self._progress):
+            return
+        self._package_activity.refresh()
         self._sync_action_buttons()
         self._empty_state.action_button.setEnabled(True)
         self._refresh_btn.setEnabled(True)
-        self._update_all_btn.setEnabled(True)
         self._progress.hide()
         confirmed = sum(1 for o in outcomes.values() if o)
         _maybe_toast(
@@ -1038,7 +1050,7 @@ class _WinUpdatesTab(QWidget):
 
         filters_row = QHBoxLayout()
         self._wu_search = QLineEdit()
-        self._wu_search.setPlaceholderText("Search KB, title, classificationâ€¦")
+        self._wu_search.setPlaceholderText("Search KB, title, classification…")
         self._wu_search.setClearButtonEnabled(True)
         self._wu_severity = QComboBox()
         for label, value in (("Any severity", None), ("Critical", "critical"),
@@ -1250,7 +1262,7 @@ class _WinUpdatesTab(QWidget):
             if result_text.startswith("OK"):
                 result_item.setForeground(QColor(semantic("success")))
             elif result_text:
-                result_item.setForeground(QColor("#e06c75"))
+                result_item.setForeground(QColor(semantic("error")))
             self._table.setItem(row, 7, result_item)
             if u.pending_restart:
                 for col in range(self._table.columnCount()):
@@ -1462,9 +1474,22 @@ class _WinUpdatesTab(QWidget):
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.progress.connect(self._progress.setValue)
         w.signals.result.connect(self._on_download_done)
+        w.signals.cancelled.connect(self._on_op_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
+
+    def _on_op_cancelled(self):
+        self._op_worker = None
+        self._downloading = False
+        self._installing = False
+        if not _widget_valid(self._progress):
+            return
+        self._progress.hide()
+        self._refresh_btn.setEnabled(True)
+        self._empty_state.action_button.setEnabled(True)
+        self._sync_install_button()
+        self._status_lbl.setText("Operation cancelled.")
 
     def _on_download_done(self, results: List[DownloadResult]):
         self._op_worker = None
@@ -1501,7 +1526,7 @@ class _WinUpdatesTab(QWidget):
         if feature:
             names = "\n".join(f"• {u.title}" for u in feature[:6])
             if len(feature) > 6:
-                names += f"\nâ€¦ and {len(feature) - 6} more"
+                names += f"\n… and {len(feature) - 6} more"
             answer = QMessageBox.warning(
                 self, "Feature upgrade selected",
                 "This is a Windows feature upgrade, not a security or quality update:\n\n"
@@ -1581,7 +1606,7 @@ class _WinUpdatesTab(QWidget):
         def _run(worker):
             if app is not None and app.config.get("updates.restore_point_before_install", True):
                 from core.system_restore import create_restore_point
-                worker.signals.log_line.emit("Creating a System Restore point before installingâ€¦")
+                worker.signals.log_line.emit("Creating a System Restore point before installing…")
                 ok, _out = create_restore_point("Windows Client Tool — before WU install")
                 if not ok:
                     raise RuntimeError(
@@ -1625,6 +1650,7 @@ class _WinUpdatesTab(QWidget):
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.progress.connect(self._progress.setValue)
         w.signals.result.connect(self._on_install_done)
+        w.signals.cancelled.connect(self._on_op_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
@@ -1913,6 +1939,7 @@ class _WinUpdatesTab(QWidget):
         w = COMWorker(_run)
         w.signals.log_line.connect(self._log.appendPlainText)
         w.signals.result.connect(_done)
+        w.signals.cancelled.connect(self._on_op_cancelled)
         w.signals.error.connect(self._on_error)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
@@ -2070,9 +2097,40 @@ class _UpdateSettingsTab(QWidget):
         self._policy_refresh_btn.clicked.connect(self._load_policy)
         policy_row.addWidget(self._policy_refresh_btn)
         policy_row.addStretch()
+
+        # Local power-user policy controls (writes HKLM\...\Policies\WindowsUpdate)
+        ctrl_row = QHBoxLayout()
+        self._exclude_drivers_chk = QCheckBox("Exclude driver updates from Windows quality updates")
+        self._exclude_drivers_chk.setToolTip(
+            "Sets ExcludeWUDriversInQualityUpdate=1 in local policy so Windows Update "
+            "does not overwrite manually installed GPU/audio/chipset drivers."
+        )
+        self._exclude_drivers_chk.clicked.connect(self._on_toggle_exclude_drivers)
+        ctrl_row.addWidget(self._exclude_drivers_chk)
+        ctrl_row.addStretch()
+
+        pin_row = QHBoxLayout()
+        pin_row.addWidget(QLabel("Pin target release:"))
+        self._target_release_edit = QLineEdit()
+        self._target_release_edit.setPlaceholderText("e.g. 25H2 or 26H2")
+        self._target_release_edit.setMaximumWidth(140)
+        self._target_release_apply_btn = QPushButton("Pin release")
+        self._target_release_apply_btn.setToolTip(
+            "Sets TargetReleaseVersionInfo in local policy to stay on this feature release."
+        )
+        self._target_release_apply_btn.clicked.connect(self._on_apply_target_release)
+        self._target_release_clear_btn = QPushButton("Clear pin")
+        self._target_release_clear_btn.clicked.connect(self._on_clear_target_release)
+        pin_row.addWidget(self._target_release_edit)
+        pin_row.addWidget(self._target_release_apply_btn)
+        pin_row.addWidget(self._target_release_clear_btn)
+        pin_row.addStretch()
+
         policy_lay.addWidget(policy_desc)
         policy_lay.addWidget(self._policy_table)
         policy_lay.addLayout(policy_row)
+        policy_lay.addLayout(ctrl_row)
+        policy_lay.addLayout(pin_row)
         return policy_box
 
     def _build_pause_box(self) -> QGroupBox:
@@ -2123,8 +2181,22 @@ class _UpdateSettingsTab(QWidget):
         apply_table_style(self._wu_health_table)
         self._wu_health_refresh_btn = QPushButton("Refresh services")
         self._wu_health_refresh_btn.clicked.connect(self._refresh_wu_health)
+        self._wu_health_start_btn = QPushButton("Start faulted services")
+        self._wu_health_start_btn.setToolTip(
+            "Starts any Automatic Windows Update service that is currently stopped."
+        )
+        self._wu_health_start_btn.clicked.connect(self._start_faulted_services)
+        self._wu_health_start_btn.setEnabled(False)
+        self._wu_repair_cache_btn = QPushButton("Repair WU cache…")
+        self._wu_repair_cache_btn.setToolTip(
+            "Stops WU services, renames SoftwareDistribution and catroot2 to timestamped "
+            ".bak backups (reversible), and restarts services to fix stuck updates."
+        )
+        self._wu_repair_cache_btn.clicked.connect(self._repair_wu_cache)
         health_row = QHBoxLayout()
         health_row.addWidget(self._wu_health_refresh_btn)
+        health_row.addWidget(self._wu_health_start_btn)
+        health_row.addWidget(self._wu_repair_cache_btn)
         health_row.addStretch()
         health_lay.addWidget(health_desc)
         health_lay.addWidget(self._wu_health_table)
@@ -2300,17 +2372,114 @@ class _UpdateSettingsTab(QWidget):
             self._pause_status.setText("Updates are not paused by these settings.")
 
     def _refresh_wu_health(self) -> None:
-        from modules.updates.wu_health import read_all
+        from modules.updates.wu_health import problems, read_all
         rows = read_all()
+        self._wu_health_rows = rows
+        fault_names = {r["service"] for r in problems(rows)}
+        startable = [
+            r for r in rows
+            if r["service"] in fault_names
+            and not r.get("error")
+            and r.get("start_type") != "Disabled"
+            and r.get("state") != "Running"
+        ]
+        if hasattr(self, "_wu_health_start_btn"):
+            self._wu_health_start_btn.setEnabled(bool(startable) and is_admin())
         self._wu_health_table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
-            values = [row["label"], row["state"], row["start_type"],
-                      row["error"] or ("Running" if row["state"] == "Running" else "")]
+            is_fault = row["service"] in fault_names
+            if row.get("error"):
+                detail = row["error"]
+            elif row["state"] == "Running":
+                detail = "Running"
+            elif row.get("start_type") == "Manual":
+                detail = "Idle (demand-start)"
+            elif row.get("start_type") == "Disabled":
+                detail = "Disabled — Windows Update may fail"
+            else:
+                detail = "Stopped (expected running)"
+            values = [row["label"], row["state"], row["start_type"], detail]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                if row.get("error") or row.get("state") != "Running":
+                if is_fault:
                     item.setForeground(QColor(semantic("warning")))
                 self._wu_health_table.setItem(row_index, col, item)
+
+    def _start_faulted_services(self) -> None:
+        if not is_admin():
+            QMessageBox.information(
+                self, "Start Windows Update services",
+                "Starting Windows services requires administrator rights.")
+            return
+        from modules.updates.wu_health import problems, start_service
+        rows = getattr(self, "_wu_health_rows", [])
+        targets = [
+            r for r in problems(rows)
+            if not r.get("error") and r.get("start_type") != "Disabled" and r.get("state") != "Running"
+        ]
+        if not targets:
+            self._refresh_wu_health()
+            return
+        errors = []
+        for row in targets:
+            ok, msg = start_service(row["service"])
+            if not ok:
+                errors.append(msg)
+        self._refresh_wu_health()
+        if errors:
+            QMessageBox.warning(self, "Start Windows Update services", "\n".join(errors))
+
+    def _repair_wu_cache(self) -> None:
+        if not is_admin():
+            QMessageBox.information(
+                self, "Repair Windows Update cache",
+                "Resetting SoftwareDistribution and catroot2 requires administrator rights.")
+            return
+        reply = QMessageBox.question(
+            self, "Repair Windows Update cache",
+            "This will stop Windows Update services (wuauserv, bits, cryptsvc, msiserver), "
+            "rename SoftwareDistribution and catroot2 to timestamped .bak backups, and "
+            "restart the services.\n\nNo files are deleted; Windows rebuilds fresh caches "
+            "on the next scan. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._wu_repair_cache_btn.setEnabled(False)
+        self._wu_repair_cache_btn.setText("Repairing…")
+
+        def _run(_worker):
+            from modules.updates.wu_repair import reset_wu_cache
+            return reset_wu_cache()
+
+        def _done(result):
+            if not _widget_valid(self._wu_repair_cache_btn):
+                return
+            self._wu_repair_cache_btn.setEnabled(True)
+            self._wu_repair_cache_btn.setText("Repair WU cache…")
+            self._refresh_wu_health()
+            if result.ok:
+                QMessageBox.information(self, "Repair Windows Update cache", result.summary)
+            else:
+                detail = "\n".join(result.errors[:6])
+                QMessageBox.warning(
+                    self, "Repair Windows Update cache",
+                    f"{result.summary}\n\n{detail}" if detail else result.summary,
+                )
+
+        def _err(msg: str):
+            if not _widget_valid(self._wu_repair_cache_btn):
+                return
+            self._wu_repair_cache_btn.setEnabled(True)
+            self._wu_repair_cache_btn.setText("Repair WU cache…")
+            QMessageBox.warning(self, "Repair Windows Update cache", msg)
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        self._repair_worker = w
+        QThreadPool.globalInstance().start(w)
 
     def _do_pause(self) -> None:
         if not is_admin():
@@ -2377,7 +2546,8 @@ class _UpdateSettingsTab(QWidget):
         """Render the effective Windows Update policy with its provenance."""
         from modules.updates.update_policy import read_policy
         try:
-            rows = read_policy().rows
+            policy = read_policy()
+            rows = policy.rows
         except Exception as e:
             logger.warning("Could not read the Windows Update policy", exc_info=True)
             self._policy_table.setRowCount(1)
@@ -2386,6 +2556,52 @@ class _UpdateSettingsTab(QWidget):
             self._policy_table.setItem(0, 2, centered_item("unreadable"))
             return
         self._render_readonly_rows(self._policy_table, rows)
+        if hasattr(self, "_exclude_drivers_chk"):
+            drv_row = next((r for r in rows if r.label == "Drivers in quality updates"), None)
+            self._exclude_drivers_chk.setChecked(bool(drv_row and drv_row.value == "excluded"))
+        if hasattr(self, "_target_release_edit"):
+            self._target_release_edit.setText(policy.target_release or "")
+
+    def _on_toggle_exclude_drivers(self, checked: bool) -> None:
+        if not is_admin():
+            QMessageBox.information(
+                self, "Windows Update policy",
+                "Changing local Windows Update policy requires administrator rights.")
+            self._load_policy()
+            return
+        from modules.updates.update_policy import set_exclude_wu_drivers
+        ok, msg = set_exclude_wu_drivers(bool(checked))
+        if not ok:
+            QMessageBox.warning(self, "Windows Update policy", msg)
+        self._load_policy()
+
+    def _on_apply_target_release(self) -> None:
+        if not is_admin():
+            QMessageBox.information(
+                self, "Pin target release",
+                "Changing local Windows Update policy requires administrator rights.")
+            return
+        version = self._target_release_edit.text().strip()
+        if not version:
+            QMessageBox.information(self, "Pin target release", "Enter a release such as 24H2, 25H2, or 26H2.")
+            return
+        from modules.updates.update_policy import set_target_release
+        ok, msg = set_target_release(version)
+        if not ok:
+            QMessageBox.warning(self, "Pin target release", msg)
+        self._load_policy()
+
+    def _on_clear_target_release(self) -> None:
+        if not is_admin():
+            QMessageBox.information(
+                self, "Clear target release",
+                "Changing local Windows Update policy requires administrator rights.")
+            return
+        from modules.updates.update_policy import set_target_release
+        ok, msg = set_target_release("")
+        if not ok:
+            QMessageBox.warning(self, "Clear target release", msg)
+        self._load_policy()
 
     def _refresh_task_health(self) -> None:
         """Re-read the scheduled task's actual last-run outcome from
@@ -2643,17 +2859,19 @@ class UpdatesModule(BaseModule):
     def _refresh_overview_health(self):
         if getattr(self, "_health_worker", None) is not None or not hasattr(self, "_overview"):
             return
-        worker = Worker(self._read_overview_health)
+        worker = COMWorker(self._read_overview_health)
         self._health_worker = worker
 
         def received(result):
             if _widget_valid(self._overview) and self._health_worker is worker:
-                self._overview.set_health(*result)
+                health, restart, reason, os_build, patch_st, patch_err = result
+                self._overview.set_health(health, restart, reason)
+                self._overview.set_patch_status(os_build, patch_st, patch_err)
 
         def failed(message):
             logger.warning("Update overview health read failed: %s", message)
             if _widget_valid(self._overview) and self._health_worker is worker:
-                for key in ("task", "last", "restart"):
+                for key in ("task", "last", "restart", "patch"):
                     self._overview.tiles_by_key[key].set_unreadable(str(message))
 
         def finished():
@@ -2671,6 +2889,7 @@ class UpdatesModule(BaseModule):
     @staticmethod
     def _read_overview_health(worker):
         from .task_health import check_task_health
+        from .patch_status import read_os_build, read_patch_status
         health = check_task_health(UNATTENDED_TASK_NAME)
         reason = ""
         try:
@@ -2681,7 +2900,9 @@ class UpdatesModule(BaseModule):
         except Exception as exc:
             logger.warning("Could not read pending restart: %s", exc)
             restart, reason = None, str(exc)
-        return health, restart, reason
+        os_build = read_os_build()
+        patch_st, patch_err = read_patch_status()
+        return health, restart, reason, os_build, patch_st, patch_err
 
     def _refresh_apps(self) -> None:
         """Re-scan the shared winget source (also refreshes the Store view)."""
@@ -2776,9 +2997,9 @@ class UpdatesModule(BaseModule):
 
         def _received(res_tuple):
             results, reconciled_run = res_tuple
-            if hasattr(self, "_run_all_tab"):
+            if hasattr(self, "_runall_tab"):
                 try:
-                    self._run_all_tab.refresh_checkpoint_note()
+                    self._runall_tab.refresh_checkpoint_note()
                 except Exception as exc:
                     logger.debug("Failed refreshing checkpoint note: %s", exc)
             if reconciled_run:

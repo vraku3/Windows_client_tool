@@ -107,7 +107,9 @@ def verify_restored(system, actions: List[dict]) -> List[str]:
             getter = {"affinity": "get_affinity", "power_throttling": "power_throttling",
                       "priority": "priority"}[kind]
             current = getattr(system, getter, lambda _pid: None)(entry.get("pid"))
-            if current is not None and current != entry.get("before"):
+            if current is None:
+                issues.append(f"{label}: {kind} state unreadable after restore")
+            elif current != entry.get("before"):
                 issues.append(f"{label}: {kind} was not restored")
     return issues
 

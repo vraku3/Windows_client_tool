@@ -15,9 +15,10 @@ be found is reported as unknown rather than as zero bytes.
 """
 import logging
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit,
-    QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from core.long_op_pool import get_long_op_pool
@@ -76,14 +77,54 @@ class _DriverStorePanel(QWidget):
         description.setObjectName("muted")
         layout.addWidget(description)
 
+        self._table = QTableWidget(0, 5)
+        self._table.setHorizontalHeaderLabels(
+            ["Published", "Original INF", "Provider", "Version", "Size"])
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        for col in range(5):
+            self._table.horizontalHeader().setSectionResizeMode(
+                col, QHeaderView.ResizeMode.Interactive)
+        self._table.setMaximumHeight(160)
+        self._table.setAlternatingRowColors(True)
+        self._table.verticalHeader().setVisible(False)
+        self._table.itemChanged.connect(self._sync_remove_btn)
+        self._table.hide()
+        layout.addWidget(self._table)
+
         self._output = QTextEdit()
         self._output.setReadOnly(True)
-        self._output.setFixedHeight(110)
+        self._output.setFixedHeight(95)
         self._output.hide()
         layout.addWidget(self._output)
 
         self._analyze_btn.clicked.connect(self._analyze)
         self._remove_btn.clicked.connect(self._remove)
+
+    def _selected_packages(self):
+        if not self._report or not self._report.packages:
+            return []
+        if self._table.rowCount() == 0:
+            return list(self._report.packages)
+        chosen = []
+        for r, pkg in enumerate(self._report.packages):
+            if r < self._table.rowCount():
+                item = self._table.item(r, 0)
+                if item is not None and item.checkState() == Qt.CheckState.Checked:
+                    chosen.append(pkg)
+        return chosen
+
+    def _sync_remove_btn(self, _item=None) -> None:
+        if not self._report or not self._report.packages:
+            self._remove_btn.setEnabled(False)
+            self._remove_btn.setText("Remove Superseded…")
+            return
+        count = len(self._selected_packages())
+        self._remove_btn.setEnabled(count > 0)
+        self._remove_btn.setText(
+            f"Remove Selected ({count})…" if count != len(self._report.packages)
+            else f"Remove Superseded ({count})…"
+        )
 
     # ── Analyse ──
 
@@ -117,11 +158,15 @@ class _DriverStorePanel(QWidget):
         self._output.show()
 
         if not report.available:
+            self._table.hide()
+            self._table.setRowCount(0)
             self._output.append(report.reason)
             self._remove_btn.setEnabled(False)
             return
 
         if not report.packages:
+            self._table.hide()
+            self._table.setRowCount(0)
             self._output.append(
                 f"{report.reason}\nNothing to remove.")
             self._remove_btn.setEnabled(False)
@@ -133,29 +178,45 @@ class _DriverStorePanel(QWidget):
             + (f"  (plus {len(report.unsized)} package(s) of unknown size)"
                if report.unsized else ""))
         self._output.append("")
-        for package in report.packages:
-            size = driver_store.package_size(package)
+
+        self._table.blockSignals(True)
+        self._table.setRowCount(len(report.packages))
+        for row_idx, package in enumerate(report.packages):
+            if package.published in getattr(report, "sizes", {}):
+                size = report.sizes[package.published]
+            else:
+                size = driver_store.package_size(package)
             shown = cs.format_size(size) if size is not None else "unknown size"
             self._output.append(
                 f"  {package.published}  {package.original}  "
                 f"{package.version_text}  — {shown}")
-        self._remove_btn.setEnabled(True)
+            chk = QTableWidgetItem(package.published)
+            chk.setFlags(chk.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            chk.setCheckState(Qt.CheckState.Checked)
+            self._table.setItem(row_idx, 0, chk)
+            self._table.setItem(row_idx, 1, QTableWidgetItem(package.original))
+            self._table.setItem(row_idx, 2, QTableWidgetItem(package.provider))
+            self._table.setItem(row_idx, 3, QTableWidgetItem(package.version_text))
+            self._table.setItem(row_idx, 4, QTableWidgetItem(shown))
+        self._table.blockSignals(False)
+        self._table.show()
+        self._sync_remove_btn()
 
     # ── Remove ──
 
     def _remove(self) -> None:
-        report = self._report
-        if report is None or not report.packages:
+        packages = self._selected_packages()
+        if not packages:
             return
 
         listing = "\n".join(
             f"  {p.published}   {p.original}   {p.version_text}"
-            for p in report.packages)
+            for p in packages)
         box = QMessageBox(self)
         box.setWindowTitle("Remove superseded driver packages")
         box.setIcon(QMessageBox.Icon.Warning)
         box.setText(
-            f"About to remove {len(report.packages)} superseded driver "
+            f"About to remove {len(packages)} superseded driver "
             f"package(s) with <b>pnputil /delete-driver</b>.<br><br>"
             "Each one has been replaced by a newer version of the same "
             "driver. Removing them means those older versions can no longer "
@@ -167,7 +228,6 @@ class _DriverStorePanel(QWidget):
         if box.exec() != QMessageBox.StandardButton.Ok:
             return
 
-        packages = list(report.packages)
         self._remove_btn.setEnabled(False)
         self._analyze_btn.setEnabled(False)
         self._output.append("\nRemoving…")
@@ -199,23 +259,27 @@ class _DriverStorePanel(QWidget):
             return removed, failed
 
         def _done(result):
-            if not widget_is_valid(self):
+            if not widget_is_valid(self) or self._worker is not worker_ref:
                 return
             removed, failed = result
             self._analyze_btn.setEnabled(True)
             self._output.append(f"Removed {len(removed)} package(s).")
             for name, why in failed:
                 self._output.append(f"  {name}: {why}")
+            if removed:
+                from modules.cleanup.cleanup_scanner import scan_cache
+                scan_cache.invalidate()
             logger.info("Driver store prune: %d removed, %d failed",
                         len(removed), len(failed))
 
         def _err(message: str):
-            if not widget_is_valid(self):
+            if not widget_is_valid(self) or self._worker is not worker_ref:
                 return
             self._analyze_btn.setEnabled(True)
             self._output.append(f"Error: {message}")
 
-        self._worker = Worker(_run)
+        worker_ref = Worker(_run)
+        self._worker = worker_ref
         self._worker.signals.result.connect(_done)
         self._worker.signals.error.connect(_err)
         self._pool.start(self._worker)

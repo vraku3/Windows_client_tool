@@ -421,10 +421,17 @@ class RegistryBackend:
     def bam(self):
         """Only the current user's SID: other accounts' programs are not this owner's apps."""
         import winreg
-        import win32api
-        import win32security
+        try:
+            import win32api
+            import win32security
+        except (ImportError, OSError) as error:
+            raise OSError(f"pywin32 unavailable for BAM SID lookup: {error}") from error
         token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32security.TOKEN_QUERY)
-        sid = win32security.ConvertSidToStringSid(win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+        try:
+            sid = win32security.ConvertSidToStringSid(
+                win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+        finally:
+            win32api.CloseHandle(token)
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, self.BAM + "\\" + sid) as key:
                 return list(self._values(key))

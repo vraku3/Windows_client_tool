@@ -208,4 +208,38 @@ def preflight(system, choices, *, own_pid=None, session_id=None) -> list[Preflig
     if choices.explorer:
         items.append(PreflightItem("app", "Windows Explorer", "Restart Explorer", "ready",
                                   "Interrupts File Explorer copies and closes folder windows"))
+
+    # Additional session tuning options (timer, network, MMCSS, Game DVR, GPU, RAM, bound game)
+    if getattr(choices, "high_resolution_timer", False):
+        items.append(PreflightItem("tuning", "High-resolution timer", "Set 0.5 ms kernel timer",
+                                  "ready", "Restored automatically when Game Mode turns OFF"))
+    if getattr(choices, "low_latency_network", False):
+        status, detail = ready("Set TcpAckFrequency=1, TCPNoDelay=1, NonBestEffortLimit=0", True)
+        items.append(PreflightItem("tuning", "Low-latency network", "Tune TCP/QoS parameters",
+                                  status, detail, True))
+    if getattr(choices, "max_mmcss", False):
+        status, detail = ready("Set MMCSS Games GPU Priority=8, Priority=6, NetworkThrottlingIndex=0xFFFFFFFF", True)
+        items.append(PreflightItem("tuning", "MMCSS & GPU scheduling", "Maximize Games MMCSS profile",
+                                  status, detail, True))
+    if getattr(choices, "suppress_game_dvr", False):
+        items.append(PreflightItem("tuning", "Game DVR suppression", "Disable GameDVR background capture",
+                                  "ready", "HKCU GameConfigStore & GameDVR values (reverted on OFF)"))
+    if getattr(choices, "trim_background_memory", False):
+        items.append(PreflightItem("tuning", "Background RAM trim", "Trim background process working sets",
+                                  "ready", "Flushes idle pages from remaining background apps"))
+    if getattr(choices, "lower_apps_io_priority", False):
+        items.append(PreflightItem("tuning", "Background disk I/O", "Demote background apps disk I/O to Very Low",
+                                  "ready", "Prevents background disk bursts during gameplay"))
+    if getattr(choices, "priority_separation", 0):
+        status, detail = ready(f"Set Win32PrioritySeparation = {choices.priority_separation}", True)
+        items.append(PreflightItem("tuning", "Win32PrioritySeparation", f"Set to {choices.priority_separation}",
+                                  status, detail, True))
+    if getattr(choices, "system_responsiveness", 0):
+        status, detail = ready(f"Set MMCSS SystemResponsiveness = {choices.system_responsiveness}", True)
+        items.append(PreflightItem("tuning", "MMCSS SystemResponsiveness", f"Set to {choices.system_responsiveness}",
+                                  status, detail, True))
+    if getattr(choices, "prefer_discrete_gpu", False) and getattr(choices, "bound_game", ""):
+        items.append(PreflightItem("tuning", "Discrete GPU preference",
+                                  f"Force high-performance GPU for {os.path.basename(choices.bound_game)}",
+                                  "ready", "HKCU DirectX UserGpuPreferences (requires full exe path)"))
     return items

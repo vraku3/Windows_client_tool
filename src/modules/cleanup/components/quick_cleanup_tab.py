@@ -1189,9 +1189,10 @@ class QuickCleanupTab(QWidget):
 
         def _run(_worker):
             import shutil
+            sys_drive = os.environ.get("SystemDrive", "C:") + "\\"
             free, err = None, ""
             try:
-                free = shutil.disk_usage("C:\\").free
+                free = shutil.disk_usage(sys_drive).free
             except OSError as exc:
                 err = str(exc)
             try:
@@ -1528,8 +1529,6 @@ class QuickCleanupTab(QWidget):
                             if cat.size_bytes > 0:
                                 browser_cats.append(cat)
                                 total += cat.size_bytes
-            elif cid == "wu":
-                needs_wu = True
 
         scan_results = {k: v for k, v in self._results.items()
                         if k != "browser" and isinstance(v, cs.ScanResult)}
@@ -1537,11 +1536,15 @@ class QuickCleanupTab(QWidget):
             for cid, result in scan_results.items():
                 if self._id_to_scanner_name.get(cid) in cleanup_presets.NEVER_INCLUDED:
                     continue
-                for item in result.items:
-                    if item.safety == "safe":
-                        item.selected = True
-                        all_safe.append(item)
-                        total += item.size
+                group = self._group_by_cid.get(cid)
+                group_chosen = group._items_to_clean() if group is not None else []
+                chosen = group_chosen if group_chosen else [
+                    item for item in result.items if item.safety == "safe"
+                ]
+                for item in chosen:
+                    item.selected = True
+                    all_safe.append(item)
+                    total += item.size
         else:
             selected_items = cleanup_presets.items_for_preset(
                 preset_id, scan_results, self._id_to_scanner_name)
@@ -1549,6 +1552,10 @@ class QuickCleanupTab(QWidget):
                 item.selected = True
                 all_safe.append(item)
                 total += item.size
+
+        wu_result = scan_results.get("wu")
+        wu_paths = {i.path for i in wu_result.items} if wu_result else set()
+        needs_wu = bool(wu_paths and any(i.path in wu_paths for i in all_safe))
 
         if not all_safe and not browser_cats:
             return

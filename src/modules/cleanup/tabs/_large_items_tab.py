@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 from modules.cleanup.tabs._disk_cleanup_panel import _DiskCleanupPanel
 from modules.cleanup.tabs._driver_panel import _DriverStorePanel
 from modules.cleanup.tabs._scan_tab import _ScanTab
+from modules.cleanup.tabs._storage_footprint_panel import _StorageFootprintPanel
 from modules.cleanup import cleanup_scanner as cs
 
 
@@ -79,6 +80,13 @@ class _LargeItemsTab(QWidget):
         # ScanItems can represent.
         self._disk_cleanup = _DiskCleanupPanel()
         tools_layout.addWidget(self._disk_cleanup)
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.Shape.HLine)
+        sep2.setFrameShadow(QFrame.Shadow.Sunken)
+        tools_layout.addWidget(sep2)
+
+        self._storage_footprint = _StorageFootprintPanel()
+        tools_layout.addWidget(self._storage_footprint)
         tools_layout.addStretch()
 
         scroll = QScrollArea()
@@ -104,3 +112,4 @@ class _LargeItemsTab(QWidget):
         self._scan_tab._cancel_all()
         self._drivers._cancel_all()
         self._disk_cleanup._cancel_all()
+        self._storage_footprint._cancel_all()

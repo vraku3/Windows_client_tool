@@ -121,7 +121,8 @@ class PreflightDialog(QDialog):
         self.tree.setColumnWidth(3, 240)
         self.tree.setMinimumSize(0, 100)
         categories = {"service": "Services", "app": "Apps", "task": "Scheduled tasks",
-                      "power": "Power plan", "registry": "Windows settings", "priority": "Priorities"}
+                      "power": "Power plan", "registry": "Windows settings",
+                      "priority": "Priorities", "tuning": "Performance tuning"}
         statuses = {"ready": ("✓ Ready", "success"),
                     "already_done": ("✓ Already done — skipped", None),
                     "needs_admin": ("⚠ Needs admin — skipped", "warning"),
@@ -131,7 +132,8 @@ class PreflightDialog(QDialog):
         parents = {}
         for item in items:
             if item.category not in parents:
-                parents[item.category] = QTreeWidgetItem(self.tree, [categories[item.category]])
+                parents[item.category] = QTreeWidgetItem(
+                    self.tree, [categories.get(item.category, item.category.title())])
             text, color = statuses[item.status]
             row = QTreeWidgetItem(parents[item.category],
                                   [f"{text.split()[0]} {item.action}", text,

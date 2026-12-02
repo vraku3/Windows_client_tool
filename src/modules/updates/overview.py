@@ -6,12 +6,55 @@ class UpdatesOverview(GlanceStrip):
     def __init__(self, parent=None):
         self.tiles_by_key = {}
         for key, caption in (("apps", "App updates"), ("windows", "Windows updates"),
-                             ("held", "Held offers"), ("restart", "Restart pending"),
+                             ("held", "Held offers"), ("patch", "OS patch level"),
+                             ("restart", "Restart pending"),
                              ("last", "Last scheduled run"), ("task", "Scheduled task")):
             tile = GlanceTile(caption, tooltip=f"{caption} from the latest successful read; an unread value is shown with its reason.")
             tile.set_unreadable("Not checked yet")
             self.tiles_by_key[key] = tile
         super().__init__(self.tiles_by_key.values(), parent)
+
+    def set_patch_status(self, os_build: str, status, reason: str = "") -> None:
+        from datetime import datetime, timezone
+        from .patch_status import STALE_SECURITY_DAYS, kb_of
+
+        tile = self.tiles_by_key["patch"]
+        if status is None:
+            if os_build:
+                tile.set(os_build, "History unreadable", reason=reason, severity="info",
+                         tooltip=reason or "Windows Update history could not be read.")
+            else:
+                tile.set_unreadable(reason or "Patch status unreadable")
+            return
+        now = datetime.now(timezone.utc)
+        last_sec = status.last_security or status.last_os_update
+        days = (now - last_sec.when).days if last_sec else None
+        failures = len(status.unresolved_failures)
+        if days is None:
+            sub = "No OS patch in history"
+            sev = "warning"
+        elif days > STALE_SECURITY_DAYS:
+            sub = f"Security patch {days}d ago (overdue)"
+            sev = "warning"
+        else:
+            sub = f"Patched {days}d ago"
+            sev = "warning" if failures else "ok"
+        if failures:
+            sub += f" · {failures} failed"
+        tip_lines = []
+        if os_build:
+            tip_lines.append(f"OS Build: {os_build}")
+        if status.last_security:
+            kb = kb_of(status.last_security.title)
+            tip_lines.append(f"Last security update: {status.last_security.when.strftime('%Y-%m-%d')} {kb}".strip())
+        if status.last_feature:
+            tip_lines.append(f"Last feature update: {status.last_feature.title}")
+        if failures:
+            tip_lines.append(f"Unresolved 30-day failures: {failures} (latest: {status.unresolved_failures[0].title})")
+        headline = os_build.split(" · ")[0] if " · " in os_build else (os_build or (f"{days}d ago" if days is not None else "Unknown"))
+        build_part = os_build.split(" · ", 1)[1] if " · " in os_build else ""
+        full_sub = f"{build_part} · {sub}" if build_part else sub
+        tile.set(headline, full_sub, severity=sev, tooltip="\n".join(tip_lines) or full_sub)
 
     def set_apps(self, updates):
         self.tiles_by_key["apps"].set(len(updates), "winget offers", severity="warning" if updates else "ok")

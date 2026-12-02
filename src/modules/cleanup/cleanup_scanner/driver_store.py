@@ -43,7 +43,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +97,9 @@ class SupersededReport:
     #: so folding them in as 0 would have quietly understated the figure —
     #: a measurement that could not be taken reported as a measurement.
     unsized: List[DriverPackage] = field(default_factory=list)
+    #: Per-package measured sizes keyed by published name (computed on the worker
+    #: thread so the UI never has to re-walk FileRepository on the main thread).
+    sizes: Dict[str, Optional[int]] = field(default_factory=dict)
     reason: str = ""
 
 
@@ -277,8 +280,10 @@ def superseded_report() -> SupersededReport:
     stale = superseded_packages(packages)
     total = 0
     unsized: List[DriverPackage] = []
+    sizes: Dict[str, Optional[int]] = {}
     for package in stale:
         size = package_size(package)
+        sizes[package.published] = size
         if size is None:
             unsized.append(package)
         else:
@@ -290,7 +295,7 @@ def superseded_report() -> SupersededReport:
         reason += (f" {len(unsized)} of them could not be located in the "
                    f"driver store, so their size is not in this total.")
     return SupersededReport(available=True, packages=stale, total_bytes=total,
-                            unsized=unsized, reason=reason)
+                            unsized=unsized, sizes=sizes, reason=reason)
 
 
 def removal_command(package: DriverPackage) -> List[str]:

@@ -158,32 +158,51 @@ def verify_pair(keeper, target, *, cancelled=lambda: False, scanned_roots=(), co
 
 
 def recycle_file(path: str):
-    """Force recycling, including where legacy ALLOWUNDO would permit a hard delete."""
+    """Send path to the Windows Recycle Bin using native shell32.SHFileOperationW.
+
+    Uses Microsoft-signed shell32.dll via ctypes instead of unsigned pywin32
+    COM DLLs so recycling works cleanly under Windows 11 Smart App Control.
+    """
     if os.name != "nt":
         raise OSError("Recycle Bin is available on Windows only")
-    import pythoncom
-    import pywintypes
-    from win32com.shell import shell
-    # COM is initialized on this worker thread, and released before returning.
-    pythoncom.CoInitialize()
-    op = item = None
-    try:
-        op = pythoncom.CoCreateInstance(shell.CLSID_FileOperation, None,
-                                        pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IFileOperation)
-        # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI, plus
-        # FOFX_RECYCLEONDELETE (Windows 8+) and FOFX_EARLYFAILURE.
-        # FOF_NO_CONNECTED_ELEMENTS: report.html must not take report_files with it.
-        op.SetOperationFlags(0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x2000 | 0x00080000 | 0x00100000)
-        item = shell.SHCreateItemFromParsingName(os.path.abspath(path), None, shell.IID_IShellItem)
-        op.DeleteItem(item, None)
-        op.PerformOperations()
-        if op.GetAnyOperationsAborted():
-            raise OSError("Recycle Bin operation was aborted")
-    except pywintypes.com_error as exc:
-        raise OSError(f"Recycle Bin refused the operation: {exc}") from exc
-    finally:
-        op = item = None
-        pythoncom.CoUninitialize()
+    import ctypes
+    from ctypes import wintypes
+
+    class _SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("wFunc", wintypes.UINT),
+            ("pFrom", wintypes.LPCWSTR),
+            ("pTo", wintypes.LPCWSTR),
+            ("fFlags", wintypes.WORD),
+            ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    FO_DELETE = 0x0003
+    # FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_NO_CONNECTED_ELEMENTS
+    flags = 0x0004 | 0x0010 | 0x0040 | 0x0400 | 0x2000
+    full = os.path.abspath(path)
+    if not os.path.lexists(full):
+        raise FileNotFoundError(full)
+
+    op = _SHFILEOPSTRUCTW()
+    op.hwnd = None
+    op.wFunc = FO_DELETE
+    op.pFrom = full + "\0\0"
+    op.pTo = None
+    op.fFlags = flags
+    op.fAnyOperationsAborted = False
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.SHFileOperationW.argtypes = [ctypes.POINTER(_SHFILEOPSTRUCTW)]
+    shell32.SHFileOperationW.restype = ctypes.c_int
+    rc = shell32.SHFileOperationW(ctypes.byref(op))
+    if rc != 0:
+        raise OSError(f"Recycle Bin refused the operation (code {rc})")
+    if op.fAnyOperationsAborted:
+        raise OSError("Recycle Bin operation was aborted")
 
 
 def _journal_move(path, target, state, error=None):

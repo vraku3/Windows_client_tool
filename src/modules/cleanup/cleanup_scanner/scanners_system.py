@@ -147,7 +147,7 @@ def scan_superseded_app_versions(min_age_days: int = 0) -> ScanResult:
 def scan_prefetch(min_age_days: int = 0) -> ScanResult:
     """Windows Prefetch .pf files — safe to delete, will be re-created as needed."""
     result = ScanResult()
-    pf_dir = r"C:\Windows\Prefetch"
+    pf_dir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Prefetch")
     for pf in glob.glob(os.path.join(pf_dir, "*.pf")):
         item = _make_item_with_age(pf, safety="caution", min_age_days=min_age_days)
         if item:
@@ -170,8 +170,13 @@ def scan_recycle_bin(min_age_days: int = 0) -> ScanResult:
 def scan_delivery_optimization(min_age_days: int = 0) -> ScanResult:
     """Delivery Optimization peer-to-peer update cache."""
     result = ScanResult()
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    progdata = os.environ.get("ProgramData", r"C:\ProgramData")
     targets = [
-        r"C:\Windows\SoftwareDistribution\DeliveryOptimization\Cache",
+        os.path.join(sysroot, "SoftwareDistribution", "DeliveryOptimization", "Cache"),
+        os.path.join(sysroot, "ServiceProfiles", "NetworkService", "AppData", "Local",
+                     "Microsoft", "Windows", "DeliveryOptimization", "Cache"),
+        os.path.join(progdata, "Microsoft", "Windows", "DeliveryOptimization", "Cache"),
     ]
     for t in targets:
         item = _make_item(t, safety="safe", min_age_days=min_age_days)
@@ -2120,14 +2125,56 @@ class _ServiceStopped:
     def __init__(self, name):
         self.name = name
         self._stopped = False
+        self._used_sc = False
         #: STOPPED was reached (or it was not running): its files may go.
         self.confirmed = False
         self.restart_error = ""
+
+    def _stop_via_sc(self) -> None:
+        import subprocess
+        import time as _time
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(["sc.exe", "stop", self.name], capture_output=True, text=True,
+                              timeout=15, creationflags=flags)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        if "1062" in out:  # ERROR_SERVICE_NOT_ACTIVE
+            self.confirmed = True
+            return
+        if proc.returncode != 0:
+            logger.warning("Failed to stop service %s via sc.exe: %s", self.name, out.strip())
+            return
+        self._stopped = True
+        self._used_sc = True
+        deadline = _time.monotonic() + _SERVICE_STOP_WAIT_SECS
+        while _time.monotonic() < deadline:
+            q = subprocess.run(["sc.exe", "query", self.name], capture_output=True, text=True,
+                               timeout=10, creationflags=flags)
+            if "STOPPED" in (q.stdout or ""):
+                self.confirmed = True
+                return
+            _time.sleep(0.5)
+        logger.warning("Service %s did not reach STOPPED within %ss via sc.exe",
+                       self.name, _SERVICE_STOP_WAIT_SECS)
+
+    def _start_via_sc(self) -> None:
+        import subprocess
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(["sc.exe", "start", self.name], capture_output=True, text=True,
+                              timeout=15, creationflags=flags)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0 or "1056" in out:
+            return
+        logger.warning("Failed to start service %s via sc.exe: %s", self.name, out.strip())
+        self.restart_error = out.strip() or f"exit {proc.returncode}"
 
     def __enter__(self):
         try:
             import win32service
             import win32serviceutil
+        except (ImportError, OSError):
+            self._stop_via_sc()
+            return self
+        try:
             win32serviceutil.StopService(self.name)
             self._stopped = True
             # StopService only ASKS: it fires
@@ -2160,9 +2207,14 @@ class _ServiceStopped:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self._stopped:
+            if self._used_sc:
+                self._start_via_sc()
+                return False
             try:
                 import win32serviceutil
                 win32serviceutil.StartService(self.name)
+            except (ImportError, OSError):
+                self._start_via_sc()
             except Exception as e:
                 # wuauserv is trigger-started, so anything that touches
                 # Windows Update brings it back on its own and
@@ -2296,6 +2348,9 @@ def delete_items_report(items: List[ScanItem],
                               cancelled=cancelled, skip=_skip_for(item, protected_subtrees))
             per_item.append((item.path, one))
             report.merge(one)
+        return report, refused, per_item
+
+    def _finalize(report, refused, per_item):
         from modules.cleanup import cleanup_history
         from modules.cleanup.cleanup_scanner.lock_owners import owners_of
         owners = owners_of(report.locked) if report.locked else {}
@@ -2317,8 +2372,8 @@ def delete_items_report(items: List[ScanItem],
             refused.append(("Windows Update service (wuauserv)",
                             f"was stopped for the cleanup and could not be started again: "
                             f"{service.restart_error}"))
-        return report, refused, per_item
-    return _do_delete()
+        return _finalize(report, refused, per_item)
+    return _finalize(*_do_delete())
 
 
 def item_counts(refused, per_item) -> Tuple[int, int]:

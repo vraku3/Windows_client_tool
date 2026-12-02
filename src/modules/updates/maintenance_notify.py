@@ -14,6 +14,9 @@ def notify_finished(message: str, app_data_dir: str) -> None:
     # the maintenance process does not wait for its notification window.
     script = """
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    exit 0
+}
 try {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing

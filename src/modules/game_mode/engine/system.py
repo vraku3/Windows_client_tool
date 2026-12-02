@@ -983,7 +983,11 @@ class WinSystem:
     def _task(path: str):
         import ctypes
         ctypes.windll.ole32.CoInitialize(None)
-        import win32com.client
+        try:
+            import win32com.client
+        except (ImportError, OSError) as error:
+            logger.warning("game mode: Task Scheduler COM unavailable (SAC/pywin32): %s", error)
+            return None
         service = win32com.client.Dispatch("Schedule.Service")
         service.Connect()
         folder, _, name = path.rpartition("\\")

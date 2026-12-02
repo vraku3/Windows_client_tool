@@ -162,17 +162,19 @@ class GameModeModule(BaseModule):
             logger.warning("game mode: live count unreadable: %s", error)
             return
         self._show_state(session.total_handles(procs), len(procs))
-        try:
-            snap = metrics.snapshot(self._system)
-            parts = []
-            if snap.get("ram_percent") is not None:
-                parts.append(f"RAM {snap['ram_percent']:.0f}%")
-            if snap.get("cpu_percent") is not None:
-                parts.append(f"CPU {snap['cpu_percent']:.0f}%")
-            if parts and widget_is_valid(self._metrics_lbl):
-                self._metrics_lbl.setText("   ".join(parts))
-        except Exception:
-            logger.debug("game mode: metrics snapshot unreadable", exc_info=True)
+        lbl = getattr(self, "_metrics_lbl", None)
+        if lbl is not None and widget_is_valid(lbl):
+            try:
+                snap = metrics.snapshot(self._system)
+                parts = []
+                if snap.get("ram_percent") is not None:
+                    parts.append(f"RAM {snap['ram_percent']:.0f}%")
+                if snap.get("cpu_percent") is not None:
+                    parts.append(f"CPU {snap['cpu_percent']:.0f}%")
+                if parts:
+                    lbl.setText("   ".join(parts))
+            except Exception:
+                logger.debug("game mode: metrics snapshot unreadable", exc_info=True)
 
     def on_stop(self) -> None:
         self._cancel_preflight()
@@ -269,7 +271,13 @@ class GameModeModule(BaseModule):
             self._pause_enforcement(minutes)
 
     def _pause_enforcement(self, minutes: int) -> None:
-        self._pause = session_control.PauseState(until=time.time() + max(1, minutes) * 60)
+        if minutes <= 0:
+            self._pause = session_control.PauseState(until=0.0)
+            if self._session_tab is not None:
+                self._session_tab.refresh()
+            self._append(f"{session.INFO}\tEnforcement resumed.")
+            return
+        self._pause = session_control.PauseState(until=time.time() + minutes * 60)
         if self._session_tab is not None:
             self._session_tab.refresh()
         self._append(f"{session.INFO}\tEnforcement paused for {minutes} minute(s).")
@@ -1188,16 +1196,26 @@ class GameModeModule(BaseModule):
                 self._auto_started = False
                 self._turn_off()
             return
-        if self._settings.auto_on_armed and self._settings.bound_game:
+        if self._settings.auto_on_armed:
+            bindings = game_config.load_bindings(self._config())
+            candidates = list(bindings.keys())
+            if self._settings.bound_game and self._settings.bound_game not in bindings:
+                candidates.insert(0, self._settings.bound_game)
+            if not candidates:
+                return
             try:
-                running = game_library.running_game(
-                    self._settings.bound_game, self._system.processes())
+                procs = self._system.processes()
             except Exception:
                 return
-            if running and not self._auto_started:
+            matched_game = ""
+            for game_path in candidates:
+                if game_library.running_game(game_path, procs):
+                    matched_game = game_path
+                    break
+            if matched_game and not self._auto_started:
                 self._auto_started = True
-                self._auto_on()
-            elif not running:
+                self._auto_on(profile=bindings.get(matched_game, ""))
+            elif not matched_game:
                 self._auto_started = False
 
     def _enforce_finished(self) -> None:

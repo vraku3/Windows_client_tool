@@ -126,8 +126,13 @@ def read_policy(reader=None) -> UpdatePolicy:
     end_times = [(when, what) for when, what in pauses if when]
     if end_times:
         out.pause_until = max(when for when, _what in end_times)
+        wu_pol = scopes.get("wu_policy", {})
+        from_policy = bool(
+            wu_pol.get("PauseQualityUpdatesEndTime")
+            or wu_pol.get("PauseFeatureUpdatesEndTime")
+        )
         out.rows.append(PolicyRow("Updates paused until", out.pause_until,
-                                  SOURCE_LABELS["wu_policy"] if scopes.get("wu_policy", {}).get("PauseQualityUpdatesEndTime")
+                                  SOURCE_LABELS["wu_policy"] if from_policy
                                   else SOURCE_LABELS["ux_settings"],
                                   ", ".join(sorted({what for _when, what in end_times}))))
     else:
@@ -141,7 +146,14 @@ def read_policy(reader=None) -> UpdatePolicy:
         out.rows.append(PolicyRow("Active hours", out.active_hours, hsrc,
                                   "Windows will not restart inside these hours."))
     else:
-        out.rows.append(PolicyRow("Active hours", "Windows-managed (not configured)", "Default"))
+        ux_start, ux_src = _int(scopes, ("ux_settings", "ActiveHoursStart"))
+        ux_end, _ = _int(scopes, ("ux_settings", "ActiveHoursEnd"))
+        if ux_start is not None and ux_end is not None:
+            out.active_hours = f"{int(ux_start):02d}:00 – {int(ux_end):02d}:00"
+            out.rows.append(PolicyRow("Active hours", out.active_hours, ux_src,
+                                      "User-configured active hours (Windows will not restart inside these hours)."))
+        else:
+            out.rows.append(PolicyRow("Active hours", "Windows-managed (not configured)", "Default"))
 
     deadline_q, dsrc = _int(scopes, ("wu_policy", "ConfigureDeadlineForQualityUpdates"),
                             ("mdm_update", "ConfigureDeadlineForQualityUpdates"))
@@ -198,3 +210,65 @@ def read_policy(reader=None) -> UpdatePolicy:
             "Policy source unreadable", ", ".join(SOURCE_LABELS.get(s, s) for s in out.unreadable),
             "", "A refusal is not the same as 'not configured'."))
     return out
+
+
+def set_exclude_wu_drivers(exclude: bool, reg=None) -> Tuple[bool, str]:
+    """Toggle ExcludeWUDriversInQualityUpdate in local Windows Update policy."""
+    import winreg
+    r = reg or winreg
+    path = SCOPES["wu_policy"]
+    access = r.KEY_SET_VALUE | getattr(r, "KEY_WOW64_64KEY", 0)
+    try:
+        key = r.CreateKeyEx(r.HKEY_LOCAL_MACHINE, path, 0, access)
+    except OSError as exc:
+        return False, f"Could not open Windows Update policy key (run as administrator): {exc}"
+    try:
+        if exclude:
+            r.SetValueEx(key, "ExcludeWUDriversInQualityUpdate", 0, r.REG_DWORD, 1)
+            return True, "Driver updates are now excluded from Windows quality updates."
+        try:
+            r.DeleteValue(key, "ExcludeWUDriversInQualityUpdate")
+        except FileNotFoundError:
+            logger.debug("ExcludeWUDriversInQualityUpdate was already absent")
+        return True, "Driver updates policy cleared (Windows default restored)."
+    except OSError as exc:
+        return False, f"Could not update ExcludeWUDriversInQualityUpdate: {exc}"
+    finally:
+        r.CloseKey(key)
+
+
+def set_target_release(version: str, product: str = "Windows 11", reg=None) -> Tuple[bool, str]:
+    """Pin (or clear) TargetReleaseVersionInfo in local Windows Update policy.
+
+    Passing an empty string clears TargetReleaseVersion, TargetReleaseVersionInfo,
+    and ProductVersion so Windows returns to its default feature-update track.
+    """
+    import re
+    import winreg
+    r = reg or winreg
+    clean = (version or "").strip().upper()
+    if clean and not re.fullmatch(r"[0-9A-Z]{2,8}", clean):
+        return False, f"Invalid target release version '{clean}' (expected e.g. 24H2, 25H2, 26H2)."
+
+    path = SCOPES["wu_policy"]
+    access = r.KEY_SET_VALUE | getattr(r, "KEY_WOW64_64KEY", 0)
+    try:
+        key = r.CreateKeyEx(r.HKEY_LOCAL_MACHINE, path, 0, access)
+    except OSError as exc:
+        return False, f"Could not open Windows Update policy key (run as administrator): {exc}"
+    try:
+        if clean:
+            r.SetValueEx(key, "TargetReleaseVersion", 0, r.REG_DWORD, 1)
+            r.SetValueEx(key, "TargetReleaseVersionInfo", 0, r.REG_SZ, clean)
+            r.SetValueEx(key, "ProductVersion", 0, r.REG_SZ, product)
+            return True, f"Pinned target release to {product} {clean}."
+        for name in ("TargetReleaseVersion", "TargetReleaseVersionInfo", "ProductVersion"):
+            try:
+                r.DeleteValue(key, name)
+            except FileNotFoundError:
+                logger.debug("%s was already absent while clearing target release", name)
+        return True, "Target release pin cleared (Windows default restored)."
+    except OSError as exc:
+        return False, f"Could not update target release policy: {exc}"
+    finally:
+        r.CloseKey(key)

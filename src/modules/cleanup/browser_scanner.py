@@ -332,24 +332,41 @@ class BrowserScanner2:
         return entry
 
     def _dir_size(self, path: Path) -> int:
-        """Calculate directory size with depth limit."""
+        """Calculate directory size recursively without following symlinks/junctions.
+
+        Propagates PermissionError on the root directory so `_scan_cache_path`
+        can mark the cache entry as locked rather than collapsing it to 0 B.
+        """
         total = 0
-        try:
-            for entry in path.iterdir():
-                try:
-                    if entry.is_file():
-                        total += on_disk_size(str(entry), entry.stat())
-                    elif entry.is_dir():
-                        for sub in entry.iterdir():
-                            try:
-                                if sub.is_file():
-                                    total += on_disk_size(str(sub), sub.stat())
-                            except OSError:
-                                logger.debug("Ignored OSError", exc_info=True)
-                except OSError:
-                    logger.debug("Ignored OSError", exc_info=True)
-        except OSError:
-            logger.debug("Ignored OSError", exc_info=True)
+        stack = [str(path)]
+        is_root = True
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            st = entry.stat(follow_symlinks=False)
+                            # Skip NTFS reparse points / junctions
+                            if getattr(st, "st_file_attributes", 0) & 0x0400:
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                total += on_disk_size(entry.path, st)
+                        except OSError:
+                            logger.debug("Ignored OSError on %s", entry.path, exc_info=True)
+            except PermissionError:
+                if is_root:
+                    raise
+                logger.debug("Ignored PermissionError on %s", current, exc_info=True)
+            except OSError:
+                if is_root:
+                    raise
+                logger.debug("Ignored OSError on %s", current, exc_info=True)
+            is_root = False
         return total
 
     def scan_chromium_browser(
@@ -415,10 +432,11 @@ class BrowserScanner2:
             if result.profiles or result.error:
                 results.append(result)
 
-        # Firefox browsers
+        # Firefox browsers (Windows stores cache2/thumbnails/startupCache under LOCALAPPDATA)
         for bname, rel_path in FIREFOX_BROWSERS:
-            browser_dir = appdata / rel_path
-            profiles_dir = browser_dir / "Profiles"
+            local_profiles = local / rel_path / "Profiles"
+            roaming_profiles = appdata / rel_path / "Profiles"
+            profiles_dir = local_profiles if local_profiles.is_dir() else roaming_profiles
             result = self.scan_firefox_browser(bname, profiles_dir)
             if result.profiles or result.error:
                 results.append(result)
@@ -546,14 +564,12 @@ class EnhancedBrowserScanner:
         # Firefox-based browsers
         if browser_name != "Edge" or all_browsers:
             for name, rel in FIREFOX_BROWSERS:
-                if browser_name and browser_name != name:
+                if not all_browsers and browser_name and browser_name != name:
                     continue
 
-                browser_dir = appdata / rel
-                if not browser_dir.is_dir():
-                    continue
-
-                profiles_dir = browser_dir / "Profiles"
+                local_profiles = local / rel / "Profiles"
+                roaming_profiles = appdata / rel / "Profiles"
+                profiles_dir = local_profiles if local_profiles.is_dir() else roaming_profiles
                 if not profiles_dir.is_dir():
                     continue
 

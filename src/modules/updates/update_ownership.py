@@ -120,9 +120,12 @@ def read_ownership(reader=None) -> UpdateOwnership:
     unreadable = list(data.get("unreadable") or [])
     out = UpdateOwnership(unreadable=unreadable)
     policy = scopes.get("wu_policy") or {}
+    au = scopes.get("wu_au") or {}
     mdm = scopes.get("mdm_update") or {}
 
     wsus = _text(policy, "WUServer")
+    use_wsus = _int(au, "UseWUServer")
+    wsus_active = bool(wsus) and use_wsus != 0
     alt = _text(policy, "WUStatusServer")
     target = _text(policy, "TargetGroup")
     target_on = _int(policy, "TargetGroupEnabled")
@@ -137,7 +140,7 @@ def read_ownership(reader=None) -> UpdateOwnership:
         or _int(policy, "DeferQualityUpdates") or _int(policy, "DeferFeatureUpdates"))
 
     provider_rows = [row for row in enrollments if row.get("provider")]
-    if wsus:
+    if wsus_active:
         out.managed_by = "WSUS"
     elif wufb_policy:
         out.managed_by = "Windows Update for Business"
@@ -145,14 +148,20 @@ def read_ownership(reader=None) -> UpdateOwnership:
         out.managed_by = "MDM: " + ", ".join(sorted({row["provider"] for row in provider_rows}))
     else:
         out.managed_by = "No local WSUS/MDM policy found"
-    out.wsus_url = wsus or None
+    out.wsus_url = wsus if wsus_active else None
     out.rows.append(OwnershipRow("Managed by", out.managed_by,
-                                 SOURCE_LABELS["wu_policy"] if (wsus or wufb_policy) else
+                                 SOURCE_LABELS["wu_policy"] if (wsus_active or wufb_policy) else
                                  (SOURCE_LABELS["mdm_update"] if provider_rows else "Local evidence")))
-    out.rows.append(OwnershipRow("WSUS server", wsus or "Not configured",
+    if wsus and not wsus_active:
+        wsus_note = "WUServer is set, but AU\\UseWUServer is 0 (WSUS disabled)."
+    elif wsus_active:
+        wsus_note = "An update server other than Windows Update."
+    else:
+        wsus_note = "No WSUS endpoint is set in local policy."
+    out.rows.append(OwnershipRow("WSUS server",
+                                 f"{wsus} (disabled)" if (wsus and not wsus_active) else (wsus or "Not configured"),
                                  SOURCE_LABELS["wu_policy"] if wsus else "Default",
-                                 "An update server other than Windows Update." if wsus else
-                                 "No WSUS endpoint is set in local policy."))
+                                 wsus_note))
     out.rows.append(OwnershipRow("WSUS status server", alt or "Not configured",
                                  SOURCE_LABELS["wu_policy"] if alt else "Default"))
     if target and target_on != 0:
@@ -164,7 +173,7 @@ def read_ownership(reader=None) -> UpdateOwnership:
     for key, label in CLASSES:
         value = drivers.get(key)
         if value is None:
-            source = "WSUS (implied by WUServer)" if wsus else "Windows Update (no source policy)"
+            source = "WSUS (implied by WUServer)" if wsus_active else "Windows Update (no source policy)"
         else:
             source = "Windows Update (WUfB)" if value == 1 else "WSUS / policy server"
         out.rows.append(OwnershipRow(f"{label} source", source,

@@ -809,30 +809,64 @@ class _On:
             from .system import IO_PRIORITY_NAMES
             self.log(OK, f"{os.path.basename(bound_game)}: disk I/O priority set to {IO_PRIORITY_NAMES.get(target, target)} ({touched} process(es))")
 
+    _IO_DEMOTE_HELPERS = frozenset({
+        "battle.net.exe", "agent.exe", "steam.exe", "steamwebhelper.exe",
+        "epicgameslauncher.exe", "epicwebhelper.exe", "eadesktop.exe",
+        "msedgewebview2.exe", "curse.agent.host.exe",
+    })
+
     def lower_io_priority(self, groups: List[AppGroup], closed: Set[str]) -> None:
-        """Demote background apps left open to Very Low (0) disk I/O priority."""
+        """Demote background apps and launchers/WebView2 left open to Very Low (0) disk I/O priority."""
         lowered = 0
+        seen_pids: Set[int] = set()
+
+        def _demote(pid: int, create_time: float, exe: str) -> None:
+            nonlocal lowered
+            if pid in seen_pids:
+                return
+            seen_pids.add(pid)
+            before = getattr(self.s, "io_priority", lambda _pid: None)(pid)
+            if before is None or before == 0:
+                return
+            entry = self.j.record({"kind": "io_priority", "pid": pid,
+                                   "create_time": create_time, "exe": exe,
+                                   "before": before, "after": 0})
+            if self.s.alive(pid, create_time) and getattr(self.s, "set_io_priority", lambda _p, _v: "unsupported")(pid, 0) is None:
+                self.j.mark_done(entry)
+                lowered += 1
+
         for g in groups:
             if g.exe in closed:
                 continue
             for p in g.procs:
-                before = getattr(self.s, "io_priority", lambda _pid: None)(p.pid)
-                if before is None or before == 0:
-                    continue
-                entry = self.j.record({"kind": "io_priority", "pid": p.pid,
-                                       "create_time": p.create_time, "exe": g.exe,
-                                       "before": before, "after": 0})
-                if self.s.alive(p.pid, p.create_time) and getattr(self.s, "set_io_priority", lambda _p, _v: "unsupported")(p.pid, 0) is None:
-                    self.j.mark_done(entry)
-                    lowered += 1
+                _demote(p.pid, p.create_time, g.exe)
+
+        try:
+            all_procs = self.s.processes()
+        except Exception:
+            all_procs = []
+        for p in all_procs:
+            low = p.name.casefold()
+            if low in self._IO_DEMOTE_HELPERS and low not in closed:
+                _demote(p.pid, p.create_time, low)
+
         if lowered:
             self.log(OK, f"Background disk I/O demoted to Very Low ({lowered} process(es))")
+
+    _CCD_ISOLATE_HELPERS = frozenset({
+        "battle.net.exe", "agent.exe", "steam.exe", "steamwebhelper.exe",
+        "epicgameslauncher.exe", "epicwebhelper.exe", "eadesktop.exe",
+        "msedgewebview2.exe", "amdrsserv.exe", "radeonsoftware.exe",
+        "amdrssrcext.exe", "taskmgr.exe", "curse.agent.host.exe",
+    })
 
     def isolate_background_affinity(self, groups: List[AppGroup], closed: Set[str],
                                     affinity_mode: str, total_threads: int,
                                     bound_game: str = "") -> None:
-        """On Dual-CCD CPUs (e.g. AMD Ryzen 9 9950X3D/7950X3D), pin background apps to the opposite CCD
-        so the game on CCD0 (3D V-Cache) gets 100% exclusive execution without cache or thread contention."""
+        """On Dual-CCD CPUs (e.g. AMD Ryzen 9 9950X3D/7950X3D), pin background apps
+        and non-game helpers (Battle.net, SteamWebHelper, WebView2, AMD Adrenalin
+        companion, Taskmgr) to the opposite CCD so the game on CCD0 (3D V-Cache)
+        gets exclusive execution without cache or thread contention."""
         from .session_control import affinity_mask
         if affinity_mode not in ("ccd0", "ccd1") or not total_threads or total_threads < 4:
             return
@@ -842,20 +876,41 @@ class _On:
             return
         wanted_name = os.path.basename(bound_game).casefold() if bound_game else ""
         touched = 0
+        seen_pids: Set[int] = set()
+
+        def _pin(pid: int, create_time: float, exe: str) -> None:
+            nonlocal touched
+            if pid in seen_pids:
+                return
+            seen_pids.add(pid)
+            before = getattr(self.s, "get_affinity", lambda _pid: None)(pid)
+            if before is None or before == bg_mask:
+                return
+            entry = self.j.record({"kind": "affinity", "pid": pid,
+                                   "create_time": create_time, "exe": exe,
+                                   "before": before, "after": bg_mask})
+            if getattr(self.s, "set_affinity", lambda _pid, _mask: "unsupported")(
+                    pid, bg_mask) is None:
+                self.j.mark_done(entry)
+                touched += 1
+
         for g in groups:
             if g.exe in closed or (wanted_name and g.exe.casefold() == wanted_name):
                 continue
             for p in g.procs:
-                before = getattr(self.s, "get_affinity", lambda _pid: None)(p.pid)
-                if before is None or before == bg_mask:
-                    continue
-                entry = self.j.record({"kind": "affinity", "pid": p.pid,
-                                       "create_time": p.create_time, "exe": g.exe,
-                                       "before": before, "after": bg_mask})
-                if getattr(self.s, "set_affinity", lambda _pid, _mask: "unsupported")(
-                        p.pid, bg_mask) is None:
-                    self.j.mark_done(entry)
-                    touched += 1
+                _pin(p.pid, p.create_time, g.exe)
+
+        # Also isolate active launchers, WebView2 hosts, and GPU companion UIs that
+        # running_apps() excludes from closing (measured stealing CCD0 V-Cache during WoW).
+        try:
+            all_procs = self.s.processes()
+        except Exception:
+            all_procs = []
+        for p in all_procs:
+            low = p.name.casefold()
+            if low in self._CCD_ISOLATE_HELPERS and low != wanted_name and low not in closed:
+                _pin(p.pid, p.create_time, low)
+
         if touched:
             self.log(OK, f"Dual-CCD X3D Isolation: {touched} background process(es) pinned to {bg_mode.upper()} "
                          f"(reserving {affinity_mode.upper()} V-Cache exclusively for game)")
@@ -908,13 +963,21 @@ class _On:
             return
         import winreg
         sp_path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile"
-        self.registry("HKLM", sp_path, "NetworkThrottlingIndex", 0xFFFFFFFF, "MMCSS NetworkThrottlingIndex")
         games_path = rf"{sp_path}\Tasks\Games"
-        self.registry("HKLM", games_path, "GPU Priority", 8, "MMCSS Games GPU Priority")
-        self.registry("HKLM", games_path, "Priority", 6, "MMCSS Games Priority")
-        self.registry("HKLM", games_path, "Scheduling Category", "High", "MMCSS Games Scheduling Category", kind=winreg.REG_SZ)
-        self.registry("HKLM", games_path, "SFIO Priority", "High", "MMCSS Games SFIO Priority", kind=winreg.REG_SZ)
-        self.log(OK, "MMCSS tuned for max performance: GPU Priority 8, Games Task High, File I/O High, Network Throttling disabled")
+        results = [
+            self.registry("HKLM", sp_path, "NetworkThrottlingIndex", 0xFFFFFFFF, "MMCSS NetworkThrottlingIndex"),
+            self.registry("HKLM", games_path, "GPU Priority", 8, "MMCSS Games GPU Priority"),
+            self.registry("HKLM", games_path, "Priority", 6, "MMCSS Games Priority"),
+            self.registry("HKLM", games_path, "Scheduling Category", "High", "MMCSS Games Scheduling Category", kind=winreg.REG_SZ),
+            self.registry("HKLM", games_path, "SFIO Priority", "High", "MMCSS Games SFIO Priority", kind=winreg.REG_SZ),
+        ]
+        applied = sum(1 for r in results if r is not None)
+        if applied == len(results):
+            self.log(OK, "MMCSS tuned for max performance: GPU Priority 8, Games Task High, File I/O High, Network Throttling disabled")
+        elif applied:
+            self.log(WARN, f"MMCSS partially applied ({applied}/{len(results)} values written)")
+        else:
+            self.log(WARN, "MMCSS tuning refused: no registry values could be written")
 
     def trim_memory(self, groups: List[AppGroup], closed: Set[str], bound_game: str) -> None:
         """Trim working sets of background processes to flush unneeded pages to pagefile."""
@@ -939,15 +1002,23 @@ class _On:
         if not suppress:
             return
         gcs = r"System\GameConfigStore"
-        self.registry("HKCU", gcs, "GameDVR_Enabled", 0, "GameDVR_Enabled")
-        self.registry("HKCU", gcs, "GameDVR_FSEBehaviorMode", 2, "GameDVR_FSEBehaviorMode")
-        self.registry("HKCU", gcs, "GameDVR_HonorUserFSEBehaviorMode", 1, "GameDVR_HonorUserFSEBehaviorMode")
-        self.registry("HKCU", gcs, "GameDVR_DXGIHonorFSEWindowsCompatible", 1, "GameDVR_DXGIHonorFSEWindowsCompatible")
-        self.registry("HKCU", gcs, "GameDVR_EFSEFeatureFlags", 0, "GameDVR_EFSEFeatureFlags")
         dvr = r"Software\Microsoft\Windows\CurrentVersion\GameDVR"
-        self.registry("HKCU", dvr, "AppCaptureEnabled", 0, "GameDVR AppCaptureEnabled")
-        self.registry("HKCU", dvr, "HistoricalCaptureEnabled", 0, "GameDVR HistoricalCaptureEnabled")
-        self.log(OK, "Xbox Game DVR background capture suppressed (GPU encoder contention eliminated, DirectFlip enabled)")
+        results = [
+            self.registry("HKCU", gcs, "GameDVR_Enabled", 0, "GameDVR_Enabled"),
+            self.registry("HKCU", gcs, "GameDVR_FSEBehaviorMode", 2, "GameDVR_FSEBehaviorMode"),
+            self.registry("HKCU", gcs, "GameDVR_HonorUserFSEBehaviorMode", 1, "GameDVR_HonorUserFSEBehaviorMode"),
+            self.registry("HKCU", gcs, "GameDVR_DXGIHonorFSEWindowsCompatible", 1, "GameDVR_DXGIHonorFSEWindowsCompatible"),
+            self.registry("HKCU", gcs, "GameDVR_EFSEFeatureFlags", 0, "GameDVR_EFSEFeatureFlags"),
+            self.registry("HKCU", dvr, "AppCaptureEnabled", 0, "GameDVR AppCaptureEnabled"),
+            self.registry("HKCU", dvr, "HistoricalCaptureEnabled", 0, "GameDVR HistoricalCaptureEnabled"),
+        ]
+        applied = sum(1 for r in results if r is not None)
+        if applied == len(results):
+            self.log(OK, "Xbox Game DVR background capture suppressed (GPU encoder contention eliminated, DirectFlip enabled)")
+        elif applied:
+            self.log(WARN, f"Xbox Game DVR partially suppressed ({applied}/{len(results)} values written)")
+        else:
+            self.log(WARN, "Xbox Game DVR suppression refused: no registry values could be written")
 
     def discrete_gpu(self, bound_game: str, prefer: bool) -> None:
         if not prefer or not bound_game:
@@ -960,6 +1031,9 @@ class _On:
                     if path:
                         wanted_path = path
                         break
+        if os.path.sep not in wanted_path:
+            self.log(INFO, f"{bound_game}: DirectX discrete GPU preference skipped until full executable path is known")
+            return
         path = r"Software\Microsoft\DirectX\UserGpuPreferences"
         res = self.registry("HKCU", path, wanted_path, "GpuPreference=2;",
                             f"{os.path.basename(wanted_path)} Discrete GPU preference",
@@ -1194,7 +1268,50 @@ def _enforce(system, journal: Journal, log: Log,
             journal.save()
             count += 1
             log(INFO, f"{label} was started again by Windows -- stopped it again")
+
+    # Keep newly spawned helper processes (Battle.net/WebView2/Adrenalin) pinned to
+    # the background CCD if this session is actively using Dual-CCD X3D Isolation.
+    _enforce_ccd_isolation(system, journal, log, cancel_check)
     return count
+
+
+def _enforce_ccd_isolation(system, journal: Journal, log: Log,
+                           cancel_check: Optional[Callable[[], bool]] = None) -> int:
+    bg_masks = [
+        e.get("after") for e in journal.actions
+        if isinstance(e, dict) and e.get("kind") == "affinity" and e.get("done")
+        and not e.get("undone") and (e.get("exe") or "").lower() != ""
+        and (e.get("exe") or "").lower() not in _COMMON_GAME_EXES
+    ]
+    if not bg_masks:
+        return 0
+    bg_mask = bg_masks[-1]
+    if not isinstance(bg_mask, int) or bg_mask <= 0:
+        return 0
+    try:
+        procs = system.processes()
+    except Exception:
+        return 0
+    pinned = 0
+    for p in procs:
+        if cancel_check and cancel_check():
+            break
+        low = p.name.casefold()
+        if low not in _On._CCD_ISOLATE_HELPERS:
+            continue
+        before = getattr(system, "get_affinity", lambda _pid: None)(p.pid)
+        if before is None or before == bg_mask:
+            continue
+        entry = journal.record({"kind": "affinity", "pid": p.pid,
+                                "create_time": p.create_time, "exe": low,
+                                "before": before, "after": bg_mask})
+        if getattr(system, "set_affinity", lambda _pid, _mask: "unsupported")(p.pid, bg_mask) is None:
+            journal.mark_done(entry)
+            pinned += 1
+    if pinned:
+        journal.save()
+        log(INFO, f"Dual-CCD X3D Isolation: pinned {pinned} newly spawned background process(es) to background CCD")
+    return pinned
 
 
 def undo_action(system, journal: Journal, index: int, log: Log) -> tuple:

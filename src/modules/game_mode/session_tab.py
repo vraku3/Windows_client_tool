@@ -79,11 +79,11 @@ class SessionTab(QWidget):
         form = QFormLayout(controls)
         self._pause_btn = QPushButton("Pause enforcement 30 min", controls)
         self._pause_btn.clicked.connect(lambda: self.host._pause_enforcement(30))
-        self._resume_btn = QPushButton("Resume enforcement", controls)
-        self._resume_btn.clicked.connect(lambda: self.host._pause_enforcement(0))
+        self._resume_enforce_btn = QPushButton("Resume enforcement", controls)
+        self._resume_enforce_btn.clicked.connect(lambda: self.host._pause_enforcement(0))
         pause_row = QHBoxLayout()
         pause_row.addWidget(self._pause_btn)
-        pause_row.addWidget(self._resume_btn)
+        pause_row.addWidget(self._resume_enforce_btn)
         pause_row.addStretch()
         form.addRow("Enforcement", pause_row)
         self._auto_spin = QSpinBox(controls)
@@ -373,7 +373,7 @@ class SessionTab(QWidget):
             + ("    enforcement PAUSED" if paused else "")
             + ("    bound: " + os.path.basename(s.bound_game) if s.bound_game else ""))
         self._pause_btn.setEnabled(active)
-        self._resume_btn.setEnabled(active and paused)
+        self._resume_enforce_btn.setEnabled(active and paused)
         self._undo_btn.setEnabled(active)
         self._repair_btn.setEnabled(active)
         self._render_journal()
@@ -611,8 +611,8 @@ class SessionTab(QWidget):
 
         w = Worker(work)
         w.signals.log_line.connect(self.host._append)
-        w.signals.result.connect(lambda _r: self.refresh())
-        w.signals.error.connect(lambda err: self._error.set_error(str(err)))
+        w.signals.result.connect(lambda _r: self.refresh() if widget_is_valid(self) else None)
+        w.signals.error.connect(lambda err: self._error.set_error(str(err)) if widget_is_valid(self) else None)
         self.host._start(w)
 
     def _export_settings(self) -> None:
@@ -674,6 +674,8 @@ class SessionTab(QWidget):
             return frame_capture.summarize(Path(path).read_text(encoding="utf-8"))
 
         def done(result):
+            if not widget_is_valid(self):
+                return
             self._measure_btn.setEnabled(True)
             text = (f"{result['frames']} frames: {result['avg_fps']} avg FPS, "
                     f"{result['one_percent_low_fps']} 1% low, "
@@ -682,6 +684,8 @@ class SessionTab(QWidget):
             self.host._append(f"{session.INFO}\t{text}")
 
         def failed(err):
+            if not widget_is_valid(self):
+                return
             self._measure_btn.setEnabled(True)
             self._error.set_error(f"Frame capture failed: {err}")
 

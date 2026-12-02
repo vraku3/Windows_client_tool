@@ -25,6 +25,15 @@ ORDER = {ACT: 0, WARN: 1, UNKNOWN: 2, INFO: 3, GOOD: 4}
 _VPN = re.compile(r"cyberghost|wireguard|openvpn|nordlynx|proton|tap-windows|wintun|mullvad|expressvpn",
                   re.IGNORECASE)
 _TORRENT = ("deluge.exe", "qbittorrent.exe", "utorrent.exe", "bittorrent.exe")
+_OVERLAY_STACKS = (
+    ("Steam Overlay", ("steam.exe", "gameoverlayui.exe")),
+    ("Discord Overlay", ("discord.exe",)),
+    ("AMD Adrenalin", ("radeonsoftware.exe", "amdrsserv.exe")),
+    ("NVIDIA Overlay", ("nvidia overlay.exe", "nvidia share.exe")),
+    ("RivaTuner / RTSS", ("rtss.exe",)),
+    ("Xbox Game Bar", ("gamebar.exe",)),
+    ("Overwolf", ("overwolf.exe",)),
+)
 
 
 @dataclass
@@ -73,6 +82,15 @@ class Facts:
     torrents: List[str] = field(default_factory=list)
     vpn_up: List[str] = field(default_factory=list)
     bitdefender: bool = False
+    #: Modern Windows 11 graphics pipeline, timer resolution, and overlays.
+    dx_global: Dict[str, str] = field(default_factory=dict)
+    mpo_overlay_test_mode: Optional[int] = None   # 5 = MPO disabled, -1 = not set (default)
+    timer_cur_ms: Optional[float] = None
+    timer_max_ms: Optional[float] = None          # finest (smallest) interval, e.g. 0.500ms
+    timer_min_ms: Optional[float] = None          # coarsest interval, e.g. 15.625ms
+    active_overlays: List[str] = field(default_factory=list)
+    l3_summary: str = ""
+    shader_caches: List[tuple] = field(default_factory=list)  # (label, bytes)
 
 
 # ---- reading -------------------------------------------------------------------------------------
@@ -96,16 +114,118 @@ def _ps_facts() -> Dict[str, object]:
         return {}
 
 
-def _hklm_dword(path: str, name: str) -> Optional[int]:
+def _hklm_dword(path: str, name: str, missing: Optional[int] = 0) -> Optional[int]:
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
             return int(winreg.QueryValueEx(key, name)[0])
     except FileNotFoundError:
-        return 0
+        return missing
     except OSError as error:
         logger.warning("game mode: HKLM\\%s\\%s unreadable: %s", path, name, error)
         return None
+
+
+def parse_dx_global_settings(raw: str) -> Dict[str, str]:
+    """Parse HKCU\\...\\DirectXUserGlobalSettings ('Key=Val;Key2=Val2;')."""
+    out: Dict[str, str] = {}
+    for token in (raw or "").split(";"):
+        if "=" in token:
+            k, v = token.split("=", 1)
+            k = k.strip()
+            if k:
+                out[k] = v.strip()
+    return out
+
+
+def _read_dx_global() -> Dict[str, str]:
+    import winreg
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\DirectX\UserGpuPreferences",
+        ) as key:
+            raw = str(winreg.QueryValueEx(key, "DirectXUserGlobalSettings")[0] or "")
+            return parse_dx_global_settings(raw)
+    except FileNotFoundError:
+        return {}
+    except OSError as error:
+        logger.debug("game mode: DirectXUserGlobalSettings unreadable: %s", error)
+        return {}
+
+
+def _query_timer_resolution():
+    """Return (current_ms, finest_ms, coarsest_ms) via native ntdll, or (None, None, None)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        ntdll = ctypes.WinDLL("ntdll")
+        coarsest = wintypes.ULONG()
+        finest = wintypes.ULONG()
+        current = wintypes.ULONG()
+        if ntdll.NtQueryTimerResolution(
+            ctypes.byref(coarsest), ctypes.byref(finest), ctypes.byref(current)
+        ) == 0:
+            return (current.value / 10000.0, finest.value / 10000.0, coarsest.value / 10000.0)
+    except Exception as error:
+        logger.debug("game mode: NtQueryTimerResolution unavailable: %s", error)
+    return (None, None, None)
+
+
+def _read_shader_caches() -> List[tuple]:
+    """Measure GPU/DirectX shader cache folders without following symlinks."""
+    import os
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return []
+    targets = (
+        ("DirectX D3DSCache", os.path.join(local, "D3DSCache")),
+        ("AMD DxCache", os.path.join(local, "AMD", "DxCache")),
+        ("AMD VkCache", os.path.join(local, "AMD", "VkCache")),
+        ("AMD GLCache", os.path.join(local, "AMD", "GLCache")),
+        ("NVIDIA DXCache", os.path.join(local, "NVIDIA", "DXCache")),
+        ("NVIDIA GLCache", os.path.join(local, "NVIDIA", "GLCache")),
+    )
+    out = []
+    for label, root in targets:
+        if not os.path.isdir(root):
+            continue
+        total = 0
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            if entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                            elif entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        if total > 0:
+            out.append((label, total))
+    return out
+
+
+def _read_topology_summary() -> str:
+    try:
+        from . import cpu_topology
+        topo = cpu_topology.query_topology()
+        if topo.has_asymmetric_l3:
+            parts = [f"{d.cache_mib} MiB ({d.threads}t, 0x{d.mask:X})" for d in topo.l3_domains if d.group == 0]
+            return "Asymmetric L3 CCDs: " + " + ".join(parts)
+        if topo.is_hybrid:
+            return (f"Hybrid CPU: {topo.pcore_mask.bit_count()} P-core threads (0x{topo.pcore_mask:X}) + "
+                    f"{topo.ecore_mask.bit_count()} E-core threads (0x{topo.ecore_mask:X})")
+    except Exception as exc:
+        logger.debug("game mode: topology summary unavailable: %s", exc)
+    return ""
 
 
 def _displays() -> List[Display]:
@@ -147,7 +267,11 @@ def collect(system, own_pid: int, session: int) -> Facts:
     f = Facts(cpu=system.cpu_name())
     vc = system.service(catalog.VCACHE_SERVICE)
     f.vcache_installed, f.vcache = vc is not None, (vc.running if vc else None)
-    plans = system.plans()
+    try:
+        plans = system.plans()
+    except OSError as error:
+        logger.warning("game mode: power plans unreadable: %s", error)
+        plans = {}
     f.plan_guid = system.active_plan()
     f.plan_name = plans.get(f.plan_guid or "", "")
     ps = _ps_facts()
@@ -156,7 +280,12 @@ def collect(system, own_pid: int, session: int) -> Facts:
     f.game_dvr = _reg_value(system, r"System\GameConfigStore", "GameDVR_Enabled")
     f.app_capture = _reg_value(system, r"Software\Microsoft\Windows\CurrentVersion\GameDVR",
                                "AppCaptureEnabled")
-    f.hags = _hklm_dword(r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode")
+    f.hags = _hklm_dword(r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", missing=-1)
+    f.mpo_overlay_test_mode = _hklm_dword(r"SOFTWARE\Microsoft\Windows\Dwm", "OverlayTestMode", missing=-1)
+    f.dx_global = _read_dx_global()
+    f.timer_cur_ms, f.timer_max_ms, f.timer_min_ms = _query_timer_resolution()
+    f.l3_summary = _read_topology_summary()
+    f.shader_caches = _read_shader_caches()
     speed = _reg_value(system, r"Control Panel\Mouse", "MouseSpeed")
     f.mouse_speed = None if speed is None else str(speed)
     f.displays = _displays()
@@ -174,6 +303,9 @@ def collect(system, own_pid: int, session: int) -> Facts:
     names = {p.name.lower() for p in procs}
     f.torrents = [n for n in _TORRENT if n in names]
     f.bitdefender = "bdservicehost.exe" in names
+    f.active_overlays = [
+        label for label, exes in _OVERLAY_STACKS if any(e in names for e in exes)
+    ]
     f.vpn_up = [n for n, st in psutil.net_if_stats().items() if st.isup and _VPN.search(n)]
     return f
 
@@ -181,7 +313,8 @@ def collect(system, own_pid: int, session: int) -> Facts:
 # ---- judging -------------------------------------------------------------------------------------
 def findings(f: Facts) -> List[Finding]:
     out: List[Finding] = []
-    for check in (_cpu_and_plan, _gamebar, _displays_check, _capture, _hags, _hvci, _mouse,
+    for check in (_cpu_and_plan, _gamebar, _displays_check, _capture, _graphics_pipeline,
+                  _hags, _overlays, _timer_resolution, _topology_and_shaders, _hvci, _mouse,
                   _restart, _memory, _apps, _network, _antivirus):
         out.extend(check(f))
     return sorted(out, key=lambda x: ORDER.get(x.level, 9))
@@ -270,10 +403,79 @@ def _capture(f: Facts) -> List[Finding]:
     return [Finding(GOOD, "Background game recording is off", "GameDVR_Enabled = 0.")]
 
 
+def _graphics_pipeline(f: Facts) -> List[Finding]:
+    out: List[Finding] = []
+    swap = f.dx_global.get("SwapEffectUpgradeEnable")
+    vrr = f.dx_global.get("VRROptimizeEnable")
+    if swap == "1":
+        out.append(Finding(
+            GOOD, "Optimizations for windowed games (Flip Model) is on",
+            "SwapEffectUpgradeEnable = 1: DX10/DX11 windowed and borderless games use "
+            "low-latency Independent Flip.",
+        ))
+    elif swap == "0":
+        out.append(Finding(
+            WARN, "Optimizations for windowed games is off",
+            "SwapEffectUpgradeEnable = 0: borderless/windowed games add extra DWM frame latency.",
+            "Settings > System > Display > Graphics > Default graphics settings > "
+            "Optimizations for windowed games.",
+        ))
+    if vrr == "1":
+        out.append(Finding(GOOD, "Variable refresh rate (VRR) optimization is on", "VRROptimizeEnable = 1."))
+    if f.mpo_overlay_test_mode == 5:
+        out.append(Finding(
+            INFO, "Multi-Plane Overlay (MPO) is disabled by registry override",
+            "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\\OverlayTestMode = 5. "
+            "Disabling MPO can work around GPU driver flicker, but increases DWM composition overhead.",
+        ))
+    return out
+
+
+def _overlays(f: Facts) -> List[Finding]:
+    if len(f.active_overlays) >= 2:
+        return [Finding(
+            WARN, f"{len(f.active_overlays)} concurrent game overlays detected: "
+                  + ", ".join(f.active_overlays),
+            "Running multiple GPU/input hooks at once can break Independent Flip (DirectFlip), "
+            "cause 1% low microstutter, or conflict with anti-cheat.",
+            "Keep at most one overlay active (or let Game Mode close unused launchers/chat apps).",
+        )]
+    return []
+
+
+def _timer_resolution(f: Facts) -> List[Finding]:
+    if f.timer_cur_ms is None:
+        return []
+    detail = (f"Current kernel timer: {f.timer_cur_ms:.2f} ms "
+              f"(supported range {f.timer_max_ms:.2f} ms – {f.timer_min_ms:.2f} ms).")
+    return [Finding(INFO, f"Windows kernel timer resolution: {f.timer_cur_ms:.2f} ms", detail)]
+
+
+def _topology_and_shaders(f: Facts) -> List[Finding]:
+    out: List[Finding] = []
+    if f.l3_summary:
+        out.append(Finding(
+            INFO, f"Hardware CPU topology: {f.l3_summary}",
+            "Game Mode uses these native GetLogicalProcessorInformationEx bitmasks for CCD0/CCD1 and hybrid affinity.",
+        ))
+    if f.shader_caches:
+        total = sum(sz for _lbl, sz in f.shader_caches)
+        breakdown = ", ".join(f"{lbl} ({sz / (1024 * 1024):.1f} MB)" for lbl, sz in f.shader_caches)
+        out.append(Finding(
+            INFO, f"GPU shader caches: {total / (1024 * 1024):.1f} MB",
+            f"{breakdown}. Leave intact during normal play (rebuilding shaders causes temporary stutter).",
+            "Clear via Cleanup > App & Game Caches only if you see stutter after a GPU driver or game update.",
+        ))
+    return out
+
+
 def _hags(f: Facts) -> List[Finding]:
     if f.hags == 2:
         return [Finding(INFO, "Hardware-accelerated GPU scheduling is requested in Windows "
                         "(HwSchMode = 2); whether the GPU driver uses it depends on the driver", "")]
+    if f.hags == -1:
+        return [Finding(INFO, "Hardware-accelerated GPU scheduling: Windows default (HwSchMode not set)",
+                        "Windows 11 manages HAGS per-driver when HwSchMode is not overridden in registry.")]
     if f.hags is None:
         return [Finding(UNKNOWN, "GPU scheduling: could not check", "")]
     return [Finding(INFO, "Hardware-accelerated GPU scheduling: Windows setting",

@@ -92,6 +92,7 @@ def _run_unattended_locked(valid_stages: List[str]) -> int:
             logger.info("%s", line)
         for stage in valid_stages:
             logger.info("--- unattended stage: %s ---", STAGE_LABELS.get(stage, stage))
+            run_checkpoint.stage_start(app.app_data_dir, stage)
             fn = STAGE_RUNNERS[stage]
             try:
                 kwargs = {"context": "unattended"} if stage in ("wu", "winget") else {}
@@ -100,6 +101,8 @@ def _run_unattended_locked(valid_stages: List[str]) -> int:
                 logger.exception("Unattended stage %s failed", stage)
                 data[stage] = {"error": str(exc) or type(exc).__name__}
             problems = stage_failures(stage, data[stage])
+            if not problems:
+                run_checkpoint.stage_complete(app.app_data_dir, stage)
             failures.extend(problems)
             for problem in problems:
                 logger.error("Unattended stage failure -- %s", problem)

@@ -357,3 +357,102 @@ def test_dismissed_findings_persistence(tmp_path):
     dismissed_file = tmp_path / "system_health" / "dismissed_findings.json"
     dismissed_file.write_text("{corrupt json", encoding="utf-8")
     assert load_dismissed(app_dir) == set()
+
+
+def test_plan_remediation_crash_dumps_and_dedup():
+    f_mini = Finding(
+        id="minidump_files_present",
+        title="3 minidump file(s) present",
+        detail="",
+        severity="info",
+    )
+    f_mem = Finding(
+        id="memory_dump_file_present",
+        title="MEMORY.DMP present (1.2 GB)",
+        detail="",
+        severity="info",
+    )
+    for finding in (f_mini, f_mem):
+        plan = plan_remediation(finding)
+        assert plan is not None
+        assert plan.label == "Clean Old Crash Dump Files"
+        assert plan.safety == "safe"
+        assert plan.action_type == "clear_dumps"
+        assert "Minidump" in plan.description and "MEMORY.DMP" in plan.description
+        assert "Minidump\\*.dmp" in plan.command_preview
+
+    # Both findings deduplicate into a single Fix All Safe action
+    safe_pairs = get_safe_remediations([f_mini, f_mem])
+    assert len(safe_pairs) == 1
+    assert safe_pairs[0][1].action_type == "clear_dumps"
+
+
+def test_execute_clear_crash_dumps_mocked(tmp_path):
+    minidump_dir = tmp_path / "Minidump"
+    minidump_dir.mkdir()
+    dmp1 = minidump_dir / "010126-12345-01.dmp"
+    dmp2 = minidump_dir / "010226-12346-01.DMP"
+    keep = minidump_dir / "readme.txt"
+    mem_dmp = tmp_path / "MEMORY.DMP"
+
+    one_mb = b"\x00" * (1024 * 1024)
+    dmp1.write_bytes(one_mb)
+    dmp2.write_bytes(one_mb)
+    keep.write_text("keep me", encoding="utf-8")
+    mem_dmp.write_bytes(one_mb * 2)
+
+    plan = plan_remediation(Finding(
+        id="minidump_files_present",
+        title="Minidumps present",
+        detail="",
+        severity="info",
+    ))
+    assert plan is not None
+
+    lines = []
+    with patch("modules.system_health.remediation.system_root", return_value=str(tmp_path)):
+        res = execute_remediation(plan, on_line=lines.append)
+
+    assert res.success is True
+    assert res.returncode == 0
+    assert "Deleted 3 crash dump file(s)" in res.summary
+    assert "4.0 MB freed" in res.summary
+    assert not dmp1.exists()
+    assert not dmp2.exists()
+    assert not mem_dmp.exists()
+    assert keep.exists()
+
+    # Locked / access-denied dump file -> returns failure when nothing could be deleted
+    dmp_locked = minidump_dir / "locked.dmp"
+    dmp_locked.write_bytes(b"\x00" * 1024)
+    with patch("modules.system_health.remediation.system_root", return_value=str(tmp_path)), \
+         patch("modules.system_health.remediation.os.remove", side_effect=PermissionError("locked")):
+        res_err = execute_remediation(plan)
+    assert res_err.success is False
+    assert res_err.returncode == 1
+    assert "Failed to delete 1 crash dump file(s)" in res_err.summary
+
+
+def test_evaluate_local_accounts_standalone_downgrades_password_history():
+    from types import SimpleNamespace
+    from modules.system_health.health_checks import evaluate_local_accounts
+
+    raw = [
+        SimpleNamespace(
+            severity="warning",
+            account="Local Security Policy",
+            message="Password history is not enforced (0 remembered) and the minimum password age is 0 days",
+        ),
+        SimpleNamespace(
+            severity="warning",
+            account="Guest",
+            message="The Guest account is enabled.",
+        ),
+    ]
+    standalone = evaluate_local_accounts(raw, domain_joined=False)
+    assert standalone[0].severity == "info"
+    assert standalone[1].severity == "warning"
+
+    domain = evaluate_local_accounts(raw, domain_joined=True)
+    assert domain[0].severity == "warning"
+    assert domain[1].severity == "warning"

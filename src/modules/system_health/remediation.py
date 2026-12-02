@@ -34,7 +34,7 @@ class RemediationPlan:
     command_preview: str
     safety: str = "safe"        # "safe" (eligible for Fix All Safe) | "caution" (per-finding only)
     requires_admin: bool = True
-    action_type: str = "cmds"   # "cmds" | "clean_path" | "disable_missing_fw" | "disable_fw_by_name" | "wu_reset" | "wer_clear" | "shell_cmd"
+    action_type: str = "cmds"   # "cmds" | "clean_path" | "disable_missing_fw" | "disable_fw_by_name" | "wu_reset" | "wer_clear" | "clear_dumps" | "shell_cmd"
     commands: Tuple[Tuple[str, ...], ...] = ()
     payload: Tuple[str, ...] = ()
     requires_reboot: bool = False
@@ -417,7 +417,18 @@ def plan_remediation(finding) -> Optional[RemediationPlan]:
                 commands=cmds,
             )
 
-    # 22. Fallback: any finding carrying an explicit fix_cmd
+    # 22. Accumulated crash dump files (Minidump / MEMORY.DMP)
+    if fid in ("minidump_files_present", "memory_dump_file_present"):
+        return RemediationPlan(
+            finding_id=fid,
+            label="Clean Old Crash Dump Files",
+            description="Deletes accumulated crash dump files from %SystemRoot%\\Minidump and %SystemRoot%\\MEMORY.DMP to reclaim disk space.",
+            command_preview="Delete %SystemRoot%\\Minidump\\*.dmp and %SystemRoot%\\MEMORY.DMP",
+            safety="safe",
+            action_type="clear_dumps",
+        )
+
+    # 23. Fallback: any finding carrying an explicit fix_cmd
     if fix_cmd:
         return RemediationPlan(
             finding_id=fid,
@@ -798,6 +809,56 @@ def _clear_wer_queue(on_line: Optional[Callable[[str], None]] = None) -> Remedia
     return RemediationResult(True, f"Cleared {removed} WER report item(s).", "\n".join(buf), returncode=0)
 
 
+def _clear_crash_dumps(on_line: Optional[Callable[[str], None]] = None) -> RemediationResult:
+    buf: List[str] = []
+    win_dir = system_root()
+    minidump_dir = os.path.join(win_dir, "Minidump")
+    memory_dmp = os.path.join(win_dir, "MEMORY.DMP")
+
+    targets: List[str] = []
+    if os.path.isdir(minidump_dir):
+        try:
+            for entry in sorted(os.listdir(minidump_dir)):
+                if entry.lower().endswith(".dmp"):
+                    full = os.path.join(minidump_dir, entry)
+                    if os.path.isfile(full) and not os.path.islink(full):
+                        targets.append(full)
+        except OSError as exc:
+            _emit(on_line, f"Could not list {minidump_dir}: {exc}", buf)
+
+    if os.path.isfile(memory_dmp) and not os.path.islink(memory_dmp):
+        targets.append(memory_dmp)
+
+    removed = 0
+    failed = 0
+    freed_bytes = 0
+    for path in targets:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        try:
+            os.remove(path)
+            removed += 1
+            freed_bytes += size
+            _emit(on_line, f"Deleted {path} ({size / (1024 * 1024):.2f} MB)", buf)
+        except OSError as exc:
+            failed += 1
+            _emit(on_line, f"Skipped {path}: {exc}", buf)
+
+    freed_mb = freed_bytes / (1024 * 1024)
+    if removed == 0 and failed > 0:
+        summary = f"Failed to delete {failed} crash dump file(s) (in use or access denied)."
+        _emit(on_line, summary, buf)
+        return RemediationResult(False, summary, "\n".join(buf), returncode=1)
+
+    summary = f"Deleted {removed} crash dump file(s) ({freed_mb:.1f} MB freed)."
+    if failed > 0:
+        summary += f" ({failed} skipped)"
+    _emit(on_line, summary, buf)
+    return RemediationResult(True, summary, "\n".join(buf), returncode=0)
+
+
 def execute_remediation(
     plan: RemediationPlan,
     on_line: Optional[Callable[[str], None]] = None,
@@ -818,6 +879,8 @@ def execute_remediation(
         return _reset_wu_cache(on_line=on_line, is_cancelled=is_cancelled)
     if plan.action_type == "wer_clear":
         return _clear_wer_queue(on_line=on_line)
+    if plan.action_type == "clear_dumps":
+        return _clear_crash_dumps(on_line=on_line)
     if plan.action_type == "shell_cmd" and plan.payload:
         cmd_line = plan.payload[0]
         res = _run_argv_commands([("cmd.exe", "/c", cmd_line)], on_line=on_line, is_cancelled=is_cancelled)

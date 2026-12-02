@@ -26,5 +26,8 @@ TABS = {'Findings': 'Read-only checks for pending servicing, orphaned tasks, upg
  'Storage & Boot Health': 'Inspect Fast Startup, UEFI Secure Boot, Windows Recovery (WinRE), pending restart '
                           'markers, kernel memory pools, WinSxS packages, VSS writers, SSD TRIM, and volume '
                           'dirty-bit status. Most checks are read-only; queuing CHKDSK, resetting VSS services, '
-                          'or rebooting into WinRE require confirmation and administrator rights.'}
+                          'or rebooting into WinRE require confirmation and administrator rights.',
+ 'Crash & Stability': 'Inspect decoded BSOD / BugCheck history (Event 1001), Minidump and LiveKernelReports '
+                      'dump files, and recent Application Error / Hang crash rankings. Supports cleaning old '
+                      'dump files and launching Windows Memory Diagnostic.'}
 

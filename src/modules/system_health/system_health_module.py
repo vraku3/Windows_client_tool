@@ -70,11 +70,11 @@ class _FixAllSafeDialog:
     """Checklist dialog for applying safe, reversible System Health remediations."""
 
     def __init__(self, pairs, parent=None):
-        from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit, QDialogButtonBox
+        from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit, QCheckBox, QDialogButtonBox
         self._pairs = list(pairs)
         self._dialog = QDialog(parent)
         self._dialog.setWindowTitle("Fix All Safe — Review & Confirm")
-        self._dialog.resize(620, 440)
+        self._dialog.resize(620, 470)
         lay = QVBoxLayout(self._dialog)
         lay.addWidget(QLabel(
             f"Select which of the {len(self._pairs)} safe remediation action(s) to apply.\n"
@@ -97,6 +97,10 @@ class _FixAllSafeDialog:
         if self._pairs:
             self._list.setCurrentRow(0)
 
+        self._restore_point_cb = QCheckBox("Create a System Restore point before applying fixes")
+        self._restore_point_cb.setToolTip("Optional: takes a System Restore snapshot via Checkpoint-Computer before running repairs.")
+        lay.addWidget(self._restore_point_cb)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -105,6 +109,9 @@ class _FixAllSafeDialog:
         buttons.accepted.connect(self._dialog.accept)
         buttons.rejected.connect(self._dialog.reject)
         lay.addWidget(buttons)
+
+    def wants_restore_point(self) -> bool:
+        return bool(self._restore_point_cb.isChecked())
 
     def _on_row(self, row: int) -> None:
         if 0 <= row < len(self._pairs):
@@ -147,6 +154,7 @@ class SystemHealthModule(BaseModule):
         self._dismissed_ids = set()
         self._msi_devices = []
         self._storage_boot_tab = None
+        self._crash_stability_tab = None
 
     def on_start(self, app) -> None:
         self.app = app
@@ -154,16 +162,19 @@ class SystemHealthModule(BaseModule):
     def create_widget(self) -> QWidget:
         from PyQt6.QtWidgets import QTabWidget
         from modules.system_health.storage_boot_tab import StorageBootTab
+        from modules.system_health.crash_stability_tab import CrashStabilityTab
         outer = QWidget()
         layout = QVBoxLayout(outer)
         self._tabs = QTabWidget()
         layout.addWidget(self._tabs)
 
         self._storage_boot_tab = StorageBootTab()
+        self._crash_stability_tab = CrashStabilityTab()
         self._tabs.addTab(self._build_findings_tab(), "Findings")
         self._tabs.addTab(self._build_servicing_tab(), "Servicing")
         self._tabs.addTab(self._build_latency_tab(), "Latency & Timers")
         self._tabs.addTab(self._storage_boot_tab, "Storage & Boot Health")
+        self._tabs.addTab(self._crash_stability_tab, "Crash & Stability")
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
         explain(outer, INTRO, CONTROLS, HEADERS, TABS)
@@ -305,6 +316,9 @@ class SystemHealthModule(BaseModule):
         self._reset_bcd_btn = QPushButton("🔧  Reset BCD Timers")
         self._reset_bcd_btn.setToolTip("Remove custom BCD timer overrides (useplatformclock / disabledynamictick) to restore Windows TSC defaults")
         self._reset_bcd_btn.clicked.connect(self._reset_bcd_timers)
+        self._copy_latency_btn = QPushButton("📋  Copy Snapshot")
+        self._copy_latency_btn.setToolTip("Copy timer, BCD, PCI MSI-Mode, latency drivers, and jitter report to clipboard")
+        self._copy_latency_btn.clicked.connect(self._copy_latency_snapshot)
         self._latency_progress = QProgressBar()
         self._latency_progress.setVisible(False)
         self._latency_progress.setRange(0, 100)
@@ -316,6 +330,7 @@ class SystemHealthModule(BaseModule):
         toolbar.addWidget(self._sample_latency_btn)
         toolbar.addWidget(self._cancel_latency_btn)
         toolbar.addWidget(self._reset_bcd_btn)
+        toolbar.addWidget(self._copy_latency_btn)
         toolbar.addWidget(self._latency_progress)
         toolbar.addStretch()
         toolbar.addWidget(self._latency_status_lbl)
@@ -413,8 +428,26 @@ class SystemHealthModule(BaseModule):
         self._msi_table.setColumnWidth(1, 360)
         self._msi_table.setColumnWidth(2, 110)
         self._msi_table.setColumnWidth(3, 120)
-        self._msi_table.setMaximumHeight(180)
+        self._msi_table.setMaximumHeight(160)
         lay.addWidget(self._msi_table)
+
+        # Latency-Sensitive Kernel Drivers Table
+        lbl_drv_hdr = QLabel("<b>Active DPC / Latency-Sensitive Kernel Drivers (GPU, NIC, Storage, USB, Audio, Anti-Cheat):</b>")
+        lay.addWidget(lbl_drv_hdr)
+        self._drivers_table = QTableWidget(0, 5)
+        self._drivers_table.setHorizontalHeaderLabels(["Category", "Service", "Driver File", "Version", "Date"])
+        self._drivers_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._drivers_table.setAlternatingRowColors(True)
+        self._drivers_table.verticalHeader().setVisible(False)
+        for c in range(5):
+            self._drivers_table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        self._drivers_table.setColumnWidth(0, 95)
+        self._drivers_table.setColumnWidth(1, 140)
+        self._drivers_table.setColumnWidth(2, 160)
+        self._drivers_table.setColumnWidth(3, 140)
+        self._drivers_table.setColumnWidth(4, 100)
+        self._drivers_table.setMaximumHeight(150)
+        lay.addWidget(self._drivers_table)
 
         # Latency Sample Results area
         lbl_sample_hdr = QLabel("<b>Kernel Scheduling Jitter & Micro-Stutter Analysis:</b>")
@@ -436,16 +469,16 @@ class SystemHealthModule(BaseModule):
 
         def _run(_worker):
             from modules.system_health.latency_engine import (
-                audit_msi_mode, diagnose_latency_health, read_bcd_timer_flags,
+                audit_latency_sensitive_drivers, audit_msi_mode, diagnose_latency_health, read_bcd_timer_flags,
             )
-            return diagnose_latency_health(), read_bcd_timer_flags(), audit_msi_mode()
+            return diagnose_latency_health(), read_bcd_timer_flags(), audit_msi_mode(), audit_latency_sensitive_drivers()
 
         def _done(res):
             if not widget_is_valid(self._lbl_timer_val):
                 return
             self._refresh_latency_btn.setEnabled(True)
             self._latency_loaded = True
-            report, bcd, msi_devices = res
+            report, bcd, msi_devices, lat_drivers = res
             self._lbl_timer_val.setText(f"<b>{report.timer.current_resolution_ms:.3f} ms</b>")
             self._lbl_timer_desc.setText(report.timer.verdict)
             self._lbl_clock_val.setText(f"<b>{report.clock.frequency_mhz:.3f} MHz</b>")
@@ -481,7 +514,16 @@ class SystemHealthModule(BaseModule):
                 lim = str(dev.message_limit) if dev.message_limit is not None else "Auto"
                 self._msi_table.setItem(r, 3, QTableWidgetItem(lim))
             self._on_msi_selection_changed()
-            self._latency_status_lbl.setText(f"Updated stats · {len(msi_devices)} PCI devices audited")
+            self._drivers_table.setRowCount(len(lat_drivers))
+            for r, drv in enumerate(lat_drivers):
+                self._drivers_table.setItem(r, 0, QTableWidgetItem(drv.category))
+                self._drivers_table.setItem(r, 1, QTableWidgetItem(drv.service_name))
+                self._drivers_table.setItem(r, 2, QTableWidgetItem(drv.file_name))
+                self._drivers_table.setItem(r, 3, QTableWidgetItem(drv.version or "—"))
+                self._drivers_table.setItem(r, 4, QTableWidgetItem(drv.modified_date or "—"))
+            self._latency_status_lbl.setText(
+                f"Updated stats · {len(msi_devices)} PCI devices · {len(lat_drivers)} latency-sensitive drivers"
+            )
 
         def _err(msg: str):
             if widget_is_valid(self._refresh_latency_btn):
@@ -493,6 +535,31 @@ class SystemHealthModule(BaseModule):
         w.signals.error.connect(_err)
         w.signals.cancelled.connect(lambda: self._refresh_latency_btn.setEnabled(True) if widget_is_valid(self._refresh_latency_btn) else None)
         self._start_worker(w)
+
+    def _copy_latency_snapshot(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+        lines = [
+            "=== SYSTEM HEALTH — LATENCY & TIMERS SNAPSHOT ===",
+            f"Timer Resolution: {self._lbl_timer_val.text().replace('<b>', '').replace('</b>', '')} — {self._lbl_timer_desc.text()}",
+            f"Clock Source:     {self._lbl_clock_val.text().replace('<b>', '').replace('</b>', '')} — {self._lbl_clock_desc.text()}",
+            f"Interrupts/DPC:   {self._lbl_dpc_val.text().replace('<b>', '').replace('</b>', '')} — {self._lbl_dpc_desc.text()}",
+            f"BCD Timer Flags:  {self._lbl_bcd_val.text().replace('<b>', '').replace('</b>', '')} — {self._lbl_bcd_desc.text()}",
+        ]
+        if self._msi_devices:
+            lines.append("\n--- PCI MSI-Mode Audit ---")
+            for d in self._msi_devices:
+                st = "Enabled" if d.msi_supported is True else ("Disabled" if d.msi_supported is False else "Default")
+                lines.append(f"  [{d.device_class}] {d.device_name}: {st}")
+        if self._drivers_table.rowCount() > 0:
+            lines.append("\n--- Active Latency-Sensitive Drivers ---")
+            for r in range(self._drivers_table.rowCount()):
+                vals = [self._drivers_table.item(r, c).text() if self._drivers_table.item(r, c) else "" for c in range(5)]
+                lines.append(f"  [{vals[0]}] {vals[1]} ({vals[2]}) v{vals[3]} ({vals[4]})")
+        sample_txt = self._latency_out.toPlainText().strip()
+        if sample_txt:
+            lines.append("\n" + sample_txt)
+        QApplication.clipboard().setText("\n".join(lines))
+        self._latency_status_lbl.setText("Copied full latency & driver snapshot to clipboard")
 
     def _on_msi_selection_changed(self) -> None:
         if not hasattr(self, "_msi_enable_btn"):
@@ -1050,6 +1117,7 @@ class SystemHealthModule(BaseModule):
         plans = dlg.selected_plans()
         if not plans:
             return
+        make_rp = dlg.wants_restore_point()
 
         self._set_remediation_busy(True)
         self._findings_status_lbl.setText(f"Applying {len(plans)} safe remediation(s)...")
@@ -1057,6 +1125,17 @@ class SystemHealthModule(BaseModule):
 
         def _run(worker):
             outcomes = []
+            if make_rp and not worker.is_cancelled:
+                from modules.system_health.storage_boot_engine import create_restore_point
+                from modules.system_health.remediation import RemediationPlan, RemediationResult
+                ok_rp, msg_rp = create_restore_point("WinClientTool Pre-Repair Snapshot")
+                rp_plan = RemediationPlan(
+                    finding_id="restore_point",
+                    label="Create System Restore Point",
+                    description="Snapshot before batch remediation",
+                    command_preview="Checkpoint-Computer",
+                )
+                outcomes.append((rp_plan, RemediationResult(ok_rp, msg_rp, msg_rp, 0 if ok_rp else 1)))
             for plan in plans:
                 if worker.is_cancelled:
                     break
@@ -1146,7 +1225,12 @@ class SystemHealthModule(BaseModule):
         finding = self._current_finding()
         if not finding or not finding.jump:
             return
-        internal = {"Servicing": 1, "Latency & Timers": 2, "Storage & Boot Health": 3}
+        internal = {
+            "Servicing": 1,
+            "Latency & Timers": 2,
+            "Storage & Boot Health": 3,
+            "Crash & Stability": 4,
+        }
         if finding.jump in internal and hasattr(self, "_tabs"):
             self._tabs.setCurrentIndex(internal[finding.jump])
             return
@@ -1797,6 +1881,8 @@ class SystemHealthModule(BaseModule):
         elif self._storage_boot_tab is not None and self._tabs.widget(index) is self._storage_boot_tab:
             if not self._storage_boot_tab.loaded:
                 self._storage_boot_tab.load()
+        elif self._crash_stability_tab is not None and self._tabs.widget(index) is self._crash_stability_tab:
+            self._crash_stability_tab.auto_load()
 
     def on_activate(self) -> None:
         self._refresh_findings()
@@ -1806,11 +1892,15 @@ class SystemHealthModule(BaseModule):
             self._findings_worker.cancel()
         if self._latency_worker is not None:
             self._latency_worker.cancel()
+        if hasattr(self, "_crash_stability_tab") and self._crash_stability_tab is not None:
+            self._crash_stability_tab.cancel()
 
     def on_stop(self) -> None:
         self.cancel_all_workers()
         if hasattr(self, "_storage_boot_tab") and self._storage_boot_tab is not None:
             self._storage_boot_tab.cancel()
+        if hasattr(self, "_crash_stability_tab") and self._crash_stability_tab is not None:
+            self._crash_stability_tab.cancel()
 
     def get_status_info(self) -> str:
         return "System Health"

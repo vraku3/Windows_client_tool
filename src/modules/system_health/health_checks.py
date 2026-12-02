@@ -1052,14 +1052,48 @@ def check_scheduled_task_failures() -> List[Finding]:
 
 # ---- Local accounts & security policy --------------------------------------------
 
-def evaluate_local_accounts(account_findings: List[Any]) -> List[Finding]:
-    """Turn accounts.findings into System Health findings."""
+def _is_domain_joined() -> bool:
+    """Return True if this machine is joined to an Active Directory domain.
+
+    Checks Tcpip\\Parameters\\Domain in the registry first (non-empty on domain-joined
+    PCs, empty on standalone/workgroup PCs), falling back to comparing COMPUTERNAME
+    and USERDOMAIN environment variables. Never blocks or spawns subprocesses.
+    """
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters",
+        ) as key:
+            domain, _ = winreg.QueryValueEx(key, "Domain")
+            return isinstance(domain, str) and bool(domain.strip())
+    except OSError:
+        pass
+    comp = (os.environ.get("COMPUTERNAME") or "").strip().lower()
+    udom = (os.environ.get("USERDOMAIN") or "").strip().lower()
+    return bool(comp and udom and comp != udom)
+
+
+def evaluate_local_accounts(account_findings: List[Any], domain_joined: bool = True) -> List[Finding]:
+    """Turn accounts.findings into System Health findings.
+
+    On standalone/workgroup PCs (domain_joined=False), Local Security Policy password
+    history / minimum-age findings are downgraded from 'warning' to 'info' because
+    enterprise password rotation policies are not expected on personal PCs.
+    """
     out: List[Finding] = []
     for f in account_findings:
         sev = "warning" if getattr(f, "severity", "") == "warning" else "info"
         f_id = f"local_accounts:{getattr(f, 'account', 'policy')}".replace(" ", "_").lower()
         msg = getattr(f, "message", "")
         acct = getattr(f, "account", "")
+        if (
+            not domain_joined
+            and sev == "warning"
+            and acct.lower() == "local security policy"
+            and "password history" in msg.lower()
+        ):
+            sev = "info"
         short_title = msg if len(msg) <= 70 else (msg[:67] + "...")
         out.append(Finding(
             id=f_id,
@@ -1081,7 +1115,7 @@ def check_local_accounts() -> List[Finding]:
     except Exception as exc:
         logger.warning("local accounts check failed: %s", exc)
         return [_unknown("local_accounts", "local accounts policy", str(exc), jump="Local Users & Groups")]
-    return evaluate_local_accounts(f_list)
+    return evaluate_local_accounts(f_list, domain_joined=_is_domain_joined())
 
 
 # ---- PATH environment ------------------------------------------------------------

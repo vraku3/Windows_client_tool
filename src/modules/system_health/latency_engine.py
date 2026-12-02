@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+from datetime import datetime
 import logging
 import os
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
+
+from core.windows_utils import system_root
 
 try:
     import winreg
@@ -38,6 +41,14 @@ _MSI_CLASS_GUID_MAP = {
     "{36fc9e60-c465-11cf-8056-444553540000}": "USB",
     "{4d36e96c-e325-11ce-bfc1-08002be10318}": "MEDIA",
 }
+_LATENCY_DRIVER_SERVICES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("GPU", ("amdkmdag", "amdkmdap", "nvlddmkm", "igdkmd64", "igdkmdn64", "dxgkrnl")),
+    ("Network", ("ndis", "rt640x64", "rt25cx21x64", "rtcx21x64", "e1dexpress", "e2fn", "Netwtw10", "Netwtw12", "Netwtw14")),
+    ("Storage", ("stornvme", "storport", "storahci")),
+    ("USB", ("USBXHCI", "usbhub3")),
+    ("Audio", ("HDAudBus", "IntcAzAudAddService", "usbaudio")),
+    ("Anti-Cheat", ("vgk", "EasyAntiCheat_EOS", "BEDaisy")),
+)
 
 
 def _is_admin() -> bool:
@@ -124,6 +135,16 @@ class MsiDeviceEntry:
     msi_supported: Optional[bool]
     message_limit: Optional[int] = None
     instance_path: str = ""
+
+
+@dataclass
+class LatencyDriverInfo:
+    service_name: str
+    category: str
+    file_name: str
+    version: str
+    modified_date: str
+    image_path: str
 
 
 @dataclass
@@ -826,6 +847,165 @@ def reset_bcd_timer_flags() -> Tuple[bool, str]:
         True,
         "BCD timer flags (useplatformclock, disabledynamictick) are already at Windows defaults (no reboot required).",
     )
+
+
+class _VSFixedFileInfo(ctypes.Structure):
+    _fields_ = [
+        ("dwSignature", ctypes.wintypes.DWORD),
+        ("dwStrucVersion", ctypes.wintypes.DWORD),
+        ("dwFileVersionMS", ctypes.wintypes.DWORD),
+        ("dwFileVersionLS", ctypes.wintypes.DWORD),
+        ("dwProductVersionMS", ctypes.wintypes.DWORD),
+        ("dwProductVersionLS", ctypes.wintypes.DWORD),
+        ("dwFileFlagsMask", ctypes.wintypes.DWORD),
+        ("dwFileFlags", ctypes.wintypes.DWORD),
+        ("dwFileOS", ctypes.wintypes.DWORD),
+        ("dwFileType", ctypes.wintypes.DWORD),
+        ("dwFileSubtype", ctypes.wintypes.DWORD),
+        ("dwFileDateMS", ctypes.wintypes.DWORD),
+        ("dwFileDateLS", ctypes.wintypes.DWORD),
+    ]
+
+
+def _resolve_driver_image_path(image_path: str) -> str:
+    """Resolve a Windows service ImagePath value to a local filesystem path."""
+    raw = image_path.strip()
+    if not raw:
+        return ""
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        raw = raw[1:-1].strip()
+    elif raw.startswith('"'):
+        end_quote = raw.find('"', 1)
+        if end_quote != -1:
+            raw = raw[1:end_quote].strip()
+
+    raw = os.path.expandvars(raw)
+
+    low = raw.lower()
+    if low.startswith("\\??\\") or low.startswith("\\\\?\\"):
+        raw = raw[4:]
+    elif low.startswith("\\systemroot\\"):
+        raw = os.path.join(system_root(), raw[len("\\systemroot\\"):])
+    elif low.startswith("system32\\") or low.startswith("syswow64\\"):
+        raw = os.path.join(system_root(), raw)
+
+    return os.path.normpath(raw)
+
+
+def _get_file_version(file_path: str) -> str:
+    """Read PE file version (a.b.c.d) via version.dll VS_FIXEDFILEINFO, returning '' on error."""
+    if os.name != "nt" or not file_path:
+        return ""
+    try:
+        version_dll = ctypes.WinDLL("version", use_last_error=True)
+
+        get_size = version_dll.GetFileVersionInfoSizeW
+        get_size.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.wintypes.DWORD)]
+        get_size.restype = ctypes.wintypes.DWORD
+
+        get_info = version_dll.GetFileVersionInfoW
+        get_info.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.wintypes.DWORD,
+            ctypes.wintypes.DWORD,
+            ctypes.c_void_p,
+        ]
+        get_info.restype = ctypes.wintypes.BOOL
+
+        ver_query = version_dll.VerQueryValueW
+        ver_query.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_wchar_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.wintypes.UINT),
+        ]
+        ver_query.restype = ctypes.wintypes.BOOL
+
+        handle = ctypes.wintypes.DWORD(0)
+        size = get_size(file_path, ctypes.byref(handle))
+        if not size:
+            return ""
+
+        buf = ctypes.create_string_buffer(size)
+        if not get_info(file_path, 0, size, buf):
+            return ""
+
+        lp_buf = ctypes.c_void_p()
+        u_len = ctypes.wintypes.UINT(0)
+        if not ver_query(buf, "\\", ctypes.byref(lp_buf), ctypes.byref(u_len)):
+            return ""
+        if not lp_buf.value or u_len.value < ctypes.sizeof(_VSFixedFileInfo):
+            return ""
+
+        fixed = ctypes.cast(lp_buf, ctypes.POINTER(_VSFixedFileInfo)).contents
+        if fixed.dwSignature != 0xFEEF04BD:
+            return ""
+
+        major = (fixed.dwFileVersionMS >> 16) & 0xFFFF
+        minor = fixed.dwFileVersionMS & 0xFFFF
+        build = (fixed.dwFileVersionLS >> 16) & 0xFFFF
+        revision = fixed.dwFileVersionLS & 0xFFFF
+        return f"{major}.{minor}.{build}.{revision}"
+    except Exception:
+        return ""
+
+
+def audit_latency_sensitive_drivers() -> List[LatencyDriverInfo]:
+    """Audit known DPC/latency-sensitive kernel driver services via native winreg.
+
+    Inspects HKLM\\SYSTEM\\CurrentControlSet\\Services\\<name> for active
+    (Start != 4) services whose ImagePath resolves to an existing .sys file.
+    Zero PowerShell, 100% SAC-safe.
+    """
+    if os.name != "nt" or winreg is None:
+        return []
+
+    results: List[LatencyDriverInfo] = []
+    services_root = r"SYSTEM\CurrentControlSet\Services"
+
+    for category, service_names in _LATENCY_DRIVER_SERVICES:
+        for svc_name in service_names:
+            reg_path = f"{services_root}\\{svc_name}"
+            try:
+                key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path, 0, winreg.KEY_READ)
+            except OSError:
+                continue
+
+            try:
+                start_val = _query_reg_value(key, "Start")
+                if start_val == 4:
+                    continue
+
+                raw_image_path = _query_reg_value(key, "ImagePath")
+                if not isinstance(raw_image_path, str) or not raw_image_path.strip():
+                    continue
+            finally:
+                winreg.CloseKey(key)
+
+            resolved = _resolve_driver_image_path(raw_image_path)
+            if not resolved or not resolved.lower().endswith(".sys") or not os.path.isfile(resolved):
+                continue
+
+            try:
+                mtime = os.path.getmtime(resolved)
+                modified_date = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
+            except OSError:
+                modified_date = ""
+
+            version = _get_file_version(resolved)
+            results.append(
+                LatencyDriverInfo(
+                    service_name=svc_name,
+                    category=category,
+                    file_name=os.path.basename(resolved),
+                    version=version,
+                    modified_date=modified_date,
+                    image_path=resolved,
+                )
+            )
+
+    results.sort(key=lambda d: (d.category, d.service_name))
+    return results
 
 
 def diagnose_latency_health() -> LatencyHealthReport:

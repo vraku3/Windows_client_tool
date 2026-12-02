@@ -19,7 +19,7 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 try:
     import winreg
@@ -123,6 +123,7 @@ class MsiDeviceEntry:
     device_class: str
     msi_supported: Optional[bool]
     message_limit: Optional[int] = None
+    instance_path: str = ""
 
 
 @dataclass
@@ -716,6 +717,7 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
                                 device_class=dev_class,
                                 msi_supported=msi_supported,
                                 message_limit=message_limit,
+                                instance_path=f"PCI\\{dev_key_name}\\{inst_name}",
                             )
                         )
                     finally:
@@ -727,6 +729,103 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
 
     entries.sort(key=lambda e: (e.device_class.lower(), e.device_name.lower()))
     return entries
+
+
+def set_pci_msi_mode(instance_path: str, enabled: bool) -> Tuple[bool, str]:
+    """Enable or disable Message-Signaled Interrupts (MSI) for a PCI device instance.
+
+    Writes ``MSISupported`` (REG_DWORD 1 or 0) under
+    ``HKLM\\SYSTEM\\CurrentControlSet\\Enum\\<instance_path>\\Device Parameters\\
+    Interrupt Management\\MessageSignaledInterruptProperties``.
+    Requires Administrator privileges.
+    """
+    if os.name != "nt" or winreg is None:
+        return (False, "MSI-Mode configuration is only supported on Windows.")
+
+    cleaned = instance_path.strip() if isinstance(instance_path, str) else ""
+    if not cleaned or not cleaned.upper().startswith("PCI\\") or ".." in cleaned:
+        return (False, f"Invalid PCI device instance path: {instance_path!r}")
+
+    reg_path = (
+        rf"SYSTEM\CurrentControlSet\Enum\{cleaned}"
+        r"\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+    )
+    key = None
+    try:
+        key = winreg.CreateKeyEx(
+            winreg.HKEY_LOCAL_MACHINE,
+            reg_path,
+            0,
+            winreg.KEY_SET_VALUE,
+        )
+        winreg.SetValueEx(key, "MSISupported", 0, winreg.REG_DWORD, 1 if enabled else 0)
+    except PermissionError as exc:
+        return (False, f"Administrator privileges required: {exc}")
+    except OSError as exc:
+        return (False, str(exc))
+    finally:
+        if key is not None:
+            try:
+                winreg.CloseKey(key)
+            except OSError:
+                pass
+
+    state_str = "enabled" if enabled else "disabled"
+    return (
+        True,
+        f"MSI-Mode {state_str} for {cleaned}. Reboot required for the driver to apply the new interrupt mode.",
+    )
+
+
+def reset_bcd_timer_flags() -> Tuple[bool, str]:
+    """Delete forced BCD timer overrides (`useplatformclock`, `disabledynamictick`).
+
+    Treats 'element not found' / 'not found' as already clean rather than an error.
+    Requires Administrator privileges.
+    """
+    if os.name != "nt":
+        return (False, "BCD timer reset is only supported on Windows.")
+
+    bcdedit_path = _get_system_exe("bcdedit.exe")
+    flags = ("useplatformclock", "disabledynamictick")
+    removed: List[str] = []
+
+    for flag in flags:
+        try:
+            proc = subprocess.run(
+                [bcdedit_path, "/deletevalue", flag],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                creationflags=0x08000000,
+            )
+        except Exception as exc:
+            logger.warning("Could not execute bcdedit.exe /deletevalue %s: %s", flag, exc)
+            return (False, f"Failed to run bcdedit.exe: {exc}")
+
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
+        if "access is denied" in combined:
+            return (False, "Administrator privileges required to modify BCD.")
+
+        if proc.returncode == 0:
+            removed.append(flag)
+        elif "not found" in combined or "element not found" in combined:
+            continue
+        else:
+            err_msg = (proc.stderr or proc.stdout or "").strip() or f"bcdedit exited with code {proc.returncode}"
+            return (False, f"Failed to reset {flag}: {err_msg}")
+
+    if removed:
+        return (
+            True,
+            f"Removed BCD timer flag(s): {', '.join(removed)}. "
+            "Reboot required for Windows to apply default platform timer settings.",
+        )
+
+    return (
+        True,
+        "BCD timer flags (useplatformclock, disabledynamictick) are already at Windows defaults (no reboot required).",
+    )
 
 
 def diagnose_latency_health() -> LatencyHealthReport:

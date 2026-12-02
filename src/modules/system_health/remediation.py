@@ -34,7 +34,7 @@ class RemediationPlan:
     command_preview: str
     safety: str = "safe"        # "safe" (eligible for Fix All Safe) | "caution" (per-finding only)
     requires_admin: bool = True
-    action_type: str = "cmds"   # "cmds" | "clean_path" | "disable_missing_fw" | "wu_reset" | "wer_clear" | "shell_cmd"
+    action_type: str = "cmds"   # "cmds" | "clean_path" | "disable_missing_fw" | "disable_fw_by_name" | "wu_reset" | "wer_clear" | "shell_cmd"
     commands: Tuple[Tuple[str, ...], ...] = ()
     payload: Tuple[str, ...] = ()
     requires_reboot: bool = False
@@ -71,6 +71,31 @@ def _extract_missing_paths(evidence: str) -> List[str]:
             if p and p not in paths:
                 paths.append(p)
     return paths
+
+
+def _extract_evidence_lines(evidence: str) -> List[str]:
+    """Extract unique, non-empty stripped lines from finding evidence."""
+    items: List[str] = []
+    for line in (evidence or "").splitlines():
+        s = line.strip()
+        if s and s not in items:
+            items.append(s)
+    return items
+
+
+def _extract_missing_file_tasks(evidence: str) -> List[str]:
+    """Extract scheduled task paths from evidence lines containing 0x80070002."""
+    tasks: List[str] = []
+    for line in (evidence or "").splitlines():
+        if "0x80070002" not in line.lower():
+            continue
+        idx = line.find(":")
+        if idx <= 0:
+            continue
+        task = line[:idx].strip()
+        if task and task not in tasks:
+            tasks.append(task)
+    return tasks
 
 
 def plan_remediation(finding) -> Optional[RemediationPlan]:
@@ -285,7 +310,114 @@ def plan_remediation(finding) -> Optional[RemediationPlan]:
             ),
         )
 
-    # 16. Fallback: any finding carrying an explicit fix_cmd
+    # 16. Wide-open Public inbound allow firewall rules
+    if fid == "firewall:open_public":
+        rule_names = _extract_evidence_lines(evidence)
+        if rule_names:
+            preview = "\n".join(f'Disable-NetFirewallRule -DisplayName "{n}"' for n in rule_names)
+            return RemediationPlan(
+                finding_id=fid,
+                label=f"Disable Open Public Firewall Rule(s) ({len(rule_names)})",
+                description=(
+                    "Disables the wide-open Public inbound allow firewall rule(s) listed in evidence. "
+                    "Review rule names before confirming; reversible in Windows Firewall."
+                ),
+                command_preview=preview,
+                safety="caution",
+                action_type="disable_fw_by_name",
+                payload=tuple(rule_names),
+            )
+
+    # 17. Microsoft Vulnerable Driver Blocklist disabled
+    if fid == "vulnerable_driver_blocklist_disabled":
+        return RemediationPlan(
+            finding_id=fid,
+            label="Enable Vulnerable Driver Blocklist",
+            description="Enables Microsoft's Vulnerable Driver Blocklist to block known vulnerable kernel drivers (takes effect on next reboot).",
+            command_preview=r"reg add HKLM\SYSTEM\CurrentControlSet\Control\CI\Config /v VulnerableDriverBlocklistEnable /t REG_DWORD /d 1 /f",
+            safety="safe",
+            action_type="cmds",
+            commands=((
+                "reg.exe", "add",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\CI\Config",
+                "/v", "VulnerableDriverBlocklistEnable",
+                "/t", "REG_DWORD", "/d", "1", "/f",
+            ),),
+            requires_reboot=True,
+        )
+
+    # 18. Crash dumps disabled -> enable Small Memory Dump (Minidump)
+    if fid == "crash_dumps_disabled":
+        return RemediationPlan(
+            finding_id=fid,
+            label="Enable Small Memory Dump (Minidump)",
+            description="Configures Windows to write a Small Memory Dump (CrashDumpEnabled=3) on BSOD (takes effect on next reboot).",
+            command_preview=r"reg add HKLM\SYSTEM\CurrentControlSet\Control\CrashControl /v CrashDumpEnabled /t REG_DWORD /d 3 /f",
+            safety="safe",
+            action_type="cmds",
+            commands=((
+                "reg.exe", "add",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
+                "/v", "CrashDumpEnabled",
+                "/t", "REG_DWORD", "/d", "3", "/f",
+            ),),
+            requires_reboot=True,
+        )
+
+    # 19. Automatic reboot on BSOD disabled
+    if fid == "auto_reboot_disabled":
+        return RemediationPlan(
+            finding_id=fid,
+            label="Enable Automatic Reboot on BSOD",
+            description="Enables automatic system restart after a bugcheck (AutoReboot=1) so the PC does not stay frozen on a BSOD.",
+            command_preview=r"reg add HKLM\SYSTEM\CurrentControlSet\Control\CrashControl /v AutoReboot /t REG_DWORD /d 1 /f",
+            safety="safe",
+            action_type="cmds",
+            commands=((
+                "reg.exe", "add",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
+                "/v", "AutoReboot",
+                "/t", "REG_DWORD", "/d", "1", "/f",
+            ),),
+        )
+
+    # 20. Fast Startup prolonged uptime -> disable Hiberboot
+    if fid == "fast_startup_prolonged_uptime":
+        return RemediationPlan(
+            finding_id=fid,
+            label="Disable Windows Fast Startup",
+            description="Sets HiberbootEnabled=0 so future shutdowns perform a clean kernel shutdown instead of hibernating the kernel session.",
+            command_preview=r'reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f',
+            safety="caution",
+            action_type="cmds",
+            commands=((
+                "reg.exe", "add",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power",
+                "/v", "HiberbootEnabled",
+                "/t", "REG_DWORD", "/d", "0", "/f",
+            ),),
+        )
+
+    # 21. Third-party scheduled tasks failing with 0x80070002 (File not found)
+    if fid == "scheduled_tasks:failed_third_party":
+        missing_tasks = _extract_missing_file_tasks(evidence)
+        if missing_tasks:
+            cmds = tuple(("schtasks.exe", "/Change", "/TN", t, "/DISABLE") for t in missing_tasks)
+            preview = "\n".join(f'schtasks /Change /TN "{t}" /DISABLE' for t in missing_tasks)
+            return RemediationPlan(
+                finding_id=fid,
+                label=f"Disable Missing-File Task(s) ({len(missing_tasks)})",
+                description=(
+                    "Disables third-party scheduled task(s) failing with 0x80070002 (File not found). "
+                    "Reversible at any time in Scheduled Tasks."
+                ),
+                command_preview=preview,
+                safety="safe",
+                action_type="cmds",
+                commands=cmds,
+            )
+
+    # 22. Fallback: any finding carrying an explicit fix_cmd
     if fix_cmd:
         return RemediationPlan(
             finding_id=fid,
@@ -530,6 +662,88 @@ def _disable_orphaned_firewall_rules(
         return RemediationResult(False, str(exc), "\n".join(buf), returncode=1)
 
 
+def _disable_firewall_rules_by_name(
+    rule_names: Sequence[str],
+    on_line: Optional[Callable[[str], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+) -> RemediationResult:
+    buf: List[str] = []
+    clean_names = [n.strip() for n in rule_names if n and n.strip()]
+    if not clean_names:
+        return RemediationResult(False, "No firewall rule names specified.", "", returncode=1)
+    if is_cancelled and is_cancelled():
+        return RemediationResult(False, "Cancelled", "", returncode=1)
+
+    escaped = ["'" + name.replace("'", "''") + "'" for name in clean_names]
+    names_literal = ", ".join(escaped)
+    # ConstrainedLanguage-safe PowerShell: uses only built-in NetSecurity cmdlet
+    script = (
+        "$ErrorActionPreference = 'Continue'; "
+        f"$targets = @({names_literal}); "
+        "$disabled = 0; $failed = 0; "
+        "foreach ($n in $targets) { "
+        "  try { "
+        "    Disable-NetFirewallRule -DisplayName $n -ErrorAction Stop; "
+        "    Write-Output ('Disabled: ' + $n); "
+        "    $disabled++; "
+        "  } catch { "
+        "    Write-Output ('Failed: ' + $n + ' - ' + $_); "
+        "    $failed++; "
+        "  } "
+        "}; "
+        "Write-Output ('TOTAL_DISABLED=' + $disabled); "
+        "Write-Output ('TOTAL_FAILED=' + $failed)"
+    )
+    _emit(on_line, f"Disabling {len(clean_names)} Windows Firewall rule(s)...", buf)
+    try:
+        proc = subprocess.run(
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=90,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        disabled_count = 0
+        failed_count = 0
+        for ln in out.splitlines():
+            if ln.startswith("TOTAL_DISABLED="):
+                try:
+                    disabled_count = int(ln.split("=", 1)[1].strip())
+                except ValueError:
+                    pass
+            elif ln.startswith("TOTAL_FAILED="):
+                try:
+                    failed_count = int(ln.split("=", 1)[1].strip())
+                except ValueError:
+                    pass
+            else:
+                _emit(on_line, ln, buf)
+        if proc.returncode != 0 and disabled_count == 0:
+            return RemediationResult(
+                False,
+                f"Failed to disable firewall rule(s) (exit {proc.returncode}).",
+                "\n".join(buf),
+                returncode=proc.returncode,
+            )
+        if failed_count > 0:
+            return RemediationResult(
+                False,
+                f"Disabled {disabled_count} firewall rule(s), {failed_count} failed.",
+                "\n".join(buf),
+                returncode=1,
+            )
+        return RemediationResult(
+            True,
+            f"Disabled {disabled_count} firewall rule(s).",
+            "\n".join(buf),
+            returncode=0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        _emit(on_line, f"Error: {exc}", buf)
+        return RemediationResult(False, str(exc), "\n".join(buf), returncode=1)
+
+
 def _reset_wu_cache(
     on_line: Optional[Callable[[str], None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
@@ -598,6 +812,8 @@ def execute_remediation(
         return _clean_missing_path_entries(plan.payload, on_line=on_line)
     if plan.action_type == "disable_missing_fw":
         return _disable_orphaned_firewall_rules(on_line=on_line)
+    if plan.action_type == "disable_fw_by_name":
+        return _disable_firewall_rules_by_name(plan.payload, on_line=on_line, is_cancelled=is_cancelled)
     if plan.action_type == "wu_reset":
         return _reset_wu_cache(on_line=on_line, is_cancelled=is_cancelled)
     if plan.action_type == "wer_clear":

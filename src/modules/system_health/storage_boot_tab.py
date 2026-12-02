@@ -42,8 +42,11 @@ from modules.system_health.reboot_pending import PendingRebootStatus, get_pendin
 from modules.system_health.storage_boot_engine import (
     BootHealthSnapshot,
     VolumeIntegrity,
+    create_restore_point,
+    enable_ssd_trim,
     get_boot_storage_health,
     query_system_partitions,
+    set_fast_startup,
 )
 from modules.system_health.vss_inspector import (
     get_vss_writers_status,
@@ -131,15 +134,23 @@ class StorageBootTab(QWidget):
         self._secure_boot_lbl = QLabel("Reading...", boot_frame)
         boot_lay.addWidget(self._secure_boot_lbl, 2, 3)
 
-        # WinRE Action Buttons
+        # Boot & WinRE Action Buttons
+        boot_actions = QHBoxLayout()
+        self._fast_startup_btn = QPushButton("Toggle Fast Startup", boot_frame)
+        self._fast_startup_btn.setEnabled(False)
+        self._fast_startup_btn.clicked.connect(self._toggle_fast_startup)
+        boot_actions.addWidget(self._fast_startup_btn)
+
         winre_btn = QPushButton("Reboot into Recovery Environment (WinRE)...", boot_frame)
         winre_btn.clicked.connect(self._reboot_winre)
-        boot_lay.addWidget(winre_btn, 3, 0, 1, 2)
+        boot_actions.addWidget(winre_btn)
 
-        self._enable_winre_btn = QPushButton("Enable WinRE (reagentc /enable)")
+        self._enable_winre_btn = QPushButton("Enable WinRE (reagentc /enable)", boot_frame)
         self._enable_winre_btn.setVisible(False)
         self._enable_winre_btn.clicked.connect(self._enable_winre)
-        boot_lay.addWidget(self._enable_winre_btn, 3, 2, 1, 2)
+        boot_actions.addWidget(self._enable_winre_btn)
+        boot_actions.addStretch(1)
+        boot_lay.addLayout(boot_actions, 3, 0, 1, 4)
 
         # Pending Reboot Status
         boot_lay.addWidget(QLabel("Pending Restart Matrix:", boot_frame), 4, 0)
@@ -178,6 +189,11 @@ class StorageBootTab(QWidget):
         self._shadow_lbl = QLabel("Shadow Storage: Reading...", sxs_frame)
         sxs_lay.addWidget(self._shadow_lbl, 1)
 
+        self._restore_point_btn = QPushButton("Create Restore Point", sxs_frame)
+        self._restore_point_btn.setToolTip("Creates a Windows System Restore checkpoint before making system changes")
+        self._restore_point_btn.clicked.connect(self._create_restore_point)
+        sxs_lay.addWidget(self._restore_point_btn)
+
         vss_fix_btn = QPushButton("Reset Stalled VSS Writers", sxs_frame)
         vss_fix_btn.setToolTip("Restarts VSS, swprv, and CryptSvc to recover from failed writer locks")
         vss_fix_btn.clicked.connect(self._fix_vss_writers)
@@ -199,6 +215,11 @@ class StorageBootTab(QWidget):
         trim_row = QHBoxLayout()
         self._trim_lbl = QLabel("SSD TRIM: Reading...", storage_frame)
         trim_row.addWidget(self._trim_lbl)
+
+        self._enable_trim_btn = QPushButton("Enable SSD TRIM", storage_frame)
+        self._enable_trim_btn.setVisible(False)
+        self._enable_trim_btn.clicked.connect(self._enable_ssd_trim)
+        trim_row.addWidget(self._enable_trim_btn)
         trim_row.addStretch(1)
 
         chkdsk_btn = QPushButton("Queue File System Check on Next Boot...", storage_frame)
@@ -342,8 +363,11 @@ class StorageBootTab(QWidget):
         self._fast_startup_lbl.setText(fs_str)
         if snapshot.fast_startup_enabled:
             set_role(self._fast_startup_lbl, "statusInfo")
+            self._fast_startup_btn.setText("Disable Fast Startup")
         else:
             set_role(self._fast_startup_lbl, "statusSuccess")
+            self._fast_startup_btn.setText("Enable Fast Startup")
+        self._fast_startup_btn.setEnabled(True)
 
         uptime_str = f"{snapshot.kernel_uptime_hours:.1f} hours ({snapshot.kernel_uptime_days:.1f} days)"
         self._uptime_lbl.setText(uptime_str)
@@ -455,7 +479,9 @@ class StorageBootTab(QWidget):
         def _trim_word(val):
             return "Active" if val is True else ("Disabled" if val is False else "Unknown")
         self._trim_lbl.setText(f"SSD TRIM: NTFS: {_trim_word(snapshot.trim_ntfs_enabled)}, ReFS: {_trim_word(snapshot.trim_refs_enabled)}")
-        if snapshot.trim_ntfs_enabled is False or snapshot.trim_refs_enabled is False:
+        trim_disabled = snapshot.trim_ntfs_enabled is False or snapshot.trim_refs_enabled is False
+        self._enable_trim_btn.setVisible(trim_disabled)
+        if trim_disabled:
             set_role(self._trim_lbl, "statusWarning")
         elif snapshot.trim_ntfs_enabled is True:
             set_role(self._trim_lbl, "statusSuccess")
@@ -638,6 +664,165 @@ class StorageBootTab(QWidget):
             self.load()
         else:
             QMessageBox.warning(self, "VSS Reset Warning", f"Some services could not be restarted:\n{msg}")
+
+    def _toggle_fast_startup(self) -> None:
+        if not self._snapshot:
+            return
+        target_enabled = not bool(self._snapshot.fast_startup_enabled)
+        action_verb = "Enable" if target_enabled else "Disable"
+        reply = QMessageBox.question(
+            self,
+            f"{action_verb} Fast Startup",
+            f"Are you sure you want to {action_verb.lower()} Windows Fast Startup (HiberbootEnabled = {1 if target_enabled else 0})?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        self._progress.show()
+        self._fast_startup_btn.setEnabled(False)
+
+        def work(worker: Worker):
+            if worker.is_cancelled:
+                return None
+            return set_fast_startup(target_enabled)
+
+        def done(res):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._fast_startup_btn.setEnabled(True)
+            if not res:
+                return
+            ok, msg = res
+            if ok:
+                QMessageBox.information(self, "Fast Startup Updated", msg)
+                self.load()
+            else:
+                QMessageBox.warning(self, "Fast Startup Update Failed", msg)
+
+        def on_err(err):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._fast_startup_btn.setEnabled(True)
+            QMessageBox.critical(self, "Error", f"Failed to update Fast Startup: {err}")
+
+        def on_cancel():
+            if widget_is_valid(self._progress):
+                self._progress.hide()
+            if widget_is_valid(self._fast_startup_btn):
+                self._fast_startup_btn.setEnabled(True)
+
+        w = Worker(work)
+        w.signals.result.connect(done)
+        w.signals.error.connect(on_err)
+        w.signals.cancelled.connect(on_cancel)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
+
+    def _enable_ssd_trim(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            "Enable SSD TRIM",
+            "Run `fsutil behavior set DisableDeleteNotify 0` to re-enable SSD TRIM?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        self._progress.show()
+        self._enable_trim_btn.setEnabled(False)
+
+        def work(worker: Worker):
+            if worker.is_cancelled:
+                return None
+            return enable_ssd_trim()
+
+        def done(res):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._enable_trim_btn.setEnabled(True)
+            if not res:
+                return
+            ok, msg = res
+            if ok:
+                QMessageBox.information(self, "SSD TRIM Enabled", msg)
+                self.load()
+            else:
+                QMessageBox.warning(self, "Enable SSD TRIM Failed", msg)
+
+        def on_err(err):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._enable_trim_btn.setEnabled(True)
+            QMessageBox.critical(self, "Error", f"Failed to enable SSD TRIM: {err}")
+
+        def on_cancel():
+            if widget_is_valid(self._progress):
+                self._progress.hide()
+            if widget_is_valid(self._enable_trim_btn):
+                self._enable_trim_btn.setEnabled(True)
+
+        w = Worker(work)
+        w.signals.result.connect(done)
+        w.signals.error.connect(on_err)
+        w.signals.cancelled.connect(on_cancel)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
+
+    def _create_restore_point(self) -> None:
+        self._progress.show()
+        self._restore_point_btn.setEnabled(False)
+        self._recs_lbl.setText("Creating System Restore point...")
+
+        def work(worker: Worker):
+            if worker.is_cancelled:
+                return None
+            return create_restore_point()
+
+        def done(res):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._restore_point_btn.setEnabled(True)
+            if not res:
+                return
+            ok, msg = res
+            if ok:
+                self._recs_lbl.setText(msg)
+                QMessageBox.information(self, "System Restore Point", msg)
+                self.load()
+            else:
+                self._recs_lbl.setText(f"Restore point failed: {msg}")
+                QMessageBox.warning(self, "System Restore Point Failed", msg)
+
+        def on_err(err):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            self._restore_point_btn.setEnabled(True)
+            QMessageBox.critical(self, "Error", f"Failed to create restore point: {err}")
+
+        def on_cancel():
+            if widget_is_valid(self._progress):
+                self._progress.hide()
+            if widget_is_valid(self._restore_point_btn):
+                self._restore_point_btn.setEnabled(True)
+
+        w = Worker(work)
+        w.signals.result.connect(done)
+        w.signals.error.connect(on_err)
+        w.signals.cancelled.connect(on_cancel)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
 
     def cancel(self) -> None:
         retire(self._workers)

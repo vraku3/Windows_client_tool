@@ -10,7 +10,7 @@ import json
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 logger = logging.getLogger(__name__)
 
@@ -159,3 +159,64 @@ def diff_with_previous(findings_list: Sequence[Any], path: Optional[str] = None)
         "previous_score": prev_score,
         "current_score": current_score,
     }
+
+
+def _dismissed_path(app_data_dir: str) -> str:
+    return os.path.join(app_data_dir, "system_health", "dismissed_findings.json")
+
+
+def _save_dismissed(app_data_dir: str, dismissed: Set[str]) -> None:
+    path = _dismissed_path(app_data_dir)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(sorted(dismissed), f, indent=2)
+    except Exception:
+        logger.warning("Could not write system_health dismissed_findings.json", exc_info=True)
+
+
+def load_dismissed(app_data_dir: Optional[str]) -> Set[str]:
+    """Load dismissed finding IDs from {app_data_dir}/system_health/dismissed_findings.json."""
+    if not app_data_dir:
+        return set()
+    path = _dismissed_path(app_data_dir)
+    if not os.path.exists(path):
+        return set()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            return set()
+        return {item for item in data if isinstance(item, str) and item.strip()}
+    except Exception:
+        logger.warning("Could not read system_health dismissed_findings.json", exc_info=True)
+        return set()
+
+
+def dismiss_finding(app_data_dir: Optional[str], finding_id: str) -> Set[str]:
+    """Persistently mark a finding ID as dismissed and return the updated set."""
+    dismissed = load_dismissed(app_data_dir)
+    fid = str(finding_id or "").strip()
+    if fid:
+        dismissed.add(fid)
+        if app_data_dir:
+            _save_dismissed(app_data_dir, dismissed)
+    return dismissed
+
+
+def restore_finding(app_data_dir: Optional[str], finding_id: str) -> Set[str]:
+    """Remove a finding ID from the dismissed store and return the updated set."""
+    dismissed = load_dismissed(app_data_dir)
+    fid = str(finding_id or "").strip()
+    if fid and fid in dismissed:
+        dismissed.discard(fid)
+        if app_data_dir:
+            _save_dismissed(app_data_dir, dismissed)
+    return dismissed
+
+
+def clear_dismissed(app_data_dir: Optional[str]) -> None:
+    """Clear all dismissed finding IDs."""
+    if not app_data_dir:
+        return
+    _save_dismissed(app_data_dir, set())

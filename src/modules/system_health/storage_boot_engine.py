@@ -13,9 +13,10 @@ import time
 import winreg
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from core.windows_utils import system32
+from core.system_paths import powershell_exe
+from core.windows_utils import ps_quote, system32
 
 logger = logging.getLogger(__name__)
 
@@ -513,3 +514,88 @@ def get_boot_storage_health() -> BootHealthSnapshot:
         overall_health=overall,
         recommendations=recs,
     )
+
+
+def set_fast_startup(enabled: bool) -> Tuple[bool, str]:
+    """Enable or disable Windows Fast Startup (HiberbootEnabled DWORD)."""
+    key_path = r"SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+    val = 1 if enabled else 0
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            key_path,
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.SetValueEx(key, "HiberbootEnabled", 0, winreg.REG_DWORD, val)
+        state_word = "enabled" if enabled else "disabled"
+        return True, f"Fast Startup {state_word}."
+    except PermissionError:
+        return False, "Administrator privileges required to modify Fast Startup."
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 5:
+            return False, "Administrator privileges required to modify Fast Startup."
+        logger.debug("set_fast_startup failed: %s", exc)
+        return False, f"Failed to update Fast Startup: {exc}"
+    except Exception as exc:
+        logger.debug("set_fast_startup failed: %s", exc)
+        return False, f"Failed to update Fast Startup: {exc}"
+
+
+def enable_ssd_trim() -> Tuple[bool, str]:
+    """Enable SSD TRIM delete notifications via fsutil (DisableDeleteNotify = 0)."""
+    try:
+        proc = subprocess.run(
+            ["fsutil.exe", "behavior", "set", "DisableDeleteNotify", "0"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=15,
+            creationflags=0x08000000,
+        )
+        output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        if proc.returncode == 0:
+            return True, output or "SSD TRIM enabled (DisableDeleteNotify = 0)."
+        return False, output or f"fsutil exited with code {proc.returncode}."
+    except subprocess.TimeoutExpired:
+        return False, "Timed out while running fsutil to enable SSD TRIM."
+    except Exception as exc:
+        logger.debug("enable_ssd_trim failed: %s", exc)
+        return False, f"Failed to enable SSD TRIM: {exc}"
+
+
+def create_restore_point(
+    description: str = "WinClientTool System Health Snapshot",
+) -> Tuple[bool, str]:
+    """Create a Windows System Restore checkpoint using ConstrainedLanguage-safe PowerShell."""
+    safe_desc = ps_quote((description or "WinClientTool System Health Snapshot").strip())
+    cmd_str = (
+        f"Checkpoint-Computer -Description '{safe_desc}' "
+        f"-RestorePointType 'MODIFY_SETTINGS'"
+    )
+    try:
+        ps_bin = powershell_exe()
+        proc = subprocess.run(
+            [ps_bin, "-NoProfile", "-NonInteractive", "-Command", cmd_str],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            creationflags=0x08000000,
+        )
+        if proc.returncode == 0:
+            return True, "System Restore point created."
+        raw_err = (proc.stderr or proc.stdout or "").strip()
+        # Extract first meaningful non-empty error lines for clean UI presentation
+        clean_lines = [
+            ln.strip()
+            for ln in raw_err.splitlines()
+            if ln.strip() and not ln.strip().startswith(("At line:", "+", "CategoryInfo", "FullyQualifiedErrorId"))
+        ]
+        clean_msg = " ".join(clean_lines[:2]).strip() or raw_err or f"Checkpoint-Computer exited with code {proc.returncode}."
+        return False, clean_msg
+    except subprocess.TimeoutExpired:
+        return False, "Timed out while creating System Restore point."
+    except Exception as exc:
+        logger.debug("create_restore_point failed: %s", exc)
+        return False, f"Failed to create System Restore point: {exc}"

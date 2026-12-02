@@ -13,6 +13,11 @@ from modules.driver_manager.pnp_error_resolver import get_failing_pnp_devices
 from modules.gpresult.gpo_diagnostics import inspect_gpo_processing
 from modules.hardware_info.pcie_auditor import audit_pcie_graphics_devices
 from modules.system_health.dpc_monitor import sample_dpc_isr_latency
+from modules.system_health.storage_boot_engine import (
+    create_restore_point,
+    enable_ssd_trim,
+    set_fast_startup,
+)
 
 
 class TestBatch5Engines(unittest.TestCase):
@@ -75,6 +80,73 @@ class TestBatch5Engines(unittest.TestCase):
         rep = inspect_gpo_processing()
         self.assertIsNotNone(rep.domain_name)
         self.assertIsNotNone(rep.verdict)
+
+    @patch("modules.system_health.storage_boot_engine.winreg.SetValueEx")
+    @patch("modules.system_health.storage_boot_engine.winreg.OpenKey")
+    def test_set_fast_startup_enable_disable(self, mock_open_key, mock_set_val):
+        key_ctx = MagicMock()
+        mock_open_key.return_value.__enter__.return_value = key_ctx
+
+        ok, msg = set_fast_startup(True)
+        self.assertTrue(ok)
+        self.assertIn("enabled", msg.lower())
+        mock_set_val.assert_called_once()
+        args = mock_set_val.call_args[0]
+        self.assertEqual(args[1], "HiberbootEnabled")
+        self.assertEqual(args[4], 1)
+
+        mock_set_val.reset_mock()
+        ok, msg = set_fast_startup(False)
+        self.assertTrue(ok)
+        self.assertIn("disabled", msg.lower())
+        self.assertEqual(mock_set_val.call_args[0][4], 0)
+
+    @patch("modules.system_health.storage_boot_engine.winreg.OpenKey", side_effect=PermissionError("Access denied"))
+    def test_set_fast_startup_permission_denied(self, _mock_open_key):
+        ok, msg = set_fast_startup(False)
+        self.assertFalse(ok)
+        self.assertIn("administrator", msg.lower())
+
+    @patch("modules.system_health.storage_boot_engine.subprocess.run")
+    def test_enable_ssd_trim_success_and_failure(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="NTFS DisableDeleteNotify = 0\n", stderr="")
+        ok, msg = enable_ssd_trim()
+        self.assertTrue(ok)
+        self.assertIn("DisableDeleteNotify", msg)
+        cmd_arg = mock_run.call_args[0][0]
+        self.assertEqual(cmd_arg, ["fsutil.exe", "behavior", "set", "DisableDeleteNotify", "0"])
+        self.assertEqual(mock_run.call_args[1]["creationflags"], 0x08000000)
+        self.assertEqual(mock_run.call_args[1]["timeout"], 15)
+
+        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="Access is denied.")
+        ok, msg = enable_ssd_trim()
+        self.assertFalse(ok)
+        self.assertIn("Access is denied", msg)
+
+    @patch("modules.system_health.storage_boot_engine.powershell_exe", return_value=r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+    @patch("modules.system_health.storage_boot_engine.subprocess.run")
+    def test_create_restore_point_success_and_failure(self, mock_run, _mock_ps):
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        ok, msg = create_restore_point("User's Pre-Fix Snapshot")
+        self.assertTrue(ok)
+        self.assertEqual(msg, "System Restore point created.")
+        cmd_arg = mock_run.call_args[0][0]
+        self.assertEqual(cmd_arg[0], r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        self.assertIn("-NoProfile", cmd_arg)
+        self.assertIn("-NonInteractive", cmd_arg)
+        self.assertIn("Checkpoint-Computer -Description 'User''s Pre-Fix Snapshot' -RestorePointType 'MODIFY_SETTINGS'", cmd_arg[-1])
+        self.assertEqual(mock_run.call_args[1]["creationflags"], 0x08000000)
+        self.assertEqual(mock_run.call_args[1]["timeout"], 60)
+
+        mock_run.return_value = MagicMock(
+            returncode=1,
+            stdout="",
+            stderr="Checkpoint-Computer : A new system restore point cannot be created because one has already been created within the past 1440 minutes.\nAt line:1 char:1\n+ Checkpoint-Computer ...\n",
+        )
+        ok, msg = create_restore_point()
+        self.assertFalse(ok)
+        self.assertIn("1440 minutes", msg)
+        self.assertNotIn("At line:", msg)
 
 
 if __name__ == "__main__":

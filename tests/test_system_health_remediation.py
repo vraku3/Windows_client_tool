@@ -158,3 +158,202 @@ def test_findings_ui_enables_fix_buttons_and_shows_autofix_badge(qapp):
     finally:
         widget.close()
         widget.deleteLater()
+
+
+def test_plan_remediation_covers_six_new_remediations():
+    # 1. firewall:open_public -> caution, disable_fw_by_name with parsed rule names
+    p_fw_open = plan_remediation(Finding(
+        id="firewall:open_public",
+        title="2 wide-open Public inbound allow rule(s)",
+        detail="",
+        severity="warning",
+        evidence="My App Inbound\nAnother's Rule\nMy App Inbound\n",
+    ))
+    assert p_fw_open is not None
+    assert p_fw_open.safety == "caution"
+    assert p_fw_open.action_type == "disable_fw_by_name"
+    assert p_fw_open.payload == ("My App Inbound", "Another's Rule")
+    assert "Disable-NetFirewallRule" in p_fw_open.command_preview
+
+    # Empty evidence -> None
+    assert plan_remediation(Finding(
+        id="firewall:open_public",
+        title="Open public rule",
+        detail="",
+        severity="warning",
+        evidence="",
+    )) is None
+
+    # 2. vulnerable_driver_blocklist_disabled -> safe, requires_reboot=True
+    p_vdb = plan_remediation(Finding(
+        id="vulnerable_driver_blocklist_disabled",
+        title="Vulnerable Driver Blocklist disabled",
+        detail="",
+        severity="warning",
+    ))
+    assert p_vdb is not None
+    assert p_vdb.safety == "safe"
+    assert p_vdb.requires_reboot is True
+    assert p_vdb.commands == ((
+        "reg.exe", "add",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\CI\Config",
+        "/v", "VulnerableDriverBlocklistEnable",
+        "/t", "REG_DWORD", "/d", "1", "/f",
+    ),)
+
+    # 3. crash_dumps_disabled -> safe, requires_reboot=True
+    p_dump = plan_remediation(Finding(
+        id="crash_dumps_disabled",
+        title="Crash dumps disabled",
+        detail="",
+        severity="warning",
+    ))
+    assert p_dump is not None
+    assert p_dump.safety == "safe"
+    assert p_dump.requires_reboot is True
+    assert p_dump.commands == ((
+        "reg.exe", "add",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
+        "/v", "CrashDumpEnabled",
+        "/t", "REG_DWORD", "/d", "3", "/f",
+    ),)
+
+    # 4. auto_reboot_disabled -> safe
+    p_ar = plan_remediation(Finding(
+        id="auto_reboot_disabled",
+        title="Auto reboot disabled",
+        detail="",
+        severity="warning",
+    ))
+    assert p_ar is not None
+    assert p_ar.safety == "safe"
+    assert p_ar.requires_reboot is False
+    assert p_ar.commands == ((
+        "reg.exe", "add",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\CrashControl",
+        "/v", "AutoReboot",
+        "/t", "REG_DWORD", "/d", "1", "/f",
+    ),)
+
+    # 5. fast_startup_prolonged_uptime -> caution
+    p_fs = plan_remediation(Finding(
+        id="fast_startup_prolonged_uptime",
+        title="Fast Startup active for 21 days",
+        detail="",
+        severity="info",
+    ))
+    assert p_fs is not None
+    assert p_fs.safety == "caution"
+    assert p_fs.commands == ((
+        "reg.exe", "add",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power",
+        "/v", "HiberbootEnabled",
+        "/t", "REG_DWORD", "/d", "0", "/f",
+    ),)
+
+    # 6. scheduled_tasks:failed_third_party -> safe for 0x80070002 lines only
+    p_tasks = plan_remediation(Finding(
+        id="scheduled_tasks:failed_third_party",
+        title="3 third-party scheduled task(s) failed",
+        detail="",
+        severity="warning",
+        evidence=(
+            r"\AsrAPPShop: 0x80070002 (The system cannot find the file specified)" + "\n"
+            r"\Vendor\Updater: 0x1 (Incorrect function)" + "\n"
+            r"\OldApp\Sync: 0x80070002"
+        ),
+    ))
+    assert p_tasks is not None
+    assert p_tasks.safety == "safe"
+    assert p_tasks.commands == (
+        ("schtasks.exe", "/Change", "/TN", r"\AsrAPPShop", "/DISABLE"),
+        ("schtasks.exe", "/Change", "/TN", r"\OldApp\Sync", "/DISABLE"),
+    )
+
+    # Without 0x80070002 -> None
+    assert plan_remediation(Finding(
+        id="scheduled_tasks:failed_third_party",
+        title="1 third-party scheduled task failed",
+        detail="",
+        severity="warning",
+        evidence=r"\Vendor\Updater: 0x1 (Incorrect function)",
+    )) is None
+
+
+def test_execute_disable_fw_by_name_mocked():
+    plan = plan_remediation(Finding(
+        id="firewall:open_public",
+        title="Open public rules",
+        detail="",
+        severity="warning",
+        evidence="Public Rule 1\nBob's App Rule",
+    ))
+    assert plan is not None
+
+    fake_ok = MagicMock(
+        returncode=0,
+        stdout="Disabled: Public Rule 1\nDisabled: Bob's App Rule\nTOTAL_DISABLED=2\nTOTAL_FAILED=0\n",
+        stderr="",
+    )
+    with patch("modules.system_health.remediation.subprocess.run", return_value=fake_ok) as mock_run:
+        res = execute_remediation(plan)
+
+    assert res.success is True
+    assert res.returncode == 0
+    assert "Disabled 2 firewall rule(s)" in res.summary
+    assert mock_run.call_count == 1
+    call_args, call_kwargs = mock_run.call_args
+    argv = call_args[0]
+    script = argv[-1]
+    assert call_kwargs["creationflags"] == 0x08000000
+    assert "Disable-NetFirewallRule -DisplayName" in script
+    assert "Bob''s App Rule" in script
+    assert "Add-Type" not in script
+
+    # Failure when a rule fails to disable
+    fake_partial = MagicMock(
+        returncode=0,
+        stdout="Disabled: Public Rule 1\nFailed: Bob's App Rule - not found\nTOTAL_DISABLED=1\nTOTAL_FAILED=1\n",
+        stderr="",
+    )
+    with patch("modules.system_health.remediation.subprocess.run", return_value=fake_partial):
+        res_fail = execute_remediation(plan)
+    assert res_fail.success is False
+    assert "1 failed" in res_fail.summary
+
+
+def test_dismissed_findings_persistence(tmp_path):
+    from modules.system_health.history import (
+        clear_dismissed,
+        dismiss_finding,
+        load_dismissed,
+        restore_finding,
+    )
+
+    app_dir = str(tmp_path)
+
+    # None app_data_dir or fresh directory -> empty set
+    assert load_dismissed(None) == set()
+    assert load_dismissed(app_dir) == set()
+    clear_dismissed(None)  # no-op, should not raise
+
+    # Dismiss findings and verify persistence on disk
+    updated = dismiss_finding(app_dir, "time_sync")
+    assert updated == {"time_sync"}
+    updated = dismiss_finding(app_dir, "fast_startup_prolonged_uptime")
+    assert updated == {"time_sync", "fast_startup_prolonged_uptime"}
+    assert load_dismissed(app_dir) == {"time_sync", "fast_startup_prolonged_uptime"}
+
+    # Restore one finding
+    after_restore = restore_finding(app_dir, "time_sync")
+    assert after_restore == {"fast_startup_prolonged_uptime"}
+    assert load_dismissed(app_dir) == {"fast_startup_prolonged_uptime"}
+
+    # Clear all
+    clear_dismissed(app_dir)
+    assert load_dismissed(app_dir) == set()
+
+    # Corrupt JSON -> returns empty set safely
+    dismissed_file = tmp_path / "system_health" / "dismissed_findings.json"
+    dismissed_file.write_text("{corrupt json", encoding="utf-8")
+    assert load_dismissed(app_dir) == set()

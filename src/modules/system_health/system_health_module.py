@@ -144,6 +144,8 @@ class SystemHealthModule(BaseModule):
         self._latency_loaded = False
         self._last_health_score = None
         self._diff_info = {}
+        self._dismissed_ids = set()
+        self._msi_devices = []
         self._storage_boot_tab = None
 
     def on_start(self, app) -> None:
@@ -187,19 +189,23 @@ class SystemHealthModule(BaseModule):
 
         self._fix_finding_btn = QPushButton("🔧  Fix Selected")
         self._fix_all_safe_btn = QPushButton("⚡  Fix All Safe (0)")
+        self._dismiss_finding_btn = QPushButton("👁️  Dismiss")
         self._copy_finding_btn = QPushButton("Copy finding")
         self._copy_fix_btn = QPushButton("Copy fix cmd")
         self._jump_btn = QPushButton("Open related tab")
         self._export_report_btn = QPushButton("Export Audit Report...")
         self._fix_finding_btn.setEnabled(False)
         self._fix_all_safe_btn.setEnabled(False)
+        self._dismiss_finding_btn.setEnabled(False)
         self._copy_finding_btn.setEnabled(False)
         self._copy_fix_btn.setEnabled(False)
         self._jump_btn.setEnabled(False)
         self._fix_finding_btn.setToolTip("Apply the safe one-click local administrator repair for the selected finding")
         self._fix_all_safe_btn.setToolTip("Review and apply all safe, reversible one-click repairs for current findings")
+        self._dismiss_finding_btn.setToolTip("Dismiss an intentional or accepted finding so it no longer lowers your Health Score (reversible)")
         self._fix_finding_btn.clicked.connect(self._fix_selected_finding)
         self._fix_all_safe_btn.clicked.connect(self._fix_all_safe)
+        self._dismiss_finding_btn.clicked.connect(self._toggle_dismiss_selected)
         self._copy_finding_btn.clicked.connect(self._copy_finding)
         self._copy_fix_btn.setToolTip("Copy the recommended local administrator fix command to the clipboard")
         self._copy_fix_btn.clicked.connect(self._copy_fix_cmd)
@@ -208,10 +214,11 @@ class SystemHealthModule(BaseModule):
         self._export_report_btn.clicked.connect(self._export_audit_report)
         toolbar.insertWidget(1, self._fix_finding_btn)
         toolbar.insertWidget(2, self._fix_all_safe_btn)
-        toolbar.insertWidget(3, self._copy_finding_btn)
-        toolbar.insertWidget(4, self._copy_fix_btn)
-        toolbar.insertWidget(5, self._jump_btn)
-        toolbar.insertWidget(6, self._export_report_btn)
+        toolbar.insertWidget(3, self._dismiss_finding_btn)
+        toolbar.insertWidget(4, self._copy_finding_btn)
+        toolbar.insertWidget(5, self._copy_fix_btn)
+        toolbar.insertWidget(6, self._jump_btn)
+        toolbar.insertWidget(7, self._export_report_btn)
 
         # Health score & baseline diff banner
         self._score_banner = QLabel("Health Score: —  ·  Run Refresh Findings to compute score & baseline diff")
@@ -236,8 +243,16 @@ class SystemHealthModule(BaseModule):
         self._filter_warnings_btn.setToolTip("Filter to show warnings only.")
         self._filter_info_btn = QPushButton("Info (0)")
         self._filter_info_btn.setToolTip("Filter to show informational findings only.")
+        self._filter_dismissed_btn = QPushButton("Dismissed (0)")
+        self._filter_dismissed_btn.setToolTip("Show findings you previously dismissed/ignored so you can inspect or restore them.")
 
-        for btn in (self._filter_all_btn, self._filter_errors_btn, self._filter_warnings_btn, self._filter_info_btn):
+        for btn in (
+            self._filter_all_btn,
+            self._filter_errors_btn,
+            self._filter_warnings_btn,
+            self._filter_info_btn,
+            self._filter_dismissed_btn,
+        ):
             btn.setCheckable(True)
 
         self._filter_all_btn.setChecked(True)
@@ -245,11 +260,13 @@ class SystemHealthModule(BaseModule):
         self._filter_errors_btn.clicked.connect(lambda: self._set_severity_filter("error"))
         self._filter_warnings_btn.clicked.connect(lambda: self._set_severity_filter("warning"))
         self._filter_info_btn.clicked.connect(lambda: self._set_severity_filter("info"))
+        self._filter_dismissed_btn.clicked.connect(lambda: self._set_severity_filter("dismissed"))
 
         filter_bar.addWidget(self._filter_all_btn)
         filter_bar.addWidget(self._filter_errors_btn)
         filter_bar.addWidget(self._filter_warnings_btn)
         filter_bar.addWidget(self._filter_info_btn)
+        filter_bar.addWidget(self._filter_dismissed_btn)
         lay.addLayout(filter_bar)
 
         self._findings_data = []
@@ -285,6 +302,9 @@ class SystemHealthModule(BaseModule):
         self._cancel_latency_btn = QPushButton("Stop")
         self._cancel_latency_btn.setEnabled(False)
         self._cancel_latency_btn.clicked.connect(self._cancel_latency_sample)
+        self._reset_bcd_btn = QPushButton("🔧  Reset BCD Timers")
+        self._reset_bcd_btn.setToolTip("Remove custom BCD timer overrides (useplatformclock / disabledynamictick) to restore Windows TSC defaults")
+        self._reset_bcd_btn.clicked.connect(self._reset_bcd_timers)
         self._latency_progress = QProgressBar()
         self._latency_progress.setVisible(False)
         self._latency_progress.setRange(0, 100)
@@ -295,6 +315,7 @@ class SystemHealthModule(BaseModule):
         toolbar.addWidget(self._refresh_latency_btn)
         toolbar.addWidget(self._sample_latency_btn)
         toolbar.addWidget(self._cancel_latency_btn)
+        toolbar.addWidget(self._reset_bcd_btn)
         toolbar.addWidget(self._latency_progress)
         toolbar.addStretch()
         toolbar.addWidget(self._latency_status_lbl)
@@ -363,13 +384,29 @@ class SystemHealthModule(BaseModule):
         lay.addLayout(grid)
 
         # MSI-Mode PCI Audit Table
+        msi_hdr_row = QHBoxLayout()
         lbl_msi_hdr = QLabel("<b>PCI Device MSI-Mode Interrupt Audit (GPU, NIC, NVMe, USB):</b>")
-        lay.addWidget(lbl_msi_hdr)
+        self._msi_enable_btn = QPushButton("Enable MSI-Mode")
+        self._msi_disable_btn = QPushButton("Disable MSI-Mode")
+        self._msi_enable_btn.setEnabled(False)
+        self._msi_disable_btn.setEnabled(False)
+        self._msi_enable_btn.setToolTip("Set MSISupported=1 in the registry for the selected PCI device (reboot required)")
+        self._msi_disable_btn.setToolTip("Set MSISupported=0 in the registry for the selected PCI device (reboot required)")
+        self._msi_enable_btn.clicked.connect(lambda: self._set_selected_msi_mode(True))
+        self._msi_disable_btn.clicked.connect(lambda: self._set_selected_msi_mode(False))
+        msi_hdr_row.addWidget(lbl_msi_hdr)
+        msi_hdr_row.addStretch()
+        msi_hdr_row.addWidget(self._msi_enable_btn)
+        msi_hdr_row.addWidget(self._msi_disable_btn)
+        lay.addLayout(msi_hdr_row)
         self._msi_table = QTableWidget(0, 4)
         self._msi_table.setHorizontalHeaderLabels(["Class", "Device", "MSI-Mode", "Message Limit"])
         self._msi_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._msi_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._msi_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._msi_table.setAlternatingRowColors(True)
         self._msi_table.verticalHeader().setVisible(False)
+        self._msi_table.itemSelectionChanged.connect(self._on_msi_selection_changed)
         for c in range(4):
             self._msi_table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         self._msi_table.setColumnWidth(0, 110)
@@ -429,6 +466,7 @@ class SystemHealthModule(BaseModule):
                 self._lbl_bcd_val.setText("<b>" + (", ".join(flags) if flags else "Windows Default") + "</b>")
                 self._lbl_bcd_desc.setText(bcd.verdict or "No HPET/timer overrides detected in BCD.")
 
+            self._msi_devices = list(msi_devices)
             self._msi_table.setRowCount(len(msi_devices))
             for r, dev in enumerate(msi_devices):
                 self._msi_table.setItem(r, 0, QTableWidgetItem(dev.device_class))
@@ -442,6 +480,7 @@ class SystemHealthModule(BaseModule):
                 self._msi_table.setItem(r, 2, msi_item)
                 lim = str(dev.message_limit) if dev.message_limit is not None else "Auto"
                 self._msi_table.setItem(r, 3, QTableWidgetItem(lim))
+            self._on_msi_selection_changed()
             self._latency_status_lbl.setText(f"Updated stats · {len(msi_devices)} PCI devices audited")
 
         def _err(msg: str):
@@ -453,6 +492,120 @@ class SystemHealthModule(BaseModule):
         w.signals.result.connect(_done)
         w.signals.error.connect(_err)
         w.signals.cancelled.connect(lambda: self._refresh_latency_btn.setEnabled(True) if widget_is_valid(self._refresh_latency_btn) else None)
+        self._start_worker(w)
+
+    def _on_msi_selection_changed(self) -> None:
+        if not hasattr(self, "_msi_enable_btn"):
+            return
+        row = self._msi_table.currentRow()
+        dev = self._msi_devices[row] if 0 <= row < len(self._msi_devices) else None
+        has_path = bool(dev and getattr(dev, "instance_path", ""))
+        self._msi_enable_btn.setEnabled(has_path and dev.msi_supported is not True)
+        self._msi_disable_btn.setEnabled(has_path and dev.msi_supported is not False)
+
+    def _set_selected_msi_mode(self, enabled: bool) -> None:
+        row = self._msi_table.currentRow()
+        dev = self._msi_devices[row] if 0 <= row < len(self._msi_devices) else None
+        if dev is None or not getattr(dev, "instance_path", ""):
+            return
+        if not self._is_elevated():
+            QMessageBox.information(
+                self._tabs,
+                "Administrator Required",
+                "Changing PCI MSI-Mode requires Administrator privileges.",
+            )
+            return
+        verb = "Enable" if enabled else "Disable"
+        ans = QMessageBox.question(
+            self._tabs,
+            f"{verb} PCI MSI-Mode",
+            f"{verb} Message Signaled Interrupts (MSI-Mode) for:\n\n"
+            f"  {dev.device_name}\n  ({dev.instance_path})\n\n"
+            "A restart is required for Windows to apply the new interrupt mode. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        self._msi_enable_btn.setEnabled(False)
+        self._msi_disable_btn.setEnabled(False)
+        self._latency_status_lbl.setText(f"Updating MSI-Mode for {dev.device_name}...")
+
+        def _run(_worker):
+            from modules.system_health.latency_engine import set_pci_msi_mode
+            return set_pci_msi_mode(dev.instance_path, enabled)
+
+        def _done(res):
+            ok, msg = res
+            if not widget_is_valid(self._latency_status_lbl):
+                return
+            self._latency_status_lbl.setText(msg)
+            if ok:
+                QMessageBox.information(self._tabs, "PCI MSI-Mode Updated", msg)
+                self._refresh_latency_stats()
+            else:
+                QMessageBox.warning(self._tabs, "PCI MSI-Mode Failed", msg)
+                self._on_msi_selection_changed()
+
+        def _err(e: str):
+            if widget_is_valid(self._latency_status_lbl):
+                self._latency_status_lbl.setText(f"MSI-Mode error: {e}")
+                self._on_msi_selection_changed()
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        self._start_worker(w)
+
+    def _reset_bcd_timers(self) -> None:
+        if not self._is_elevated():
+            QMessageBox.information(
+                self._tabs,
+                "Administrator Required",
+                "Resetting BCD boot timer flags requires Administrator privileges.",
+            )
+            return
+        ans = QMessageBox.question(
+            self._tabs,
+            "Reset BCD Timer Overrides",
+            "This removes custom BCD timer overrides (useplatformclock and disabledynamictick) "
+            "so Windows uses its default invariant TSC timer.\n\n"
+            "Commands:\n  bcdedit /deletevalue useplatformclock\n  bcdedit /deletevalue disabledynamictick\n\n"
+            "Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        self._reset_bcd_btn.setEnabled(False)
+        self._latency_status_lbl.setText("Resetting BCD boot timer overrides...")
+
+        def _run(_worker):
+            from modules.system_health.latency_engine import reset_bcd_timer_flags
+            return reset_bcd_timer_flags()
+
+        def _done(res):
+            ok, msg = res
+            if not widget_is_valid(self._reset_bcd_btn):
+                return
+            self._reset_bcd_btn.setEnabled(True)
+            self._latency_status_lbl.setText(msg)
+            if ok:
+                QMessageBox.information(self._tabs, "BCD Timers Reset", msg)
+                self._refresh_latency_stats()
+            else:
+                QMessageBox.warning(self._tabs, "BCD Reset Failed", msg)
+
+        def _err(e: str):
+            if widget_is_valid(self._reset_bcd_btn):
+                self._reset_bcd_btn.setEnabled(True)
+                self._latency_status_lbl.setText(f"BCD reset error: {e}")
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
         self._start_worker(w)
 
     def _cancel_latency_sample(self) -> None:
@@ -560,57 +713,14 @@ class SystemHealthModule(BaseModule):
             self._findings_worker = None
             self._refresh_findings_btn.setEnabled(True)
             self._findings_data = list(results)
-
-            errors = sum(1 for f in results if f.severity in ("error", "danger", "critical"))
-            warnings = sum(1 for f in results if f.severity == "warning")
-            infos = sum(1 for f in results if f.severity == "info")
-
-            if hasattr(self, "_filter_all_btn"):
-                self._filter_all_btn.setText(f"All ({len(results)})")
-                self._filter_errors_btn.setText(f"Errors ({errors})")
-                self._filter_warnings_btn.setText(f"Warnings ({warnings})")
-                self._filter_info_btn.setText(f"Info ({infos})")
-
-            if hasattr(self, "_fix_all_safe_btn"):
-                from modules.system_health.remediation import get_safe_remediations
-                safe_count = len(get_safe_remediations(results))
-                self._fix_all_safe_btn.setText(f"⚡  Fix All Safe ({safe_count})")
-                self._fix_all_safe_btn.setEnabled(safe_count > 0 and not self._remediation_busy)
-
             try:
                 from modules.system_health import history as _hist
                 app_data = getattr(self.app, "app_data_dir", None)
-                snap_path = (f"{app_data}/system_health/findings_history.json" if app_data else None)
-                diff = _hist.diff_with_previous(results, path=snap_path)
-                _hist.save_findings_snapshot(results, path=snap_path)
-                score = diff["current_score"]
-                self._last_health_score = score
-                self._diff_info = diff
-                parts = [f"Health Score: {score}/100"]
-                prev = diff.get("previous_score")
-                if prev is not None and prev != score:
-                    delta = score - prev
-                    parts.append(f"({'+' if delta > 0 else ''}{delta} vs last scan)")
-                new_cnt = len(diff.get("new_ids") or ())
-                res_cnt = len(diff.get("resolved_ids") or ())
-                if new_cnt:
-                    parts.append(f"• {new_cnt} new")
-                if res_cnt:
-                    parts.append(f"• {res_cnt} resolved")
-                self._score_banner.setText("  ".join(parts))
+                self._dismissed_ids = _hist.load_dismissed(app_data)
             except Exception:
-                logger.debug("Could not compute health score/diff", exc_info=True)
+                self._dismissed_ids = set()
 
-            summary_parts = []
-            if errors:
-                summary_parts.append(f"{errors} error(s)")
-            if warnings:
-                summary_parts.append(f"{warnings} warning(s)")
-            if infos:
-                summary_parts.append(f"{infos} info(s)")
-            status_text = f"{len(results)} finding(s): {', '.join(summary_parts)}" if results else "No issues found"
-            self._findings_status_lbl.setText(status_text)
-
+            self._update_findings_summary(save_snapshot=True)
             self._apply_findings_filter()
 
         def _err(e: str):
@@ -631,6 +741,68 @@ class SystemHealthModule(BaseModule):
         self._findings_worker.signals.cancelled.connect(_cancelled)
         self._start_worker(self._findings_worker)
 
+    def _active_findings(self):
+        return [f for f in self._findings_data if f.id not in self._dismissed_ids]
+
+    def _update_findings_summary(self, *, save_snapshot: bool = False) -> None:
+        active = self._active_findings()
+        dismissed_cnt = sum(1 for f in self._findings_data if f.id in self._dismissed_ids)
+
+        errors = sum(1 for f in active if f.severity in ("error", "danger", "critical"))
+        warnings = sum(1 for f in active if f.severity == "warning")
+        infos = sum(1 for f in active if f.severity == "info")
+
+        if hasattr(self, "_filter_all_btn"):
+            self._filter_all_btn.setText(f"All ({len(active)})")
+            self._filter_errors_btn.setText(f"Errors ({errors})")
+            self._filter_warnings_btn.setText(f"Warnings ({warnings})")
+            self._filter_info_btn.setText(f"Info ({infos})")
+        if hasattr(self, "_filter_dismissed_btn"):
+            self._filter_dismissed_btn.setText(f"Dismissed ({dismissed_cnt})")
+
+        if hasattr(self, "_fix_all_safe_btn"):
+            from modules.system_health.remediation import get_safe_remediations
+            safe_count = len(get_safe_remediations(active))
+            self._fix_all_safe_btn.setText(f"⚡  Fix All Safe ({safe_count})")
+            self._fix_all_safe_btn.setEnabled(safe_count > 0 and not self._remediation_busy)
+
+        try:
+            from modules.system_health import history as _hist
+            app_data = getattr(self.app, "app_data_dir", None)
+            snap_path = (f"{app_data}/system_health/findings_history.json" if app_data else None)
+            diff = _hist.diff_with_previous(active, path=snap_path)
+            if save_snapshot:
+                _hist.save_findings_snapshot(active, path=snap_path)
+            score = diff["current_score"]
+            self._last_health_score = score
+            self._diff_info = diff
+            parts = [f"Health Score: {score}/100"]
+            prev = diff.get("previous_score")
+            if prev is not None and prev != score:
+                delta = score - prev
+                parts.append(f"({'+' if delta > 0 else ''}{delta} vs last scan)")
+            new_cnt = len(diff.get("new_ids") or ())
+            res_cnt = len(diff.get("resolved_ids") or ())
+            if new_cnt:
+                parts.append(f"• {new_cnt} new")
+            if res_cnt:
+                parts.append(f"• {res_cnt} resolved")
+            if dismissed_cnt:
+                parts.append(f"• {dismissed_cnt} dismissed")
+            self._score_banner.setText("  ".join(parts))
+        except Exception:
+            logger.debug("Could not compute health score/diff", exc_info=True)
+
+        summary_parts = []
+        if errors:
+            summary_parts.append(f"{errors} error(s)")
+        if warnings:
+            summary_parts.append(f"{warnings} warning(s)")
+        if infos:
+            summary_parts.append(f"{infos} info(s)")
+        status_text = f"{len(active)} active finding(s): {', '.join(summary_parts)}" if active else "No active issues found"
+        self._findings_status_lbl.setText(status_text)
+
     def _set_severity_filter(self, sev: str) -> None:
         self._severity_filter = sev
         if hasattr(self, "_filter_all_btn"):
@@ -638,6 +810,8 @@ class SystemHealthModule(BaseModule):
             self._filter_errors_btn.setChecked(sev == "error")
             self._filter_warnings_btn.setChecked(sev == "warning")
             self._filter_info_btn.setChecked(sev == "info")
+        if hasattr(self, "_filter_dismissed_btn"):
+            self._filter_dismissed_btn.setChecked(sev == "dismissed")
         self._apply_findings_filter()
 
     def _apply_findings_filter(self) -> None:
@@ -652,12 +826,19 @@ class SystemHealthModule(BaseModule):
         from modules.system_health.remediation import plan_remediation
         new_ids = set(self._diff_info.get("new_ids") or ())
         for finding in self._findings_data:
-            if sev_filter == "error" and finding.severity not in ("error", "danger", "critical"):
-                continue
-            if sev_filter == "warning" and finding.severity != "warning":
-                continue
-            if sev_filter == "info" and finding.severity != "info":
-                continue
+            is_dismissed = finding.id in self._dismissed_ids
+            if sev_filter == "dismissed":
+                if not is_dismissed:
+                    continue
+            else:
+                if is_dismissed:
+                    continue
+                if sev_filter == "error" and finding.severity not in ("error", "danger", "critical"):
+                    continue
+                if sev_filter == "warning" and finding.severity != "warning":
+                    continue
+                if sev_filter == "info" and finding.severity != "info":
+                    continue
 
             if query:
                 haystack = f"{finding.title} {finding.detail} {finding.evidence} {finding.jump} {getattr(finding, 'fix_cmd', '')}".lower()
@@ -677,11 +858,12 @@ class SystemHealthModule(BaseModule):
 
             plan = plan_remediation(finding)
             fix_tag = ""
-            if plan is not None:
+            if plan is not None and not is_dismissed:
                 fix_tag = "   [🔧 Auto-Fix]" if plan.safety == "safe" else "   [🔧 Fix]"
-            new_tag = " [NEW]" if finding.id in new_ids else ""
+            dismissed_tag = " [DISMISSED]" if is_dismissed else ""
+            new_tag = " [NEW]" if (finding.id in new_ids and not is_dismissed) else ""
             jump_suffix = f"   [→ {finding.jump}]" if finding.jump else ""
-            item = QListWidgetItem(f"{icon}  {finding.title}{new_tag}{fix_tag}{jump_suffix}\n{finding.detail}")
+            item = QListWidgetItem(f"{icon}  {finding.title}{dismissed_tag}{new_tag}{fix_tag}{jump_suffix}\n{finding.detail}")
             item.setToolTip(finding.copy_text())
             item.setForeground(QColor(color))
             self._findings_list.addItem(item)
@@ -709,6 +891,14 @@ class SystemHealthModule(BaseModule):
                 self._fix_finding_btn.setToolTip(f"{plan.label}\n\n{plan.description}\n\n{plan.command_preview}")
             else:
                 self._fix_finding_btn.setToolTip("No automated one-click repair available for this finding")
+        if hasattr(self, "_dismiss_finding_btn"):
+            self._dismiss_finding_btn.setEnabled(finding is not None)
+            if finding is not None and finding.id in self._dismissed_ids:
+                self._dismiss_finding_btn.setText("↩️  Restore")
+                self._dismiss_finding_btn.setToolTip("Restore this dismissed finding back into active findings and Health Score")
+            else:
+                self._dismiss_finding_btn.setText("👁️  Dismiss")
+                self._dismiss_finding_btn.setToolTip("Dismiss an intentional or accepted finding so it no longer lowers your Health Score (reversible)")
         if finding is not None:
             text = finding.copy_text()
             if plan is not None:
@@ -717,6 +907,26 @@ class SystemHealthModule(BaseModule):
             self._finding_detail.setPlainText(text)
         else:
             self._finding_detail.setPlainText("")
+
+    def _toggle_dismiss_selected(self) -> None:
+        from modules.system_health import history as _hist
+        finding = self._current_finding()
+        if finding is None:
+            return
+        app_data = getattr(self.app, "app_data_dir", None)
+        if finding.id in self._dismissed_ids:
+            self._dismissed_ids.discard(finding.id)
+            if app_data:
+                self._dismissed_ids = _hist.restore_finding(app_data, finding.id)
+            action_msg = f"Restored finding: {finding.title}"
+        else:
+            self._dismissed_ids.add(finding.id)
+            if app_data:
+                self._dismissed_ids = _hist.dismiss_finding(app_data, finding.id)
+            action_msg = f"Dismissed finding: {finding.title} (score recalculated)"
+        self._update_findings_summary(save_snapshot=False)
+        self._apply_findings_filter()
+        self._findings_status_lbl.setText(action_msg)
 
     def _is_elevated(self) -> bool:
         try:
@@ -735,7 +945,7 @@ class SystemHealthModule(BaseModule):
             self._fix_finding_btn.setEnabled((not busy) and (plan is not None))
         if hasattr(self, "_fix_all_safe_btn") and widget_is_valid(self._fix_all_safe_btn):
             from modules.system_health.remediation import get_safe_remediations
-            safe_count = len(get_safe_remediations(self._findings_data))
+            safe_count = len(get_safe_remediations(self._active_findings()))
             self._fix_all_safe_btn.setEnabled((not busy) and safe_count > 0)
 
     def _fix_selected_finding(self) -> None:
@@ -823,7 +1033,7 @@ class SystemHealthModule(BaseModule):
         from modules.system_health.remediation import get_safe_remediations, execute_remediation
         if self._remediation_busy:
             return
-        pairs = get_safe_remediations(self._findings_data)
+        pairs = get_safe_remediations(self._active_findings())
         if not pairs:
             return
         if not self._is_elevated():
@@ -955,8 +1165,9 @@ class SystemHealthModule(BaseModule):
         import os
 
         app_data = getattr(self.app, "app_data_dir", None)
-        html_text = render_health_report_html(self._findings_data, score=self._last_health_score)
-        md_text = render_health_report_markdown(self._findings_data, score=self._last_health_score)
+        export_list = self._active_findings() or self._findings_data
+        html_text = render_health_report_html(export_list, score=self._last_health_score)
+        md_text = render_health_report_markdown(export_list, score=self._last_health_score)
 
         from PyQt6.QtWidgets import QApplication
         app = QApplication.instance()
@@ -1056,6 +1267,10 @@ class SystemHealthModule(BaseModule):
 
         status_row = QHBoxLayout()
         status_row.addWidget(self._servicing_out, 1)
+        self._open_cbs_btn = QPushButton("📄  Open CBS Log")
+        self._open_cbs_btn.setToolTip("Open the Diagnose module to inspect CBS.log / DISM.log details")
+        self._open_cbs_btn.clicked.connect(self._open_cbs_in_diagnose)
+        status_row.addWidget(self._open_cbs_btn)
         self._copy_servicing_btn = QPushButton("Copy console")
         self._copy_servicing_btn.clicked.connect(self._copy_servicing_console)
         status_row.addWidget(self._copy_servicing_btn)
@@ -1103,6 +1318,11 @@ class SystemHealthModule(BaseModule):
             self._servicing_out.setText(summary)
         if hasattr(self, "_servicing_console") and widget_is_valid(self._servicing_console):
             self._servicing_console.setPlainText(full_text or summary)
+
+    def _open_cbs_in_diagnose(self) -> None:
+        from core.events import NAV_REQUEST_MODULE, NavRequestData
+        if self.app and hasattr(self.app, "event_bus"):
+            self.app.event_bus.publish(NAV_REQUEST_MODULE, NavRequestData(module_name="Diagnose"))
 
     def _copy_servicing_console(self) -> None:
         from PyQt6.QtWidgets import QApplication

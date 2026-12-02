@@ -13,7 +13,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QTableWidget,
+    QTableWidgetItem, QHeaderView, QGridLayout,
 )
 
 from core.base_module import BaseModule
@@ -77,6 +78,11 @@ class SystemHealthModule(BaseModule):
         super().__init__()
         self._last_scan_health_clean = False
         self._findings_worker = None
+        self._latency_worker = None
+        self._servicing_busy = False
+        self._latency_loaded = False
+        self._last_health_score = None
+        self._diff_info = {}
         self._storage_boot_tab = None
 
     def on_start(self, app) -> None:
@@ -119,17 +125,27 @@ class SystemHealthModule(BaseModule):
         lay.addLayout(toolbar)
 
         self._copy_finding_btn = QPushButton("Copy finding")
+        self._copy_fix_btn = QPushButton("Copy fix cmd")
         self._jump_btn = QPushButton("Open related tab")
         self._export_report_btn = QPushButton("Export Audit Report...")
         self._copy_finding_btn.setEnabled(False)
+        self._copy_fix_btn.setEnabled(False)
         self._jump_btn.setEnabled(False)
         self._copy_finding_btn.clicked.connect(self._copy_finding)
+        self._copy_fix_btn.setToolTip("Copy the recommended local administrator fix command to the clipboard")
+        self._copy_fix_btn.clicked.connect(self._copy_fix_cmd)
         self._jump_btn.clicked.connect(self._jump_to_finding)
         self._export_report_btn.setToolTip("Export a standalone HTML / Markdown system health audit report")
         self._export_report_btn.clicked.connect(self._export_audit_report)
         toolbar.insertWidget(1, self._copy_finding_btn)
-        toolbar.insertWidget(2, self._jump_btn)
-        toolbar.insertWidget(3, self._export_report_btn)
+        toolbar.insertWidget(2, self._copy_fix_btn)
+        toolbar.insertWidget(3, self._jump_btn)
+        toolbar.insertWidget(4, self._export_report_btn)
+
+        # Health score & baseline diff banner
+        self._score_banner = QLabel("Health Score: —  ·  Run Refresh Findings to compute score & baseline diff")
+        self._score_banner.setObjectName("subheading")
+        lay.addWidget(self._score_banner)
 
         # Filter bar: Search + Severity filter pills
         filter_bar = QHBoxLayout()
@@ -144,12 +160,11 @@ class SystemHealthModule(BaseModule):
         self._filter_all_btn = QPushButton("All (0)")
         self._filter_all_btn.setToolTip("Show all system health findings.")
         self._filter_errors_btn = QPushButton("Errors (0)")
-        self._filter_errors_btn.setToolTip("Filter to show critical errors only.")
+        self._filter_errors_btn.setToolTip("Filter to show critical/danger errors only.")
         self._filter_warnings_btn = QPushButton("Warnings (0)")
         self._filter_warnings_btn.setToolTip("Filter to show warnings only.")
         self._filter_info_btn = QPushButton("Info (0)")
         self._filter_info_btn.setToolTip("Filter to show informational findings only.")
-        self._filter_info_btn.setToolTip("Filter to show informational findings.")
 
         for btn in (self._filter_all_btn, self._filter_errors_btn, self._filter_warnings_btn, self._filter_info_btn):
             btn.setCheckable(True)
@@ -196,6 +211,9 @@ class SystemHealthModule(BaseModule):
         self._refresh_latency_btn.clicked.connect(self._refresh_latency_stats)
         self._sample_latency_btn = QPushButton("⚡  Run Latency Sample")
         self._sample_latency_btn.clicked.connect(self._run_latency_sample)
+        self._cancel_latency_btn = QPushButton("Stop")
+        self._cancel_latency_btn.setEnabled(False)
+        self._cancel_latency_btn.clicked.connect(self._cancel_latency_sample)
         self._latency_progress = QProgressBar()
         self._latency_progress.setVisible(False)
         self._latency_progress.setRange(0, 100)
@@ -205,6 +223,7 @@ class SystemHealthModule(BaseModule):
 
         toolbar.addWidget(self._refresh_latency_btn)
         toolbar.addWidget(self._sample_latency_btn)
+        toolbar.addWidget(self._cancel_latency_btn)
         toolbar.addWidget(self._latency_progress)
         toolbar.addStretch()
         toolbar.addWidget(self._latency_status_lbl)
@@ -256,7 +275,38 @@ class SystemHealthModule(BaseModule):
         lay_dpc.addWidget(self._lbl_dpc_desc)
         grid.addWidget(card_dpc, 0, 2)
 
+        # BCD Timer Flags Card
+        card_bcd = QFrame()
+        card_bcd.setObjectName("card")
+        lay_bcd = QVBoxLayout(card_bcd)
+        lbl_b_title = QLabel("<b>BCD Boot Timer Flags</b>")
+        self._lbl_bcd_val = QLabel("Not checked")
+        self._lbl_bcd_desc = QLabel("useplatformclock / disabledynamictick / tscsyncpolicy")
+        self._lbl_bcd_desc.setWordWrap(True)
+        self._lbl_bcd_desc.setObjectName("muted")
+        lay_bcd.addWidget(lbl_b_title)
+        lay_bcd.addWidget(self._lbl_bcd_val)
+        lay_bcd.addWidget(self._lbl_bcd_desc)
+        grid.addWidget(card_bcd, 0, 3)
+
         lay.addLayout(grid)
+
+        # MSI-Mode PCI Audit Table
+        lbl_msi_hdr = QLabel("<b>PCI Device MSI-Mode Interrupt Audit (GPU, NIC, NVMe, USB):</b>")
+        lay.addWidget(lbl_msi_hdr)
+        self._msi_table = QTableWidget(0, 4)
+        self._msi_table.setHorizontalHeaderLabels(["Class", "Device", "MSI-Mode", "Message Limit"])
+        self._msi_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._msi_table.setAlternatingRowColors(True)
+        self._msi_table.verticalHeader().setVisible(False)
+        for c in range(4):
+            self._msi_table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        self._msi_table.setColumnWidth(0, 110)
+        self._msi_table.setColumnWidth(1, 360)
+        self._msi_table.setColumnWidth(2, 110)
+        self._msi_table.setColumnWidth(3, 120)
+        self._msi_table.setMaximumHeight(180)
+        lay.addWidget(self._msi_table)
 
         # Latency Sample Results area
         lbl_sample_hdr = QLabel("<b>Kernel Scheduling Jitter & Micro-Stutter Analysis:</b>")
@@ -265,93 +315,169 @@ class SystemHealthModule(BaseModule):
         self._latency_out = QPlainTextEdit()
         self._latency_out.setReadOnly(True)
         self._latency_out.setPlaceholderText(
-            "Click 'Run Latency Sample' to execute a calibrated microsecond kernel jitter measurement.\n\n"
-            "This measures real-time kernel scheduling interruptions. Spikes over 1000 µs (1.0 ms) indicate "
-            "DPC latency delays caused by device drivers (often GPU, audio, or network drivers) or power-state "
-            "transitions, which cause game frame drops and audio stutter."
+            "Click 'Run Latency Sample' to execute a calibrated high-resolution WaitableTimer microsecond jitter measurement.\n\n"
+            "Reports p50 / p95 / p99 / max jitter percentiles so Windows' default tick granularity never triggers false alarms."
         )
         lay.addWidget(self._latency_out, 1)
 
         return tab
 
     def _refresh_latency_stats(self) -> None:
-        from modules.system_health.latency_engine import diagnose_latency_health
-        report = diagnose_latency_health()
-        if hasattr(self, "_lbl_timer_val") and widget_is_valid(self._lbl_timer_val):
+        self._refresh_latency_btn.setEnabled(False)
+        self._latency_status_lbl.setText("Inspecting timers, BCD flags, and PCI MSI-Mode...")
+
+        def _run(_worker):
+            from modules.system_health.latency_engine import (
+                audit_msi_mode, diagnose_latency_health, read_bcd_timer_flags,
+            )
+            return diagnose_latency_health(), read_bcd_timer_flags(), audit_msi_mode()
+
+        def _done(res):
+            if not widget_is_valid(self._lbl_timer_val):
+                return
+            self._refresh_latency_btn.setEnabled(True)
+            self._latency_loaded = True
+            report, bcd, msi_devices = res
             self._lbl_timer_val.setText(f"<b>{report.timer.current_resolution_ms:.3f} ms</b>")
             self._lbl_timer_desc.setText(report.timer.verdict)
             self._lbl_clock_val.setText(f"<b>{report.clock.frequency_mhz:.3f} MHz</b>")
             self._lbl_clock_desc.setText(report.clock.verdict)
             self._lbl_dpc_val.setText(f"<b>{report.interrupts.total_dpc_count:,} DPCs</b> ({report.interrupts.core_count} Cores)")
             self._lbl_dpc_desc.setText(report.interrupts.distribution_note)
-            self._latency_status_lbl.setText("Updated stats")
+            if not bcd.available:
+                self._lbl_bcd_val.setText("<b>Unavailable</b>")
+                self._lbl_bcd_desc.setText(bcd.reason or "Run as administrator to read BCD")
+            else:
+                flags = []
+                if bcd.useplatformclock is not None:
+                    flags.append(f"useplatformclock={bcd.useplatformclock}")
+                if bcd.disabledynamictick is not None:
+                    flags.append(f"disabledynamictick={bcd.disabledynamictick}")
+                if bcd.tscsyncpolicy:
+                    flags.append(f"tscsyncpolicy={bcd.tscsyncpolicy}")
+                self._lbl_bcd_val.setText("<b>" + (", ".join(flags) if flags else "Windows Default") + "</b>")
+                self._lbl_bcd_desc.setText(bcd.verdict or "No HPET/timer overrides detected in BCD.")
+
+            self._msi_table.setRowCount(len(msi_devices))
+            for r, dev in enumerate(msi_devices):
+                self._msi_table.setItem(r, 0, QTableWidgetItem(dev.device_class))
+                self._msi_table.setItem(r, 1, QTableWidgetItem(dev.device_name))
+                msi_str = "Enabled" if dev.msi_supported is True else ("Disabled" if dev.msi_supported is False else "Default")
+                msi_item = QTableWidgetItem(msi_str)
+                if dev.msi_supported is True:
+                    msi_item.setForeground(QColor(semantic("success")))
+                elif dev.msi_supported is False:
+                    msi_item.setForeground(QColor(semantic("warning")))
+                self._msi_table.setItem(r, 2, msi_item)
+                lim = str(dev.message_limit) if dev.message_limit is not None else "Auto"
+                self._msi_table.setItem(r, 3, QTableWidgetItem(lim))
+            self._latency_status_lbl.setText(f"Updated stats · {len(msi_devices)} PCI devices audited")
+
+        def _err(msg: str):
+            if widget_is_valid(self._refresh_latency_btn):
+                self._refresh_latency_btn.setEnabled(True)
+                self._latency_status_lbl.setText(f"Refresh failed: {msg}")
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._refresh_latency_btn.setEnabled(True) if widget_is_valid(self._refresh_latency_btn) else None)
+        self._start_worker(w)
+
+    def _cancel_latency_sample(self) -> None:
+        if self._latency_worker is not None:
+            self._latency_worker.cancel()
+            self._cancel_latency_btn.setEnabled(False)
+            self._latency_status_lbl.setText("Stopping sample...")
 
     def _run_latency_sample(self) -> None:
         self._sample_latency_btn.setEnabled(False)
+        self._cancel_latency_btn.setEnabled(True)
         self._latency_progress.setVisible(True)
         self._latency_progress.setValue(0)
-        self._latency_status_lbl.setText("Sampling kernel execution latency for 3 seconds...")
+        self._latency_status_lbl.setText("Sampling kernel execution latency (High-Res WaitableTimer, 3s)...")
 
         def _run(worker):
             from modules.system_health.latency_engine import sample_kernel_latency
             return sample_kernel_latency(
                 duration_seconds=3.0,
                 callback=lambda p: worker.signals.progress.emit(p),
+                is_cancelled=lambda: worker.is_cancelled,
             )
 
-        def _done(res):
-            if not widget_is_valid(self._sample_latency_btn):
-                return
-            self._sample_latency_btn.setEnabled(True)
-            self._latency_progress.setVisible(False)
-            self._latency_status_lbl.setText(f"Sample finished: Max Latency {res.max_latency_us:.1f} µs")
+        def _reset_btns():
+            self._latency_worker = None
+            if widget_is_valid(self._sample_latency_btn):
+                self._sample_latency_btn.setEnabled(True)
+                self._cancel_latency_btn.setEnabled(False)
+                self._latency_progress.setVisible(False)
 
+        def _done(res):
+            _reset_btns()
+            if not widget_is_valid(self._latency_out):
+                return
+            self._latency_status_lbl.setText(
+                f"Sample {'cancelled' if getattr(res, 'cancelled', False) else 'finished'}: "
+                f"p99 {getattr(res, 'p99_us', 0.0):.1f} µs · Max {res.max_latency_us:.1f} µs"
+            )
+            timer_kind = "High-Resolution WaitableTimer" if getattr(res, "used_high_res_timer", False) else "OS Sleep (baseline-adjusted)"
             lines = [
                 "=== KERNEL SCHEDULING JITTER & DPC LATENCY REPORT ===",
+                f"Timer Backend: {timer_kind}",
                 f"Duration: {res.duration_seconds}s | Total Samples: {res.samples_count:,}",
-                f"Maximum Latency Spike: {res.max_latency_us:.1f} µs",
-                f"Average Latency Jitter: {res.avg_latency_us:.1f} µs",
-                f"Stutter Spikes (>1000 µs): {res.stutter_spikes_1000us}",
-                f"Severe Spikes (>2000 µs): {res.severe_spikes_2000us}",
+                f"Percentiles:  p50 = {getattr(res, 'p50_us', 0.0):.1f} µs  |  p95 = {getattr(res, 'p95_us', 0.0):.1f} µs  |  p99 = {getattr(res, 'p99_us', 0.0):.1f} µs",
+                f"Average Jitter: {res.avg_latency_us:.1f} µs  |  Maximum Spike: {res.max_latency_us:.1f} µs",
+                f"Stutter Spikes (>1000 µs): {res.stutter_spikes_1000us}  |  Severe Spikes (>2000 µs): {res.severe_spikes_2000us}",
                 f"\nVerdict: {res.verdict}",
             ]
             if res.stutter_spikes_1000us > 0:
                 lines.extend([
                     "\n--- Admin Troubleshooting Advice ---",
-                    "• High DPC latency is almost always caused by third-party device drivers holding execution at DISPATCH_LEVEL.",
-                    "• Common culprits: Wi-Fi/NIC drivers (NDIS), GPU display drivers, or motherboard USB controller drivers.",
-                    "• Check Driver Manager for recent driver updates or rollbacks.",
-                    "• Ensure platform clock is not forced to HPET (useplatformclock should be disabled in BCD).",
+                    "• High DPC latency is commonly caused by NIC (Green Ethernet/EEE), GPU, or USB drivers.",
+                    "• Check the BCD Boot Timer Flags card and PCI MSI-Mode table above.",
+                    "• Check Driver Manager for recent updates or rollbacks.",
                 ])
             else:
                 lines.extend([
                     "\n--- System Status ---",
-                    "• System responsiveness is optimal. No kernel scheduling delays exceeding 1.0 ms were detected.",
+                    "• System responsiveness is optimal. No scheduling delays exceeding 1.0 ms were detected.",
                 ])
             self._latency_out.setPlainText("\n".join(lines))
 
         def _err(e: str):
-            if not widget_is_valid(self._sample_latency_btn):
-                return
-            self._sample_latency_btn.setEnabled(True)
-            self._latency_progress.setVisible(False)
-            self._latency_status_lbl.setText("Sample failed")
-            self._latency_out.setPlainText(f"Error sampling latency: {e}")
+            _reset_btns()
+            if widget_is_valid(self._latency_out):
+                self._latency_status_lbl.setText("Sample failed")
+                self._latency_out.setPlainText(f"Error sampling latency: {e}")
+
+        def _cancelled():
+            _reset_btns()
+            if widget_is_valid(self._latency_status_lbl):
+                self._latency_status_lbl.setText("Latency sample cancelled")
 
         w = Worker(_run)
+        self._latency_worker = w
         w.signals.progress.connect(self._latency_progress.setValue)
         w.signals.result.connect(_done)
         w.signals.error.connect(_err)
+        w.signals.cancelled.connect(_cancelled)
+        self._start_worker(w)
+
+    def _start_worker(self, w: Worker, pool=None) -> None:
         self._workers.append(w)
-        if self.app and hasattr(self.app, "thread_pool"):
-            self.app.thread_pool.start(w)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        target_pool = pool or (getattr(self.app, "thread_pool", None) if self.app else None)
+        if target_pool is not None:
+            target_pool.start(w)
         else:
             from PyQt6.QtCore import QThreadPool
             QThreadPool.globalInstance().start(w)
 
     def _refresh_findings(self) -> None:
+        if self._findings_worker is not None:
+            self._findings_worker.cancel()
         self._refresh_findings_btn.setEnabled(False)
-        self._findings_status_lbl.setText("Checking (this reads disks, services, the System log)...")
+        self._findings_status_lbl.setText("Checking (disks, services, System/Application logs, boot posture)...")
 
         def _run(worker):
             from modules.system_health import findings
@@ -360,10 +486,11 @@ class SystemHealthModule(BaseModule):
         def _done(results):
             if not widget_is_valid(self._findings_list):
                 return
+            self._findings_worker = None
             self._refresh_findings_btn.setEnabled(True)
             self._findings_data = list(results)
 
-            errors = sum(1 for f in results if f.severity in ("error", "critical"))
+            errors = sum(1 for f in results if f.severity in ("error", "danger", "critical"))
             warnings = sum(1 for f in results if f.severity == "warning")
             infos = sum(1 for f in results if f.severity == "info")
 
@@ -372,6 +499,30 @@ class SystemHealthModule(BaseModule):
                 self._filter_errors_btn.setText(f"Errors ({errors})")
                 self._filter_warnings_btn.setText(f"Warnings ({warnings})")
                 self._filter_info_btn.setText(f"Info ({infos})")
+
+            try:
+                from modules.system_health import history as _hist
+                app_data = getattr(self.app, "app_data_dir", None)
+                snap_path = (f"{app_data}/system_health/findings_history.json" if app_data else None)
+                diff = _hist.diff_with_previous(results, path=snap_path)
+                _hist.save_findings_snapshot(results, path=snap_path)
+                score = diff["current_score"]
+                self._last_health_score = score
+                self._diff_info = diff
+                parts = [f"Health Score: {score}/100"]
+                prev = diff.get("previous_score")
+                if prev is not None and prev != score:
+                    delta = score - prev
+                    parts.append(f"({'+' if delta > 0 else ''}{delta} vs last scan)")
+                new_cnt = len(diff.get("new_ids") or ())
+                res_cnt = len(diff.get("resolved_ids") or ())
+                if new_cnt:
+                    parts.append(f"• {new_cnt} new")
+                if res_cnt:
+                    parts.append(f"• {res_cnt} resolved")
+                self._score_banner.setText("  ".join(parts))
+            except Exception:
+                logger.debug("Could not compute health score/diff", exc_info=True)
 
             summary_parts = []
             if errors:
@@ -386,15 +537,22 @@ class SystemHealthModule(BaseModule):
             self._apply_findings_filter()
 
         def _err(e: str):
+            self._findings_worker = None
             if widget_is_valid(self._findings_list):
                 self._refresh_findings_btn.setEnabled(True)
                 self._findings_status_lbl.setText(f"Error: {e}")
 
+        def _cancelled():
+            self._findings_worker = None
+            if widget_is_valid(self._refresh_findings_btn):
+                self._refresh_findings_btn.setEnabled(True)
+                self._findings_status_lbl.setText("Findings refresh cancelled")
+
         self._findings_worker = Worker(_run)
         self._findings_worker.signals.result.connect(_done)
         self._findings_worker.signals.error.connect(_err)
-        self._workers.append(self._findings_worker)
-        self.app.thread_pool.start(self._findings_worker)
+        self._findings_worker.signals.cancelled.connect(_cancelled)
+        self._start_worker(self._findings_worker)
 
     def _set_severity_filter(self, sev: str) -> None:
         self._severity_filter = sev
@@ -414,8 +572,9 @@ class SystemHealthModule(BaseModule):
         self._filtered_findings = []
         self._findings_list.clear()
 
+        new_ids = set(self._diff_info.get("new_ids") or ())
         for finding in self._findings_data:
-            if sev_filter == "error" and finding.severity not in ("error", "critical"):
+            if sev_filter == "error" and finding.severity not in ("error", "danger", "critical"):
                 continue
             if sev_filter == "warning" and finding.severity != "warning":
                 continue
@@ -423,12 +582,12 @@ class SystemHealthModule(BaseModule):
                 continue
 
             if query:
-                haystack = f"{finding.title} {finding.detail} {finding.evidence} {finding.jump}".lower()
+                haystack = f"{finding.title} {finding.detail} {finding.evidence} {finding.jump} {getattr(finding, 'fix_cmd', '')}".lower()
                 if query not in haystack:
                     continue
 
             self._filtered_findings.append(finding)
-            if finding.severity in ("error", "critical"):
+            if finding.severity in ("error", "danger", "critical"):
                 icon = "⛔"
                 color = semantic("error")
             elif finding.severity == "warning":
@@ -438,8 +597,9 @@ class SystemHealthModule(BaseModule):
                 icon = "ℹ️"
                 color = semantic("info")
 
+            new_tag = " [NEW]" if finding.id in new_ids else ""
             jump_suffix = f"   [→ {finding.jump}]" if finding.jump else ""
-            item = QListWidgetItem(f"{icon}  {finding.title}{jump_suffix}\n{finding.detail}")
+            item = QListWidgetItem(f"{icon}  {finding.title}{new_tag}{jump_suffix}\n{finding.detail}")
             item.setToolTip(finding.copy_text())
             item.setForeground(QColor(color))
             self._findings_list.addItem(item)
@@ -457,6 +617,7 @@ class SystemHealthModule(BaseModule):
     def _on_finding_selected(self, _row: int) -> None:
         finding = self._current_finding()
         self._copy_finding_btn.setEnabled(finding is not None)
+        self._copy_fix_btn.setEnabled(bool(finding and getattr(finding, "fix_cmd", "")))
         self._jump_btn.setEnabled(bool(finding and finding.jump))
         self._finding_detail.setPlainText(finding.copy_text() if finding else "")
 
@@ -465,18 +626,30 @@ class SystemHealthModule(BaseModule):
         finding = self._current_finding()
         if finding:
             QApplication.clipboard().setText(finding.copy_text())
-            self._findings_status_lbl.setText("Copied to the clipboard")
+            self._findings_status_lbl.setText("Copied finding to the clipboard")
+
+    def _copy_fix_cmd(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+        finding = self._current_finding()
+        cmd = getattr(finding, "fix_cmd", "") if finding else ""
+        if cmd:
+            QApplication.clipboard().setText(cmd)
+            self._findings_status_lbl.setText(f"Copied admin fix command: {cmd}")
 
     def _jump_to_finding(self) -> None:
         from core.events import NAV_REQUEST_MODULE, NavRequestData
         finding = self._current_finding()
-        if finding and finding.jump:
-            self.app.event_bus.publish(NAV_REQUEST_MODULE, NavRequestData(module_name=finding.jump))
+        if not finding or not finding.jump:
+            return
+        internal = {"Servicing": 1, "Latency & Timers": 2, "Storage & Boot Health": 3}
+        if finding.jump in internal and hasattr(self, "_tabs"):
+            self._tabs.setCurrentIndex(internal[finding.jump])
+            return
+        self.app.event_bus.publish(NAV_REQUEST_MODULE, NavRequestData(module_name=finding.jump))
 
     def _export_audit_report(self) -> None:
         if not self._findings_data:
-            from PyQt6.QtWidgets import QMessageBox
-            QMessageBox.information(self._widget, "Export Report", "Run Refresh Findings first before exporting.")
+            QMessageBox.information(self._tabs, "Export Report", "Run Refresh Findings first before exporting.")
             return
 
         from modules.system_health.report_generator import (
@@ -487,8 +660,8 @@ class SystemHealthModule(BaseModule):
         import os
 
         app_data = getattr(self.app, "app_data_dir", None)
-        html_text = render_health_report_html(self._findings_data)
-        md_text = render_health_report_markdown(self._findings_data)
+        html_text = render_health_report_html(self._findings_data, score=self._last_health_score)
+        md_text = render_health_report_markdown(self._findings_data, score=self._last_health_score)
 
         from PyQt6.QtWidgets import QApplication
         app = QApplication.instance()
@@ -509,79 +682,158 @@ class SystemHealthModule(BaseModule):
 
     def _build_servicing_tab(self) -> QWidget:
         from core.long_op_pool import get_long_op_pool
+        from modules.system_health import servicing
         tab = QWidget()
         lay = QVBoxLayout(tab)
+        lay.setSpacing(8)
 
-        self._servicing_out = QLabel("")
-        self._servicing_out.setToolTip("Output and result from the most recent servicing command. Read the text as well as the exit code: DISM can finish successfully while reporting repairable corruption.")
+        self._servicing_out = QLabel("Ready — select a servicing or repair operation below.")
+        self._servicing_out.setToolTip("Summary from the most recent servicing command. Read the full console below as well as the exit code.")
         self._servicing_out.setWordWrap(True)
         self._servicing_out.setObjectName("muted")
+
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(6)
 
         self._scan_health_btn = QPushButton("🔍  Check for Corruption (ScanHealth)")
         self._scan_health_btn.setToolTip(
             "Runs: dism /Online /Cleanup-Image /ScanHealth\n"
-            "Checks the component store for corruption. Read-only, "
-            "does not repair anything. Can take several minutes. Needs administrator rights; "
-            "starts without confirmation and may record the detected health state."
+            "Checks the component store for corruption. Read-only, does not repair anything."
         )
         self._scan_health_btn.clicked.connect(self._run_scan_health)
-        lay.addWidget(self._scan_health_btn)
+
+        self._analyze_store_btn = QPushButton("📊  Analyze WinSxS Store")
+        self._analyze_store_btn.setToolTip(
+            "Runs: dism /Online /Cleanup-Image /AnalyzeComponentStore\n"
+            "Reports actual WinSxS size, reclaimable size, and Microsoft's Cleanup Recommended verdict."
+        )
+        self._analyze_store_btn.clicked.connect(self._run_analyze_store)
+
+        self._guided_repair_btn = QPushButton("🚀  Guided Repair (Scan → Restore → SFC)")
+        self._guided_repair_btn.setToolTip(
+            "Sequential repair workflow: runs DISM ScanHealth, runs RestoreHealth only if repairable, "
+            "then runs SFC /scannow — serialized cleanly on TrustedInstaller."
+        )
+        self._guided_repair_btn.clicked.connect(self._run_guided_repair)
 
         self._component_cleanup_btn = QPushButton("🗑️  Component Cleanup")
         self._component_cleanup_btn.setToolTip(
             "Runs: dism /Online /Cleanup-Image /StartComponentCleanup\n"
-            "Removes superseded Windows components from WinSxS. "
-            "Can reclaim 2–10 GB. Takes several minutes. Asks first and needs administrator rights; "
-            "the amount varies and this app cannot restore removed component files."
+            "Removes superseded Windows components from WinSxS (reclaims 2–10 GB)."
         )
         self._component_cleanup_btn.clicked.connect(self._run_component_cleanup)
-        lay.addWidget(self._component_cleanup_btn)
 
         self._reset_base_btn = QPushButton("⚠️  Reset Base (permanent)")
         self._reset_base_btn.setEnabled(False)
         self._reset_base_btn.setToolTip(
-            "Run Check for Corruption first, with a clean result, before "
-            "Reset Base becomes available. Needs administrator rights, typed RESETBASE confirmation "
-            "and successful restore-point creation. Permanently removes uninstall options for "
-            "currently installed Windows updates; this app cannot undo it."
+            "Run Check for Corruption first, with a clean result, before Reset Base becomes available. "
+            "Requires typed RESETBASE confirmation, no pending.xml, and successful restore-point creation."
         )
         self._reset_base_btn.clicked.connect(self._on_reset_base_clicked)
-        lay.addWidget(self._reset_base_btn)
 
         self._sfc_btn = QPushButton("🩹  SFC Scan")
-        self._sfc_btn.setToolTip(
-            "Runs: sfc /scannow\n"
-            "Scans and repairs protected Windows system files. "
-            "Can take 10-15 minutes. Asks first and needs administrator rights; repaired files "
-            "are changed on disk and this app has no undo for the repair."
-        )
+        self._sfc_btn.setToolTip("Runs: sfc /scannow — scans and repairs protected Windows system files.")
         self._sfc_btn.clicked.connect(self._run_sfc_scan)
-        lay.addWidget(self._sfc_btn)
 
         self._restore_health_btn = QPushButton("🩹  DISM RestoreHealth")
-        self._restore_health_btn.setToolTip(
-            "Runs: dism /Online /Cleanup-Image /RestoreHealth\n"
-            "Repairs component-store corruption ScanHealth detects. "
-            "Can take 10-30 minutes and may download repair content. Asks first and needs "
-            "administrator rights; this app has no undo for component-store repairs."
-        )
+        self._restore_health_btn.setToolTip("Runs: dism /Online /Cleanup-Image /RestoreHealth — repairs component-store corruption.")
         self._restore_health_btn.clicked.connect(self._run_restore_health)
-        lay.addWidget(self._restore_health_btn)
 
-        self._chkdsk_btn = QPushButton("🩹  Schedule CHKDSK")
-        self._chkdsk_btn.setToolTip(
-            "Runs: chkdsk C: /f /r /x\n"
-            "Schedules a full disk check and repair for the next reboot. Asks first and needs "
-            "administrator rights; the restart-time scan can take hours and its repairs have no undo here."
-        )
+        drive = servicing.system_drive()
+        self._chkdsk_btn = QPushButton(f"🩹  Schedule CHKDSK ({drive})")
+        self._chkdsk_btn.setToolTip(f"Runs: chkdsk {drive} /f /r /x — schedules a full disk check on next reboot.")
         self._chkdsk_btn.clicked.connect(self._run_chkdsk_schedule)
-        lay.addWidget(self._chkdsk_btn)
 
-        lay.addWidget(self._servicing_out)
-        lay.addStretch()
+        self._wmi_verify_btn = QPushButton("🔧  Verify WMI Repository")
+        self._wmi_verify_btn.setToolTip("Runs: winmgmt /verifyrepository (offers /salvagerepository if inconsistent).")
+        self._wmi_verify_btn.clicked.connect(self._run_wmi_verify)
+
+        btn_grid.addWidget(self._scan_health_btn, 0, 0)
+        btn_grid.addWidget(self._analyze_store_btn, 0, 1)
+        btn_grid.addWidget(self._guided_repair_btn, 0, 2)
+        btn_grid.addWidget(self._restore_health_btn, 1, 0)
+        btn_grid.addWidget(self._sfc_btn, 1, 1)
+        btn_grid.addWidget(self._wmi_verify_btn, 1, 2)
+        btn_grid.addWidget(self._component_cleanup_btn, 2, 0)
+        btn_grid.addWidget(self._chkdsk_btn, 2, 1)
+        btn_grid.addWidget(self._reset_base_btn, 2, 2)
+        lay.addLayout(btn_grid)
+
+        status_row = QHBoxLayout()
+        status_row.addWidget(self._servicing_out, 1)
+        self._copy_servicing_btn = QPushButton("Copy console")
+        self._copy_servicing_btn.clicked.connect(self._copy_servicing_console)
+        status_row.addWidget(self._copy_servicing_btn)
+        lay.addLayout(status_row)
+
+        self._servicing_console = QPlainTextEdit()
+        self._servicing_console.setReadOnly(True)
+        self._servicing_console.setPlaceholderText("Full DISM / SFC / WMI / CHKDSK command output appears here.")
+        lay.addWidget(self._servicing_console, 1)
+
+        hist_hdr = QLabel("<b>Recent Servicing History:</b>")
+        lay.addWidget(hist_hdr)
+        self._servicing_hist_table = QTableWidget(0, 4)
+        self._servicing_hist_table.setHorizontalHeaderLabels(["Timestamp", "Action", "Exit Code", "Command"])
+        self._servicing_hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._servicing_hist_table.setAlternatingRowColors(True)
+        self._servicing_hist_table.verticalHeader().setVisible(False)
+        for c in range(4):
+            self._servicing_hist_table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        self._servicing_hist_table.setColumnWidth(0, 150)
+        self._servicing_hist_table.setColumnWidth(1, 150)
+        self._servicing_hist_table.setColumnWidth(2, 80)
+        self._servicing_hist_table.setColumnWidth(3, 380)
+        self._servicing_hist_table.setMaximumHeight(130)
+        lay.addWidget(self._servicing_hist_table)
 
         self._servicing_pool = get_long_op_pool()
+        self._refresh_servicing_history()
         return tab
+
+    def _set_servicing_busy(self, busy: bool) -> None:
+        self._servicing_busy = busy
+        for btn in (
+            self._scan_health_btn, self._analyze_store_btn, self._guided_repair_btn,
+            self._component_cleanup_btn, self._sfc_btn, self._restore_health_btn,
+            self._chkdsk_btn, self._wmi_verify_btn,
+        ):
+            if widget_is_valid(btn):
+                btn.setEnabled(not busy)
+        if widget_is_valid(self._reset_base_btn):
+            self._reset_base_btn.setEnabled((not busy) and self._last_scan_health_clean)
+
+    def _set_servicing_output(self, summary: str, full_text: str = "") -> None:
+        if widget_is_valid(self._servicing_out):
+            self._servicing_out.setText(summary)
+        if hasattr(self, "_servicing_console") and widget_is_valid(self._servicing_console):
+            self._servicing_console.setPlainText(full_text or summary)
+
+    def _copy_servicing_console(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+        if hasattr(self, "_servicing_console") and widget_is_valid(self._servicing_console):
+            QApplication.clipboard().setText(self._servicing_console.toPlainText())
+
+    def _refresh_servicing_history(self) -> None:
+        if not hasattr(self, "_servicing_hist_table") or not widget_is_valid(self._servicing_hist_table):
+            return
+        try:
+            from modules.system_health import history
+            rows = list(reversed(history.load_history(getattr(self.app, "app_data_dir", None)) or []))[:20]
+        except Exception:
+            rows = []
+        self._servicing_hist_table.setRowCount(len(rows))
+        for r, entry in enumerate(rows):
+            self._servicing_hist_table.setItem(r, 0, QTableWidgetItem(str(entry.get("timestamp", ""))))
+            self._servicing_hist_table.setItem(r, 1, QTableWidgetItem(str(entry.get("action", ""))))
+            rc = entry.get("returncode", "")
+            rc_item = QTableWidgetItem(str(rc))
+            if rc == 0:
+                rc_item.setForeground(QColor(semantic("success")))
+            elif rc != "":
+                rc_item.setForeground(QColor(semantic("warning")))
+            self._servicing_hist_table.setItem(r, 2, rc_item)
+            self._servicing_hist_table.setItem(r, 3, QTableWidgetItem(str(entry.get("command", ""))))
 
     def _confirm(self, title: str, text: str,
                  icon: QMessageBox.Icon = QMessageBox.Icon.Information) -> bool:
@@ -607,42 +859,202 @@ class SystemHealthModule(BaseModule):
         def _done(result):
             if not widget_is_valid(self._scan_health_btn):
                 return
-            self._scan_health_btn.setEnabled(True)
-            # DISM /ScanHealth exits 0 even when it found and recorded real
-            # corruption -- measured on this machine (2026-10-01):
-            # exit=0, stdout "The component store is repairable.\nThe
-            # operation completed successfully." That is the SAME wording
-            # family /CheckHealth already classifies text instead of
-            # trusting the exit code for (checkhealth.classify, see its
-            # own commit 14f5404 for the matching /CheckHealth measurement
-            # on this same real, damaged machine). Reuse that classifier
-            # rather than a second one for the same output family -- only
-            # "healthy" may enable ResetBase; "repairable" is exactly the
-            # damaged-store case this gate exists to block.
+            self._set_servicing_busy(False)
             from modules.dism_log import checkhealth
             verdict = checkhealth.classify(result.returncode, result.output)
             self._last_scan_health_clean = (verdict.verdict == "healthy")
             self._reset_base_btn.setEnabled(self._last_scan_health_clean)
-            self._servicing_out.setText(
-                f"ScanHealth: {verdict.verdict} (exit {result.returncode})\n"
-                f"{verdict.detail}\n{result.output[:500]}")
+            summary = f"ScanHealth: {verdict.verdict} (exit {result.returncode}) — {verdict.detail}"
+            self._set_servicing_output(summary, f"{summary}\n\n{result.output}")
             from modules.system_health import history
             history.append_run(self.app.app_data_dir, action="scan_health",
                                command=result.command, returncode=result.returncode)
+            self._refresh_servicing_history()
 
         def _err(e: str):
             if not widget_is_valid(self._scan_health_btn):
                 return
-            self._scan_health_btn.setEnabled(True)
             self._last_scan_health_clean = False
-            self._reset_base_btn.setEnabled(False)
-            self._servicing_out.setText(f"Error: {e}")
+            self._set_servicing_busy(False)
+            self._set_servicing_output(f"Error: {e}")
+
+        self._set_servicing_busy(True)
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
+
+    def _run_analyze_store(self) -> None:
+        if self._servicing_busy:
+            return
+        self._set_servicing_busy(True)
+        self._set_servicing_output("Analyzing WinSxS Component Store (DISM /AnalyzeComponentStore)...")
+
+        def _run(_worker):
+            import subprocess
+            from modules.system_health import servicing, winsxs_analyzer
+            cmd = servicing.analyze_component_store_cmd()
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", timeout=600,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            return proc.returncode, " ".join(cmd), winsxs_analyzer.parse_analyze_component_store(out)
+
+        def _done(res):
+            if not widget_is_valid(self._servicing_out):
+                return
+            self._set_servicing_busy(False)
+            rc, cmd_str, analysis = res
+            if analysis.error:
+                self._set_servicing_output(f"AnalyzeComponentStore failed (exit {rc}): {analysis.error}", analysis.raw_output)
+            else:
+                rec = "Yes" if analysis.cleanup_recommended is True else ("No" if analysis.cleanup_recommended is False else "Unknown")
+                summary = (f"WinSxS Actual: {analysis.actual_size or '?'} · Reclaimable: {analysis.reclaimable_size or '?'} "
+                           f"· Cleanup Recommended: {rec}")
+                self._set_servicing_output(summary, analysis.raw_output)
+            from modules.system_health import history
+            history.append_run(self.app.app_data_dir, action="analyze_component_store",
+                               command=cmd_str, returncode=rc)
+            self._refresh_servicing_history()
+
+        def _err(e: str):
+            self._set_servicing_busy(False)
+            self._set_servicing_output(f"Error: {e}")
 
         w = Worker(_run)
         w.signals.result.connect(_done)
         w.signals.error.connect(_err)
-        self._workers.append(w)
-        self._servicing_pool.start(w)
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
+
+    def _run_guided_repair(self) -> None:
+        if self._servicing_busy:
+            return
+        if not self._confirm(
+            "Guided Repair (Scan → Restore → SFC)",
+            "Runs a sequential Windows repair pipeline:\n\n"
+            "  1. DISM /ScanHealth\n"
+            "  2. DISM /RestoreHealth (only if corruption is detected)\n"
+            "  3. sfc /scannow\n\n"
+            "This can take 15–30 minutes. Continue?",
+        ):
+            return
+        self._set_servicing_busy(True)
+        self._set_servicing_output("Running Guided Repair (Step 1/3: DISM ScanHealth)...")
+
+        def _run(worker):
+            from modules.system_health import servicing
+            from modules.dism_log import checkhealth
+            logs = []
+            scan = servicing.run_scan_health()
+            verdict = checkhealth.classify(scan.returncode, scan.output)
+            logs.append(f"=== STEP 1: DISM ScanHealth ({verdict.verdict}, exit {scan.returncode}) ===\n{scan.output}")
+            if worker.is_cancelled:
+                return ("Cancelled after ScanHealth", "\n\n".join(logs), scan.returncode)
+            if verdict.verdict != "healthy":
+                rest = servicing.run_restore_health()
+                logs.append(f"=== STEP 2: DISM RestoreHealth (exit {rest.returncode}) ===\n{rest.output}")
+            else:
+                logs.append("=== STEP 2: DISM RestoreHealth skipped (component store already healthy) ===")
+            if worker.is_cancelled:
+                return ("Cancelled before SFC", "\n\n".join(logs), 0)
+            sfc = servicing.run_sfc_scan()
+            logs.append(f"=== STEP 3: SFC /scannow (exit {sfc.returncode}) ===\n{sfc.output}")
+            return (f"Guided Repair completed (ScanHealth: {verdict.verdict}, SFC exit {sfc.returncode})",
+                    "\n\n".join(logs), sfc.returncode)
+
+        def _done(res):
+            if not widget_is_valid(self._servicing_out):
+                return
+            self._set_servicing_busy(False)
+            summary, full, rc = res
+            self._set_servicing_output(summary, full)
+            from modules.system_health import history
+            history.append_run(self.app.app_data_dir, action="guided_repair",
+                               command="DISM ScanHealth -> RestoreHealth -> SFC", returncode=rc)
+            self._refresh_servicing_history()
+
+        def _err(e: str):
+            self._set_servicing_busy(False)
+            self._set_servicing_output(f"Guided Repair error: {e}")
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
+
+    def _run_wmi_verify(self) -> None:
+        if self._servicing_busy:
+            return
+        self._set_servicing_busy(True)
+        self._set_servicing_output("Verifying WMI repository (winmgmt /verifyrepository)...")
+
+        def _run(_worker):
+            import subprocess
+            from modules.system_health import servicing
+            cmd = servicing.wmi_verify_cmd()
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", timeout=60,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return proc.returncode, " ".join(cmd), ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+
+        def _done(res):
+            if not widget_is_valid(self._servicing_out):
+                return
+            self._set_servicing_busy(False)
+            rc, cmd_str, out = res
+            self._set_servicing_output(f"WMI Verify finished (exit {rc})", out)
+            from modules.system_health import history
+            history.append_run(self.app.app_data_dir, action="wmi_verify", command=cmd_str, returncode=rc)
+            self._refresh_servicing_history()
+            if "inconsistent" in out.lower() and self._confirm(
+                "Salvage WMI Repository",
+                "WMI repository reported inconsistent.\n\nRun `winmgmt /salvagerepository` to repair it safely?",
+                icon=QMessageBox.Icon.Warning,
+            ):
+                self._run_wmi_salvage()
+
+        def _err(e: str):
+            self._set_servicing_busy(False)
+            self._set_servicing_output(f"Error: {e}")
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(_err)
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
+
+    def _run_wmi_salvage(self) -> None:
+        self._set_servicing_busy(True)
+        self._set_servicing_output("Salvaging WMI repository (winmgmt /salvagerepository)...")
+
+        def _run(_worker):
+            import subprocess
+            from modules.system_health import servicing
+            cmd = servicing.wmi_salvage_cmd()
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return proc.returncode, " ".join(cmd), ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+
+        def _done(res):
+            self._set_servicing_busy(False)
+            rc, cmd_str, out = res
+            self._set_servicing_output(f"WMI Salvage finished (exit {rc})", out)
+            from modules.system_health import history
+            history.append_run(self.app.app_data_dir, action="wmi_salvage", command=cmd_str, returncode=rc)
+            self._refresh_servicing_history()
+
+        w = Worker(_run)
+        w.signals.result.connect(_done)
+        w.signals.error.connect(lambda e: (self._set_servicing_busy(False), self._set_servicing_output(f"Error: {e}")))
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
 
     def _run_component_cleanup(self) -> None:
         if not self._confirm(
@@ -808,14 +1220,22 @@ class SystemHealthModule(BaseModule):
     def _on_reset_base_clicked(self) -> None:
         if not self._last_scan_health_clean:
             return
+        from modules.system_health import servicing
+        if servicing.has_pending_servicing_xml():
+            QMessageBox.warning(
+                self._tabs, "Pending Servicing Transaction",
+                "Windows has a pending servicing transaction (WinSxS\\pending.xml). "
+                "Restart the PC to finish pending updates before running Reset Base.",
+            )
+            return
         dlg = _ResetBaseConfirmDialog(self._tabs)
         if not dlg.exec():
             return
         self._do_reset_base_confirmed()
 
     def _do_reset_base_confirmed(self) -> None:
-        self._reset_base_btn.setEnabled(False)
-        self._servicing_out.setText("Creating a restore point before Reset Base...")
+        self._set_servicing_busy(True)
+        self._set_servicing_output("Creating a restore point before Reset Base...")
 
         def _run(_worker):
             from core.system_restore import create_restore_point
@@ -828,34 +1248,49 @@ class SystemHealthModule(BaseModule):
         def _done(result):
             if not widget_is_valid(self._servicing_out):
                 return
-            self._reset_base_btn.setEnabled(False)  # stays gated -- needs a fresh ScanHealth to re-enable
             self._last_scan_health_clean = False
-            self._servicing_out.setText(
-                f"Reset Base finished (exit {result.returncode})\n{result.output[:500]}")
+            self._set_servicing_busy(False)
+            self._set_servicing_output(
+                f"Reset Base finished (exit {result.returncode})",
+                f"Reset Base finished (exit {result.returncode})\n\n{result.output}",
+            )
             from modules.system_health import history
             history.append_run(self.app.app_data_dir, action="reset_base",
                                command=result.command, returncode=result.returncode)
+            self._refresh_servicing_history()
 
         def _err(e: str):
             if not widget_is_valid(self._servicing_out):
                 return
-            self._servicing_out.setText(f"Reset Base did not run: {e}")
+            self._last_scan_health_clean = False
+            self._set_servicing_busy(False)
+            self._set_servicing_output(f"Reset Base did not run: {e}")
 
         w = Worker(_run)
         w.signals.result.connect(_done)
         w.signals.error.connect(_err)
-        self._workers.append(w)
-        self._servicing_pool.start(w)
+        w.signals.cancelled.connect(lambda: self._set_servicing_busy(False))
+        self._start_worker(w, pool=self._servicing_pool)
 
     # ── Lifecycle ────────────────────────────────────────────────────
 
     def _on_tab_changed(self, index: int) -> None:
-        if self._storage_boot_tab is not None and self._tabs.widget(index) is self._storage_boot_tab:
+        if index == 1:
+            self._refresh_servicing_history()
+        elif index == 2 and not self._latency_loaded:
+            self._refresh_latency_stats()
+        elif self._storage_boot_tab is not None and self._tabs.widget(index) is self._storage_boot_tab:
             if not self._storage_boot_tab.loaded:
                 self._storage_boot_tab.load()
 
     def on_activate(self) -> None:
         self._refresh_findings()
+
+    def on_deactivate(self) -> None:
+        if self._findings_worker is not None:
+            self._findings_worker.cancel()
+        if self._latency_worker is not None:
+            self._latency_worker.cancel()
 
     def on_stop(self) -> None:
         self.cancel_all_workers()

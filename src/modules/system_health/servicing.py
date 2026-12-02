@@ -3,7 +3,7 @@ UI, and the --unattended stage) both drive this the same way."""
 import os
 import subprocess
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 
 CREATE_NO_WINDOW = 0x08000000
@@ -113,3 +113,30 @@ def run_reset_base(timeout: int = 1800) -> DismResult:
                           timeout=timeout, creationflags=CREATE_NO_WINDOW)
     return DismResult(" ".join(cmd), proc.returncode,
                       (proc.stdout or "") + (proc.stderr or ""))
+
+
+def analyze_component_store_cmd() -> List[str]:
+    """Build the command for DISM /Online /Cleanup-Image /AnalyzeComponentStore."""
+    return ["dism", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore"]
+
+
+def wmi_verify_cmd() -> List[str]:
+    """Build the command to verify WMI repository consistency."""
+    return ["winmgmt", "/verifyrepository"]
+
+
+def wmi_salvage_cmd() -> List[str]:
+    """Build the command to salvage a corrupted WMI repository."""
+    return ["winmgmt", "/salvagerepository"]
+
+
+def enable_winre_cmd() -> List[str]:
+    """Build the command to enable Windows Recovery Environment (WinRE)."""
+    return ["reagentc", "/enable"]
+
+
+def has_pending_servicing_xml() -> bool:
+    """Return True if %SystemRoot%\\WinSxS\\pending.xml exists, indicating
+    an active or stalled Component-Based Servicing boot transaction."""
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return os.path.isfile(os.path.join(sys_root, "WinSxS", "pending.xml"))

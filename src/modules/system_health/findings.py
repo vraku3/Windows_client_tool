@@ -23,12 +23,15 @@ class Finding:
     id: str
     title: str
     detail: str
-    severity: str  # "info" | "warning" -- no "danger": nothing here deletes anything
+    severity: str  # "info" | "warning" | "error" | "danger" | "critical"
     evidence: str = ""   # the raw facts the finding rests on, shown and copied with it
     jump: str = ""       # name of the module/tab that can act on it ("" = none)
+    fix_cmd: str = ""    # optional remediation command for actionable findings
 
     def copy_text(self) -> str:
         parts = [f"[{self.severity}] {self.title}", self.detail]
+        if self.fix_cmd:
+            parts.append("Fix command: " + self.fix_cmd)
         if self.evidence:
             parts.append("Evidence:\n" + self.evidence)
         return "\n".join(p for p in parts if p)
@@ -555,8 +558,15 @@ def check_print_queue() -> List[Finding]:
         entries = os.listdir(spool_dir)
         spool_files = [f for f in entries if f.lower().endswith((".shd", ".spl"))]
     except OSError as exc:
-        logger.debug("spool\\PRINTERS unreadable: %s", exc)
-        return []
+        logger.warning("spool\\PRINTERS unreadable: %s", exc)
+        return [Finding(
+            id="print_queue_refused",
+            title="Could not inspect print spooler queue",
+            detail="Access to the print spooler folder was denied or failed. Run as Administrator to inspect stuck print jobs.",
+            severity="info",
+            evidence=str(exc),
+            jump="Quick Fix",
+        )]
 
     if not spool_files:
         return []
@@ -571,6 +581,7 @@ def check_print_queue() -> List[Finding]:
         severity="warning",
         evidence=", ".join(spool_files[:10]) + (f" (+{len(spool_files)-10} more)" if len(spool_files) > 10 else ""),
         jump="Quick Fix",
+        fix_cmd=r"net stop spooler & del /Q /F %SystemRoot%\System32\spool\PRINTERS\* & net start spooler",
     )]
 
 
@@ -849,12 +860,27 @@ def check_vss_writers() -> List[Finding]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        logger.debug("vssadmin list writers could not be run: %s", exc)
-        return []
+        logger.warning("vssadmin list writers could not be run: %s", exc)
+        return [Finding(
+            id="vss_writers_refused",
+            title="Could not query VSS writers",
+            detail="Failed to execute vssadmin to inspect Volume Shadow Copy writers.",
+            severity="info",
+            evidence=str(exc),
+            jump="Quick Fix",
+        )]
 
     if proc.returncode != 0:
-        logger.debug("vssadmin list writers refused (exit %d): %s", proc.returncode, proc.stderr.strip()[:100])
-        return []
+        reason = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:200]
+        logger.warning("vssadmin list writers refused (exit %d): %s", proc.returncode, reason)
+        return [Finding(
+            id="vss_writers_refused",
+            title="Could not query VSS writers",
+            detail="vssadmin could not list Volume Shadow Copy writers (typically requires Administrator privileges).",
+            severity="info",
+            evidence=reason,
+            jump="Quick Fix",
+        )]
 
     findings = []
     current_writer = None
@@ -933,6 +959,7 @@ def check_trim_status() -> Optional[Finding]:
             severity="warning",
             evidence=f"fsutil: DisableDeleteNotify=1 for {', '.join(disabled_fs)}",
             jump="Tweaks",
+            fix_cmd="fsutil behavior set DisableDeleteNotify 0",
         )
     return None
 
@@ -1040,6 +1067,7 @@ def check_winre_status(reagent_path: Optional[str] = None) -> Optional[Finding]:
             severity="warning",
             evidence=f"ReAgent.xml: InstallState={state} (Disabled), Location={loc}",
             jump="Quick Fix",
+            fix_cmd="reagentc /enable",
         )
     return None
 
@@ -1317,7 +1345,7 @@ def evaluate_measured_boot_json(data: Dict[str, Any], filepath: str = "") -> Lis
             title=f"TPM attestation health check failed: {health}",
             detail=(
                 f"Windows Measured Boot reports that the TPM cannot be attested ({detail_reasons}). "
-                "Cloud conditional access, Intune device compliance, and BitLocker attestation may fail."
+                "Windows Hello, BitLocker TPM protection, and local device security features may be affected."
             ),
             severity="warning",
             evidence=f"File: {filepath}\nHealthStatus: {health}\nFailed checks: {', '.join(failed_checks) or 'None'}",
@@ -1401,12 +1429,36 @@ def all_findings() -> List[Finding]:
     return findings
 
 
+_SEVERITY_ORDER = {
+    "error": 0,
+    "danger": 0,
+    "critical": 0,
+    "warning": 1,
+    "info": 2,
+}
+
+# Overlapping check IDs between health_checks.py and findings.py:
+# if the canonical finding from findings.py is already present, skip the duplicate.
+_OVERLAPPING_HEALTH_IDS = {
+    "crash:dumps_disabled": "crash_dumps_disabled",
+    "crash:hardware_whea": "hardware_errors",
+}
+
+
 def full_findings(is_cancelled=lambda: False) -> List[Finding]:
     """The quick set plus every live-machine check (slower: PowerShell, w32tm,
     the System log). Used by the System Health pane; the unattended stage keeps
     `all_findings()`."""
     from modules.system_health import health_checks
     findings = all_findings()
-    findings.extend(health_checks.run_all(is_cancelled=is_cancelled))
-    findings.sort(key=lambda f: 0 if f.severity == "warning" else 1)
+    existing_ids = {f.id for f in findings}
+    for f in health_checks.run_all(is_cancelled=is_cancelled):
+        canonical = _OVERLAPPING_HEALTH_IDS.get(f.id)
+        if canonical and canonical in existing_ids:
+            continue
+        if f.id in existing_ids:
+            continue
+        existing_ids.add(f.id)
+        findings.append(f)
+    findings.sort(key=lambda f: _SEVERITY_ORDER.get(f.severity, 3))
     return findings

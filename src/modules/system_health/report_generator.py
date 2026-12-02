@@ -121,13 +121,18 @@ def _esc(v) -> str:
     return html.escape(str(v) if v is not None else "")
 
 
-def render_health_report_html(findings: Sequence, metadata: Optional[dict] = None) -> str:
+def render_health_report_html(
+    findings: Sequence,
+    metadata: Optional[dict] = None,
+    score: Optional[int] = None,
+) -> str:
     meta = metadata or {}
     hostname = meta.get("hostname") or socket.gethostname()
     generated = meta.get("generated") or datetime.now().strftime("%A, %d %B %Y, %H:%M")
     os_name = meta.get("os_name", "Windows")
+    resolved_score = score if score is not None else meta.get("score")
 
-    errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical")]
+    errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical", "danger")]
     warnings = [f for f in findings if getattr(f, "severity", "") == "warning"]
     infos = [f for f in findings if getattr(f, "severity", "") == "info"]
 
@@ -170,6 +175,18 @@ def render_health_report_html(findings: Sequence, metadata: Optional[dict] = Non
             '</div>'
         )
 
+    score_meta_html = ""
+    score_card_html = ""
+    if resolved_score is not None:
+        score_cls = "ok" if resolved_score >= 80 else ("warn" if resolved_score >= 50 else "err")
+        score_meta_html = f" &nbsp;|&nbsp; Health Score: <b>{_esc(resolved_score)}/100</b>"
+        score_card_html = (
+            f'    <div class="stat-card">\n'
+            f'      <div class="val {score_cls}">{_esc(resolved_score)}/100</div>\n'
+            f'      <div class="lbl">Health Score</div>\n'
+            f'    </div>\n'
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -181,10 +198,10 @@ def render_health_report_html(findings: Sequence, metadata: Optional[dict] = Non
 </head>
 <body>
   <h1>System Health Audit Report</h1>
-  <div class="meta">Host: <b>{_esc(hostname)}</b> &nbsp;|&nbsp; Generated: <b>{_esc(generated)}</b> &nbsp;|&nbsp; Platform: <b>{_esc(os_name)}</b></div>
+  <div class="meta">Host: <b>{_esc(hostname)}</b> &nbsp;|&nbsp; Generated: <b>{_esc(generated)}</b> &nbsp;|&nbsp; Platform: <b>{_esc(os_name)}</b>{score_meta_html}</div>
 
   <div class="summary-bar">
-    <div class="stat-card">
+{score_card_html}    <div class="stat-card">
       <div class="val {'ok' if not errors and not warnings else 'err'}">{len(findings)}</div>
       <div class="lbl">Total Findings</div>
     </div>
@@ -210,12 +227,17 @@ def render_health_report_html(findings: Sequence, metadata: Optional[dict] = Non
 """
 
 
-def render_health_report_markdown(findings: Sequence, metadata: Optional[dict] = None) -> str:
+def render_health_report_markdown(
+    findings: Sequence,
+    metadata: Optional[dict] = None,
+    score: Optional[int] = None,
+) -> str:
     meta = metadata or {}
     hostname = meta.get("hostname") or socket.gethostname()
     generated = meta.get("generated") or datetime.now().strftime("%Y-%m-%d %H:%M")
+    resolved_score = score if score is not None else meta.get("score")
 
-    errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical")]
+    errors = [f for f in findings if getattr(f, "severity", "") in ("error", "critical", "danger")]
     warnings = [f for f in findings if getattr(f, "severity", "") == "warning"]
     infos = [f for f in findings if getattr(f, "severity", "") == "info"]
 
@@ -223,9 +245,13 @@ def render_health_report_markdown(findings: Sequence, metadata: Optional[dict] =
         f"# System Health Audit Report: {hostname}",
         f"*Generated: {generated}*",
         "",
+    ]
+    if resolved_score is not None:
+        lines.append(f"**Health Score:** {resolved_score}/100")
+    lines.extend([
         f"**Summary:** {len(findings)} finding(s) ({len(errors)} error(s), {len(warnings)} warning(s), {len(infos)} info(s))",
         "",
-    ]
+    ])
 
     if not findings:
         lines.append("✓ **All checks passed cleanly. No issues detected.**\n")

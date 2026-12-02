@@ -22,5 +22,9 @@ TABS = {'Findings': 'Read-only checks for pending servicing, orphaned tasks, upg
  'Servicing': 'Check the Windows component store or remove superseded components using DISM. '
               'Administrator rights and confirmations are required for cleanup; Reset Base additionally '
               'needs a clean scan, typed confirmation and a restore point, and has no undo.',
- 'Latency & Timers': 'Inspect kernel timer resolution, hardware clock source, interrupt DPC distribution and real-time scheduling latency.'}
+ 'Latency & Timers': 'Inspect kernel timer resolution, hardware clock source, interrupt DPC distribution and real-time scheduling latency.',
+ 'Storage & Boot Health': 'Inspect Fast Startup, UEFI Secure Boot, Windows Recovery (WinRE), pending restart '
+                          'markers, kernel memory pools, WinSxS packages, VSS writers, SSD TRIM, and volume '
+                          'dirty-bit status. Most checks are read-only; queuing CHKDSK, resetting VSS services, '
+                          'or rebooting into WinRE require confirmation and administrator rights.'}
 

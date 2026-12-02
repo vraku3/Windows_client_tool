@@ -16,15 +16,15 @@ logger = logging.getLogger(__name__)
 
 CBS_PACKAGES_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages"
 
-# CBS Package States
+# CBS Package States (hex values from Windows CBS CurrentState)
 STATE_ABSENT = 0
 STATE_UNINSTALL_PENDING = 5
-STATE_RESOLVING = 16
-STATE_RESOLVED = 32
-STATE_STAGED = 64
-STATE_INSTALLED = 112
-STATE_INSTALL_PENDING = 128
-STATE_SUPERSEDED = 64  # In Windows 10/11 CBS, 64 is often superseded/staged
+STATE_RESOLVING = 16       # 0x10
+STATE_RESOLVED = 32        # 0x20
+STATE_STAGED = 64          # 0x40
+STATE_SUPERSEDED = 80      # 0x50
+STATE_INSTALLED = 112      # 0x70
+STATE_INSTALL_PENDING = 128  # 0x80
 
 
 @dataclass
@@ -38,6 +38,93 @@ class WinSxSHealthSnapshot:
     reclaimable_desc: str = ""
     component_cleanup_recommended: bool = False
     details: str = ""
+    unreadable: bool = False
+    error: str = ""
+
+
+@dataclass
+class ComponentStoreAnalysis:
+    actual_size: str = ""
+    reclaimable_size: str = ""
+    cleanup_recommended: Optional[bool] = None
+    raw_output: str = ""
+    error: str = ""
+    reported_size: str = ""
+    reclaimable_packages: Optional[int] = None
+    last_cleanup_date: str = ""
+
+
+def parse_analyze_component_store(output: str) -> ComponentStoreAnalysis:
+    """Parse output of `DISM /Online /Cleanup-Image /AnalyzeComponentStore`."""
+    raw = output or ""
+    if not raw.strip():
+        return ComponentStoreAnalysis(
+            raw_output=raw,
+            error="Empty output from DISM AnalyzeComponentStore.",
+        )
+
+    actual_size = ""
+    reclaimable_size = ""
+    backups_size = ""
+    reported_size = ""
+    last_cleanup_date = ""
+    reclaimable_packages: Optional[int] = None
+    cleanup_recommended: Optional[bool] = None
+    error_lines: List[str] = []
+
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        low_line = stripped.lower()
+        if low_line.startswith("error:") or "elevated permissions are required" in low_line:
+            error_lines.append(stripped)
+            continue
+
+        if ":" not in stripped:
+            continue
+        k, v = stripped.split(":", 1)
+        k_low = k.strip().lower()
+        v_clean = v.strip()
+
+        if k_low == "actual size of component store":
+            actual_size = v_clean
+        elif k_low == "windows explorer reported size of component store":
+            reported_size = v_clean
+        elif k_low == "reclaimable size":
+            reclaimable_size = v_clean
+        elif k_low == "backups and disabled features":
+            backups_size = v_clean
+        elif k_low == "date of last cleanup":
+            last_cleanup_date = v_clean
+        elif k_low == "number of reclaimable packages":
+            m = re.search(r"\d+", v_clean)
+            if m:
+                reclaimable_packages = int(m.group(0))
+        elif k_low == "component store cleanup recommended":
+            val_low = v_clean.lower()
+            if val_low in ("yes", "true"):
+                cleanup_recommended = True
+            elif val_low in ("no", "false"):
+                cleanup_recommended = False
+
+    if not reclaimable_size and backups_size:
+        reclaimable_size = backups_size
+
+    error = " ".join(error_lines)
+    if not error and not actual_size and cleanup_recommended is None:
+        error = "Could not parse DISM AnalyzeComponentStore metrics from output."
+
+    return ComponentStoreAnalysis(
+        actual_size=actual_size,
+        reclaimable_size=reclaimable_size,
+        cleanup_recommended=cleanup_recommended,
+        raw_output=raw,
+        error=error,
+        reported_size=reported_size,
+        reclaimable_packages=reclaimable_packages,
+        last_cleanup_date=last_cleanup_date,
+    )
 
 
 def analyze_cbs_packages() -> WinSxSHealthSnapshot:
@@ -70,6 +157,13 @@ def analyze_cbs_packages() -> WinSxSHealthSnapshot:
                     logger.debug("Failed reading CBS package %d: %s", i, e)
     except Exception as exc:
         logger.debug("Could not read CBS Packages key: %s", exc)
+        reason = f"CBS registry hive unreadable: {exc}"
+        return WinSxSHealthSnapshot(
+            reclaimable_desc=reason,
+            details=reason,
+            unreadable=True,
+            error=str(exc),
+        )
 
     recommend_cleanup = superseded >= 15 or staged >= 30
 
@@ -104,6 +198,7 @@ def run_dism_analyze_component_store() -> Tuple[bool, str, Dict[str, str]]:
             cmd,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=120,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

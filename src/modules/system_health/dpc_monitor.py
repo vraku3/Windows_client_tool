@@ -12,6 +12,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+from core.system_paths import powershell_exe
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +38,7 @@ $p | ConvertTo-Json -Compress
     sample = DpcIsrSample()
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
             capture_output=True,
             text=True,
             timeout=5,

@@ -33,14 +33,23 @@ from core.semantic_colors import semantic
 from core.table_ui import center_header, set_role
 from core.widget_life import widget_is_valid
 from core.worker import Worker, retire
-from modules.system_health.kernel_memory import KernelMemorySnapshot, get_kernel_memory_snapshot
+from modules.system_health.kernel_memory import (
+    KernelMemorySnapshot,
+    get_kernel_memory_snapshot,
+    top_handle_consumers,
+)
 from modules.system_health.reboot_pending import PendingRebootStatus, get_pending_reboot_status
 from modules.system_health.storage_boot_engine import (
     BootHealthSnapshot,
     VolumeIntegrity,
     get_boot_storage_health,
+    query_system_partitions,
 )
-from modules.system_health.vss_inspector import get_vss_writers_status, restart_vss_services
+from modules.system_health.vss_inspector import (
+    get_vss_writers_status,
+    query_shadow_storage,
+    restart_vss_services,
+)
 from modules.system_health.winsxs_analyzer import WinSxSHealthSnapshot, analyze_cbs_packages
 
 logger = logging.getLogger(__name__)
@@ -122,10 +131,15 @@ class StorageBootTab(QWidget):
         self._secure_boot_lbl = QLabel("Reading...", boot_frame)
         boot_lay.addWidget(self._secure_boot_lbl, 2, 3)
 
-        # WinRE Action Button
+        # WinRE Action Buttons
         winre_btn = QPushButton("Reboot into Recovery Environment (WinRE)...", boot_frame)
         winre_btn.clicked.connect(self._reboot_winre)
         boot_lay.addWidget(winre_btn, 3, 0, 1, 2)
+
+        self._enable_winre_btn = QPushButton("Enable WinRE (reagentc /enable)")
+        self._enable_winre_btn.setVisible(False)
+        self._enable_winre_btn.clicked.connect(self._enable_winre)
+        boot_lay.addWidget(self._enable_winre_btn, 3, 2, 1, 2)
 
         # Pending Reboot Status
         boot_lay.addWidget(QLabel("Pending Restart Matrix:", boot_frame), 4, 0)
@@ -137,6 +151,12 @@ class StorageBootTab(QWidget):
         boot_lay.addWidget(QLabel("Kernel Memory (Pools & Commit):", boot_frame), 5, 0)
         self._kernel_mem_lbl = QLabel("Reading...", boot_frame)
         boot_lay.addWidget(self._kernel_mem_lbl, 5, 1, 1, 3)
+
+        # EFI & Recovery Partitions
+        boot_lay.addWidget(QLabel("EFI & Recovery Partitions:", boot_frame), 6, 0)
+        self._sys_parts_lbl = QLabel("Reading...", boot_frame)
+        self._sys_parts_lbl.setWordWrap(True)
+        boot_lay.addWidget(self._sys_parts_lbl, 6, 1, 1, 3)
 
         root.addWidget(boot_frame)
 
@@ -154,6 +174,9 @@ class StorageBootTab(QWidget):
 
         self._vss_lbl = QLabel("VSS Writers: Reading...", sxs_frame)
         sxs_lay.addWidget(self._vss_lbl, 1)
+
+        self._shadow_lbl = QLabel("Shadow Storage: Reading...", sxs_frame)
+        sxs_lay.addWidget(self._shadow_lbl, 1)
 
         vss_fix_btn = QPushButton("Reset Stalled VSS Writers", sxs_frame)
         vss_fix_btn.setToolTip("Restarts VSS, swprv, and CryptSvc to recover from failed writer locks")
@@ -204,6 +227,25 @@ class StorageBootTab(QWidget):
         self._table.setAlternatingRowColors(True)
         storage_lay.addWidget(self._table, 1)
 
+        # Top Kernel Handle Consumers (for leak triage)
+        handles_title = QLabel("Top Kernel Handle Consumers (Leak Triage)", storage_frame)
+        handles_title.setFont(font)
+        storage_lay.addWidget(handles_title)
+
+        self._handles_table = QTableWidget(0, 4, storage_frame)
+        self._handles_table.setHorizontalHeaderLabels(["Process", "PID", "Open Handles", "Working Set (MB)"])
+        self._handles_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._handles_table.setAlternatingRowColors(True)
+        self._handles_table.verticalHeader().setVisible(False)
+        for i in range(4):
+            self._handles_table.horizontalHeader().setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
+        self._handles_table.setColumnWidth(0, 220)
+        self._handles_table.setColumnWidth(1, 90)
+        self._handles_table.setColumnWidth(2, 130)
+        self._handles_table.setColumnWidth(3, 140)
+        self._handles_table.setMaximumHeight(150)
+        storage_lay.addWidget(self._handles_table)
+
         root.addWidget(storage_frame, 1)
 
     def load(self) -> None:
@@ -221,6 +263,9 @@ class StorageBootTab(QWidget):
             mem_snap = get_kernel_memory_snapshot()
             sxs_snap = analyze_cbs_packages()
             vss_writers, vss_err = get_vss_writers_status()
+            shadow_entries, shadow_err = query_shadow_storage()
+            handle_top = top_handle_consumers(limit=8)
+            sys_parts = query_system_partitions()
             return {
                 "boot": boot_snap,
                 "reboot": reboot_snap,
@@ -228,11 +273,17 @@ class StorageBootTab(QWidget):
                 "sxs": sxs_snap,
                 "vss_writers": vss_writers,
                 "vss_err": vss_err,
+                "shadow_entries": shadow_entries,
+                "shadow_err": shadow_err,
+                "handle_top": handle_top,
+                "sys_parts": sys_parts,
             }
 
         w = Worker(work)
         w.signals.result.connect(self._on_loaded)
         w.signals.error.connect(self._on_load_error)
+        w.signals.cancelled.connect(lambda: self._progress.hide() if widget_is_valid(self._progress) else None)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
 
@@ -250,6 +301,10 @@ class StorageBootTab(QWidget):
             sxs_snap: Optional[WinSxSHealthSnapshot] = None
             vss_writers = []
             vss_err = ""
+            shadow_entries = []
+            shadow_err = ""
+            handle_top = []
+            sys_parts = []
         else:
             snapshot: BootHealthSnapshot = data.get("boot")
             reboot_snap: Optional[PendingRebootStatus] = data.get("reboot")
@@ -257,6 +312,10 @@ class StorageBootTab(QWidget):
             sxs_snap: Optional[WinSxSHealthSnapshot] = data.get("sxs")
             vss_writers = data.get("vss_writers", [])
             vss_err = data.get("vss_err", "")
+            shadow_entries = data.get("shadow_entries", [])
+            shadow_err = data.get("shadow_err", "")
+            handle_top = data.get("handle_top", [])
+            sys_parts = data.get("sys_parts", [])
 
         if not snapshot:
             return
@@ -299,8 +358,10 @@ class StorageBootTab(QWidget):
         self._winre_lbl.setText(winre_str)
         if snapshot.winre_enabled:
             set_role(self._winre_lbl, "statusSuccess")
+            self._enable_winre_btn.setVisible(False)
         else:
             set_role(self._winre_lbl, "statusWarning")
+            self._enable_winre_btn.setVisible(True)
 
         sb_str = "Enabled" if snapshot.secure_boot_enabled else "Disabled / Legacy"
         self._secure_boot_lbl.setText(sb_str)
@@ -332,13 +393,33 @@ class StorageBootTab(QWidget):
             else:
                 set_role(self._kernel_mem_lbl, "statusSuccess")
 
+        # System Partitions (EFI & Recovery)
+        if sys_parts:
+            p_strs = []
+            for sp in sys_parts:
+                sz_mb = sp.size_bytes / (1024 * 1024) if sp.size_bytes else 0
+                fr_mb = sp.free_bytes / (1024 * 1024) if sp.free_bytes is not None else None
+                part_s = f"{sp.role}: {sz_mb:.0f} MB"
+                if fr_mb is not None:
+                    part_s += f" ({fr_mb:.0f} MB free)"
+                p_strs.append(part_s)
+            self._sys_parts_lbl.setText("  ·  ".join(p_strs))
+            set_role(self._sys_parts_lbl, "statusSuccess")
+        else:
+            self._sys_parts_lbl.setText("Not reported (requires WMI/Storage access)")
+            set_role(self._sys_parts_lbl, "statusInfo")
+
         # WinSxS Status
         if sxs_snap:
-            self._sxs_lbl.setText(f"WinSxS: {sxs_snap.installed_count} Installed, {sxs_snap.superseded_count} Superseded, {sxs_snap.staged_count} Staged")
-            if sxs_snap.component_cleanup_recommended:
-                set_role(self._sxs_lbl, "statusWarning")
+            if getattr(sxs_snap, "unreadable", False):
+                self._sxs_lbl.setText(f"WinSxS: Unreadable ({sxs_snap.error or 'Access denied'})")
+                set_role(self._sxs_lbl, "statusInfo")
             else:
-                set_role(self._sxs_lbl, "statusSuccess")
+                self._sxs_lbl.setText(f"WinSxS: {sxs_snap.installed_count} Installed, {sxs_snap.superseded_count} Superseded, {sxs_snap.staged_count} Staged")
+                if sxs_snap.component_cleanup_recommended:
+                    set_role(self._sxs_lbl, "statusWarning")
+                else:
+                    set_role(self._sxs_lbl, "statusSuccess")
 
         # VSS Writers Status
         if vss_writers:
@@ -350,26 +431,36 @@ class StorageBootTab(QWidget):
                 self._vss_lbl.setText(f"VSS Writers: {len(vss_writers)} Stable")
                 set_role(self._vss_lbl, "statusSuccess")
         elif vss_err:
-            self._vss_lbl.setText(f"VSS: {vss_err[:40]}...")
+            self._vss_lbl.setText("VSS Writers: Admin required")
+            self._vss_lbl.setToolTip(vss_err)
             set_role(self._vss_lbl, "statusInfo")
         else:
             self._vss_lbl.setText("VSS: None reported")
 
+        # VSS Shadow Storage
+        if shadow_entries:
+            s_parts = [f"{se.volume} {se.used}/{se.maximum}" for se in shadow_entries[:2]]
+            self._shadow_lbl.setText("Shadow Storage: " + ", ".join(s_parts))
+            max_pct = max((se.percent_used or 0.0) for se in shadow_entries)
+            set_role(self._shadow_lbl, "statusWarning" if max_pct >= 85.0 else "statusSuccess")
+        elif shadow_err:
+            self._shadow_lbl.setText("Shadow Storage: Admin required")
+            self._shadow_lbl.setToolTip(shadow_err)
+            set_role(self._shadow_lbl, "statusInfo")
+        else:
+            self._shadow_lbl.setText("Shadow Storage: None allocated")
+            set_role(self._shadow_lbl, "statusInfo")
+
         # Storage TRIM
-        trim_parts = []
-        if snapshot.trim_ntfs_enabled:
-            trim_parts.append("NTFS: Active")
-        else:
-            trim_parts.append("NTFS: Disabled")
-        if snapshot.trim_refs_enabled:
-            trim_parts.append("ReFS: Active")
-        else:
-            trim_parts.append("ReFS: Disabled")
-        self._trim_lbl.setText(f"SSD TRIM: {', '.join(trim_parts)}")
-        if snapshot.trim_ntfs_enabled and snapshot.trim_refs_enabled:
+        def _trim_word(val):
+            return "Active" if val is True else ("Disabled" if val is False else "Unknown")
+        self._trim_lbl.setText(f"SSD TRIM: NTFS: {_trim_word(snapshot.trim_ntfs_enabled)}, ReFS: {_trim_word(snapshot.trim_refs_enabled)}")
+        if snapshot.trim_ntfs_enabled is False or snapshot.trim_refs_enabled is False:
+            set_role(self._trim_lbl, "statusWarning")
+        elif snapshot.trim_ntfs_enabled is True:
             set_role(self._trim_lbl, "statusSuccess")
         else:
-            set_role(self._trim_lbl, "statusWarning")
+            set_role(self._trim_lbl, "statusInfo")
 
         # Volumes Table
         volumes = snapshot.volumes or []
@@ -384,10 +475,12 @@ class StorageBootTab(QWidget):
             item_space = QTableWidgetItem(space_str)
 
             item_status = QTableWidgetItem(vol.status_text)
-            if vol.is_dirty:
+            if vol.is_dirty is True:
                 item_status.setForeground(QColor(semantic("error")))
-            else:
+            elif vol.is_dirty is False:
                 item_status.setForeground(QColor(semantic("success")))
+            else:
+                item_status.setForeground(QColor(semantic("info")))
 
             chk_str = "Yes (Queued)" if vol.chkdsk_queued else "No"
             item_chk = QTableWidgetItem(chk_str)
@@ -399,6 +492,17 @@ class StorageBootTab(QWidget):
             self._table.setItem(row, 2, item_space)
             self._table.setItem(row, 3, item_status)
             self._table.setItem(row, 4, item_chk)
+
+        # Top Handle Consumers Table
+        self._handles_table.setRowCount(len(handle_top))
+        for r, hc in enumerate(handle_top):
+            self._handles_table.setItem(r, 0, QTableWidgetItem(hc.name))
+            self._handles_table.setItem(r, 1, QTableWidgetItem(str(hc.pid)))
+            h_item = QTableWidgetItem(f"{hc.handles:,}")
+            if hc.handles >= 10000:
+                h_item.setForeground(QColor(semantic("warning")))
+            self._handles_table.setItem(r, 2, h_item)
+            self._handles_table.setItem(r, 3, QTableWidgetItem(f"{hc.working_set_mb:.1f}"))
 
     def _on_load_error(self, err: str) -> None:
         if not widget_is_valid(self):
@@ -422,9 +526,48 @@ class StorageBootTab(QWidget):
             except Exception as e:
                 QMessageBox.critical(self, "Reboot Failed", f"Could not trigger WinRE reboot: {e}")
 
+    def _enable_winre(self) -> None:
+        reply = QMessageBox.question(
+            self, "Enable WinRE",
+            "Run `reagentc /enable` to re-enable the Windows Recovery Environment?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._progress.show()
+
+        def work(_worker):
+            from modules.system_health import servicing
+            proc = subprocess.run(
+                servicing.enable_winre_cmd(), capture_output=True, text=True,
+                errors="replace", timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return proc.returncode, ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+
+        def done(res):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            rc, out = res
+            if rc == 0:
+                QMessageBox.information(self, "WinRE Enabled", out or "WinRE enabled successfully.")
+                self.load()
+            else:
+                QMessageBox.warning(self, "Enable WinRE Failed", out or f"reagentc exited with code {rc}")
+
+        w = Worker(work)
+        w.signals.result.connect(done)
+        w.signals.error.connect(lambda err: (self._progress.hide(), QMessageBox.critical(self, "Error", str(err))) if widget_is_valid(self) else None)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
+
     def _queue_chkdsk(self) -> None:
+        from modules.system_health import servicing
         row = self._table.currentRow()
-        drive = "C:"
+        drive = servicing.system_drive()
         if row >= 0 and self._snapshot and self._snapshot.volumes and row < len(self._snapshot.volumes):
             drive = self._snapshot.volumes[row].drive_letter
 
@@ -435,23 +578,35 @@ class StorageBootTab(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if reply == QMessageBox.StandardButton.Yes:
-            try:
-                # Requires admin privilege
-                res = subprocess.run(
-                    ["fsutil.exe", "dirty", "set", drive],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                if res.returncode == 0:
-                    QMessageBox.information(self, "Chkdsk Queued", f"Drive {drive} has been flagged for file system check on next restart.")
-                    self.load()
-                else:
-                    QMessageBox.warning(self, "Operation Refused", f"Could not set dirty bit on {drive}:\n{res.stderr or res.stdout}")
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to execute command: {e}")
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._progress.show()
+
+        def work(_worker):
+            res = subprocess.run(
+                ["fsutil.exe", "dirty", "set", drive],
+                capture_output=True, text=True, errors="replace", timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return res.returncode, ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+
+        def done(res):
+            if not widget_is_valid(self):
+                return
+            self._progress.hide()
+            rc, out = res
+            if rc == 0:
+                QMessageBox.information(self, "Chkdsk Queued", f"Drive {drive} has been flagged for file system check on next restart.")
+                self.load()
+            else:
+                QMessageBox.warning(self, "Operation Refused", f"Could not set dirty bit on {drive}:\n{out}")
+
+        w = Worker(work)
+        w.signals.result.connect(done)
+        w.signals.error.connect(lambda err: (self._progress.hide(), QMessageBox.critical(self, "Error", str(err))) if widget_is_valid(self) else None)
+        w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        self._workers.append(w)
+        QThreadPool.globalInstance().start(w)
 
     def _fix_vss_writers(self) -> None:
         reply = QMessageBox.question(
@@ -469,7 +624,9 @@ class StorageBootTab(QWidget):
 
             w = Worker(work)
             w.signals.result.connect(lambda res: self._on_vss_fixed(res) if widget_is_valid(self) else None)
-            w.signals.error.connect(lambda err: QMessageBox.critical(self, "Error", f"Failed to restart VSS: {err}"))
+            w.signals.error.connect(lambda err: (self._progress.hide(), QMessageBox.critical(self, "Error", f"Failed to restart VSS: {err}")) if widget_is_valid(self) else None)
+            w.signals.cancelled.connect(lambda: self._progress.hide() if widget_is_valid(self._progress) else None)
+            w.signals.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
             self._workers.append(w)
             QThreadPool.globalInstance().start(w)
 

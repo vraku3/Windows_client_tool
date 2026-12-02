@@ -9,7 +9,7 @@ import ctypes
 import logging
 from ctypes import wintypes
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -114,3 +114,49 @@ def get_kernel_memory_snapshot() -> Optional[KernelMemorySnapshot]:
     except Exception as exc:
         logger.error("Error reading kernel memory: %s", exc)
         return None
+
+
+@dataclass
+class HandleConsumer:
+    pid: int
+    name: str
+    handles: int
+    working_set_mb: float = 0.0
+
+
+def top_handle_consumers(limit: int = 10) -> List[HandleConsumer]:
+    """Return the top processes by open handle count using psutil."""
+    if limit <= 0:
+        return []
+
+    consumers: List[HandleConsumer] = []
+    try:
+        import psutil
+
+        for proc in psutil.process_iter(["pid", "name", "num_handles", "memory_info"]):
+            try:
+                info = proc.info
+                handles = info.get("num_handles")
+                if handles is None:
+                    continue
+                mem = info.get("memory_info")
+                rss = getattr(mem, "rss", None) if mem is not None else None
+                ws_mb = round(rss / (1024.0 * 1024.0), 1) if rss is not None else 0.0
+                consumers.append(
+                    HandleConsumer(
+                        pid=int(info.get("pid") or 0),
+                        name=str(info.get("name") or "Unknown"),
+                        handles=int(handles),
+                        working_set_mb=ws_mb,
+                    )
+                )
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                continue
+            except Exception as exc:
+                logger.debug("Skipping process in top_handle_consumers: %s", exc)
+    except Exception as exc:
+        logger.debug("Failed to enumerate handle consumers: %s", exc)
+        return []
+
+    consumers.sort(key=lambda c: c.handles, reverse=True)
+    return consumers[:limit]

@@ -148,7 +148,8 @@ def evaluate_time_sync(rc: Optional[int], text: str, now: Optional[datetime] = N
             id="time_sync", title="The Windows Time service is not answering",
             detail="Clock drift breaks Kerberos, TLS and log correlation. Start the Windows Time "
                    "service (W32Time), then run w32tm /resync.",
-            severity="warning", evidence=text[:300], jump="Quick Fix")]
+            severity="warning", evidence=text[:300], jump="Quick Fix",
+            fix_cmd="w32tm /resync /force")]
     fields = parse_w32tm_status(text)
     source = fields.get("Source", "")
     last = fields.get("Last Successful Sync Time", "")
@@ -170,7 +171,7 @@ def evaluate_time_sync(rc: Optional[int], text: str, now: Optional[datetime] = N
         detail="Clock drift breaks Kerberos, TLS and log correlation. Check the W32Time service "
                "and the configured peers (w32tm /query /peers), then w32tm /resync.",
         severity="warning", evidence="\n".join(problems + ["", *text.splitlines()[:8]]),
-        jump="Quick Fix")]
+        jump="Quick Fix", fix_cmd="w32tm /resync /force")]
 
 
 def _parse_when(text: str) -> Optional[datetime]:
@@ -332,7 +333,8 @@ def check_wmi_repository() -> List[Finding]:
             id="wmi_repository", title="The WMI repository is inconsistent",
             detail="Inventory, Task Manager details, many management tools and some installers depend on "
                    "WMI. From an elevated prompt: winmgmt /salvagerepository (then /resetrepository if that fails).",
-            severity="warning", evidence=out[:300], jump="Quick Fix")]
+            severity="warning", evidence=out[:300], jump="Quick Fix",
+            fix_cmd="winmgmt /salvagerepository")]
     if "is consistent" in out.lower():
         return []
     return [_unknown("wmi_repository", "the WMI repository", out or "no output")]
@@ -850,6 +852,7 @@ def evaluate_driver_load_failures(rows: List[Dict[str, Any]]) -> List[Finding]:
         if wudfrd_start is not None and "wudfrd" in clean_driver.lower():
             evidence_lines.append(f"WudfRd service Start={wudfrd_start}")
 
+        fix_cmd = "sc config WudfRd start= auto & sc start WudfRd" if "wudfrd" in clean_driver.lower() else ""
         out.append(Finding(
             id=f"driver_load_failed_{safe_drv}_{safe_dev}",
             title=title,
@@ -857,6 +860,7 @@ def evaluate_driver_load_failures(rows: List[Dict[str, Any]]) -> List[Finding]:
             severity="warning",
             evidence="\n".join(evidence_lines),
             jump="Driver Manager",
+            fix_cmd=fix_cmd,
         ))
 
     return out
@@ -896,8 +900,8 @@ def evaluate_tpm_attestation_events(rows: List[Dict[str, Any]]) -> List[Finding]
         title=f"TPM pre-attestation check failed ({count} time(s))",
         detail=(
             "Microsoft-Windows-TPM-WMI recorded event 1040 indicating that pre-attestation health "
-            "checks failed on this device. Device health attestation (Intune, conditional access) "
-            "or BitLocker attestation may fail."
+            "checks failed on this device. BitLocker TPM protection, Windows Hello, or hardware-backed "
+            "platform security features may be affected."
         ),
         severity="warning",
         evidence="\n".join(evidence_lines),
@@ -1492,7 +1496,10 @@ def check_antivirus_health() -> List[Finding]:
     import ctypes
     from modules.event_viewer import event_query
 
-    products = []
+    products: List[dict] = []
+    query_ok = False
+    query_err = ""
+
     hr = -1
     try:
         hr = ctypes.windll.ole32.CoInitialize(None)
@@ -1510,11 +1517,40 @@ def check_antivirus_health() -> List[Finding]:
                     })
                 except (ValueError, TypeError, AttributeError) as exc:
                     logger.debug("Failed parsing AntiVirusProduct %s: %s", getattr(p, "displayName", "unknown"), exc)
+            query_ok = True
         finally:
             if hr >= 0:
                 ctypes.windll.ole32.CoUninitialize()
+    except (ImportError, OSError) as exc:
+        query_err = str(exc)
+        logger.debug("win32com unavailable for SecurityCenter2 (%s); falling back to Get-CimInstance", exc)
     except Exception as exc:
-        logger.debug("Could not query root\\SecurityCenter2 AntiVirusProduct: %s", exc)
+        query_err = str(exc)
+        logger.debug("Could not query root\\SecurityCenter2 via COM (%s); falling back to Get-CimInstance", exc)
+
+    if not query_ok:
+        rows, why = _ps_json(
+            "Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct "
+            "| Select-Object displayName, productState | ConvertTo-Json -Compress",
+            30,
+        )
+        if rows is not None:
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                try:
+                    st = int(r.get("productState", 0))
+                    products.append({
+                        "name": str(r.get("displayName") or "Antivirus"),
+                        "state": st,
+                        "scanner_on": ((st >> 8) & 0xFF) in (0x10, 0x11),
+                        "defs_updated": (st & 0xF0) == 0,
+                    })
+                except (ValueError, TypeError) as exc:
+                    logger.debug("Failed parsing CIM AntiVirusProduct %r: %s", r, exc)
+            query_ok = True
+        else:
+            query_err = why or query_err or "SecurityCenter2 query failed"
 
     threats = []
     try:
@@ -1535,7 +1571,387 @@ def check_antivirus_health() -> List[Finding]:
     except Exception as exc:
         logger.debug("Could not query Defender threat events: %s", exc)
 
+    if not query_ok:
+        out = [_unknown("antivirus", "antivirus real-time protection", query_err, jump="Security Dashboard")]
+        if threats:
+            out.extend(
+                f for f in evaluate_antivirus_health(
+                    [{"name": "Unknown", "state": 0, "scanner_on": True, "defs_updated": True}],
+                    threats,
+                )
+            )
+        return out
+
     return evaluate_antivirus_health(products, threats)
+
+
+# ---- Driver Verifier -------------------------------------------------------------
+
+def evaluate_driver_verifier(level: Optional[int], drivers: Optional[str]) -> List[Finding]:
+    """Flag active Windows Driver Verifier (VerifyDriverLevel != 0 or VerifyDrivers non-empty)."""
+    drv_text = str(drivers).strip() if drivers is not None else ""
+    level_active = isinstance(level, int) and level != 0
+    if not level_active and not drv_text:
+        return []
+    evidence_parts = []
+    if level is not None:
+        evidence_parts.append(f"VerifyDriverLevel=0x{level:X} ({level})")
+    if drv_text:
+        evidence_parts.append(f"VerifyDrivers={drv_text}")
+    return [Finding(
+        id="driver_verifier:active",
+        title="Windows Driver Verifier is active",
+        detail=(
+            "Driver Verifier is enabled in kernel Memory Management. Leaving it active during normal "
+            "operation adds heavy overhead, stuttering, and intentional BSODs when minor driver violations "
+            "occur. Disable it with 'verifier /reset' and restart Windows."
+        ),
+        severity="warning",
+        evidence="\n".join(evidence_parts),
+        jump="Driver Manager",
+        fix_cmd="verifier /reset",
+    )]
+
+
+def check_driver_verifier() -> List[Finding]:
+    """Check HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management for Driver Verifier."""
+    import winreg
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            try:
+                level, _ = winreg.QueryValueEx(key, "VerifyDriverLevel")
+            except FileNotFoundError:
+                level = None
+            try:
+                drivers, _ = winreg.QueryValueEx(key, "VerifyDrivers")
+            except FileNotFoundError:
+                drivers = None
+    except OSError as exc:
+        logger.warning("Could not read Driver Verifier registry values: %s", exc)
+        return [_unknown("driver_verifier", "Driver Verifier status", str(exc), jump="Driver Manager")]
+    return evaluate_driver_verifier(level, drivers)
+
+
+# ---- Boot security posture (BCD) -------------------------------------------------
+
+_BCD_WEAK_RE = re.compile(r"^\s*(testsigning|nointegritychecks|debug)\s+yes\b", re.IGNORECASE)
+_BCD_FLAG_LABELS = {
+    "testsigning": "Test Signing (testsigning=Yes)",
+    "nointegritychecks": "Driver Signature Checks Disabled (nointegritychecks=Yes)",
+    "debug": "Kernel Debugging Enabled (debug=Yes)",
+}
+
+
+def evaluate_boot_security_posture(rc: Optional[int], output: str) -> List[Finding]:
+    """Evaluate `bcdedit /enum {current}` output for weakened boot security flags."""
+    if rc is None:
+        return [_unknown("boot_security_posture", "boot security configuration (BCD)", output[:200], jump="Security Dashboard")]
+    if rc != 0:
+        lowered = (output or "").lower()
+        if "access is denied" in lowered or "could not be opened" in lowered or "privileges" in lowered:
+            logger.warning("bcdedit refused (unelevated): %s", (output or "")[:120])
+            return [Finding(
+                id="boot_security_posture:refused",
+                title="Could not inspect boot security configuration (BCD)",
+                detail="bcdedit could not open the Boot Configuration Data store (requires Administrator privileges).",
+                severity="info",
+                evidence=(output or f"bcdedit exited {rc}")[:200],
+                jump="Security Dashboard",
+            )]
+        return [_unknown("boot_security_posture", "boot security configuration (BCD)",
+                         (output or f"bcdedit exited {rc}")[:200], jump="Security Dashboard")]
+
+    flagged: List[str] = []
+    matched_lines: List[str] = []
+    for line in output.splitlines():
+        m = _BCD_WEAK_RE.match(line)
+        if m:
+            key = m.group(1).lower()
+            label = _BCD_FLAG_LABELS.get(key, f"{key}=Yes")
+            if label not in flagged:
+                flagged.append(label)
+                matched_lines.append(line.strip())
+
+    if not flagged:
+        return []
+
+    return [Finding(
+        id="boot_security_posture:weakened",
+        title=f"Boot security weakened ({len(flagged)} BCD flag(s) enabled)",
+        detail=(
+            "The active Windows boot entry has weakened kernel security settings enabled: "
+            f"{'; '.join(flagged)}. This lowers kernel driver integrity enforcement and can break "
+            "anti-cheat software or hardware security features."
+        ),
+        severity="warning",
+        evidence="\n".join(matched_lines),
+        jump="Security Dashboard",
+    )]
+
+
+def check_boot_security_posture() -> List[Finding]:
+    """Inspect active Windows boot entry via `bcdedit /enum {current}`."""
+    rc, output = _run(["bcdedit", "/enum", "{current}"], 15)
+    return evaluate_boot_security_posture(rc, output)
+
+
+# ---- Thermal / power CPU throttling (Event 37) -----------------------------------
+
+_WEVTUTIL_EVENT_RE = re.compile(r"(?m)^\s*Event\[\d+\]:")
+
+
+def evaluate_thermal_power_throttling(rc: Optional[int], output: str, days: int = 7) -> List[Finding]:
+    """Evaluate System log Event 37 from Microsoft-Windows-Kernel-Processor-Power."""
+    if rc is None or rc != 0:
+        return [_unknown("thermal_power_throttling", "CPU thermal/power throttling events",
+                         (output or f"wevtutil exited {rc}")[:200], jump="Hardware Info")]
+    text = (output or "").strip()
+    if not text:
+        return []
+
+    matches = _WEVTUTIL_EVENT_RE.findall(text)
+    count = len(matches)
+    if count == 0 and "event id: 37" in text.lower():
+        count = text.lower().count("event id: 37")
+    if count == 0:
+        return []
+
+    preview_lines = [line.strip() for line in text.splitlines() if line.strip()][:12]
+    return [Finding(
+        id="thermal_power_throttling",
+        title=f"CPU speed limited by firmware/thermal throttling ({count} event(s) in last {days} days)",
+        detail=(
+            "Microsoft-Windows-Kernel-Processor-Power logged Event 37 indicating that processor "
+            "frequency was restricted by system firmware. Common causes include overheating, "
+            "inadequate cooling/dust buildup, or an underpowered charger/dock."
+        ),
+        severity="warning",
+        evidence="\n".join(preview_lines),
+        jump="Hardware Info",
+    )]
+
+
+def check_thermal_power_throttling(days: int = 7) -> List[Finding]:
+    """Query System log for Kernel-Processor-Power Event 37 over the last N days via wevtutil."""
+    ms = int(days) * 86_400_000
+    query = (
+        f"*[System[(EventID=37) and Provider[@Name='Microsoft-Windows-Kernel-Processor-Power'] "
+        f"and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+    )
+    rc, output = _run(["wevtutil", "qe", "System", f"/q:{query}", "/c:20", "/f:text"], 20)
+    return evaluate_thermal_power_throttling(rc, output, days=days)
+
+
+# ---- Application stability (Events 1000 / 1002) ----------------------------------
+
+def evaluate_app_stability(rc: Optional[int], xml_output: str, days: int = 7) -> List[Finding]:
+    """Evaluate Application log Event 1000 (Application Error) and 1002 (Application Hang)."""
+    if rc is None or rc != 0:
+        return [_unknown("app_stability", "application crash and hang history",
+                         (xml_output or f"wevtutil exited {rc}")[:200], jump="Diagnose")]
+    raw = (xml_output or "").strip()
+    if not raw:
+        return []
+
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(f"<Events>{raw}</Events>")
+    except ET.ParseError as exc:
+        logger.debug("Could not parse Application log XML: %s", exc)
+        return [_unknown("app_stability", "application crash and hang history", str(exc), jump="Diagnose")]
+
+    # Map lowercase app name -> [display_name, crash_count, hang_count]
+    by_app: Dict[str, List[Any]] = {}
+    total = 0
+
+    for ev in root:
+        if ev.tag.rsplit("}", 1)[-1] != "Event":
+            continue
+        event_id = None
+        app_name = ""
+        for child in ev:
+            local = child.tag.rsplit("}", 1)[-1]
+            if local == "System":
+                for sc in child:
+                    if sc.tag.rsplit("}", 1)[-1] == "EventID" and sc.text:
+                        try:
+                            event_id = int(sc.text.strip())
+                        except ValueError:
+                            event_id = None
+            elif local == "EventData":
+                named_app = ""
+                first_data = ""
+                for dc in child:
+                    if dc.tag.rsplit("}", 1)[-1] != "Data":
+                        continue
+                    txt = (dc.text or "").strip()
+                    if not first_data and txt:
+                        first_data = txt
+                    if dc.attrib.get("Name", "").lower() in ("appname", "applicationname") and txt:
+                        named_app = txt
+                app_name = named_app or first_data
+
+        if event_id not in (1000, 1002):
+            continue
+        clean_name = os.path.basename(app_name.strip()) if app_name else "Unknown application"
+        key = clean_name.lower()
+        if key not in by_app:
+            by_app[key] = [clean_name, 0, 0]
+        if event_id == 1000:
+            by_app[key][1] += 1
+        else:
+            by_app[key][2] += 1
+        total += 1
+
+    if total == 0:
+        return []
+
+    ranked = sorted(by_app.values(), key=lambda r: (r[1] + r[2], r[0].lower()), reverse=True)
+    max_single = ranked[0][1] + ranked[0][2]
+    if max_single < 3 and total < 5:
+        return []
+
+    top_summary = ", ".join(f"{name} ({c + h}x)" for name, c, h in ranked[:5])
+    evidence_lines = []
+    for name, crashes, hangs in ranked[:10]:
+        parts = []
+        if crashes:
+            parts.append(f"{crashes} crash(es)")
+        if hangs:
+            parts.append(f"{hangs} hang(s)")
+        evidence_lines.append(f"• {name}: {', '.join(parts)}")
+
+    return [Finding(
+        id="app_stability:recurring_crashes",
+        title=f"Recurring application crashes/hangs ({total} event(s) in last {days} days)",
+        detail=(
+            f"The Windows Application log recorded {total} application crash or hang event(s) "
+            f"(Event ID 1000/1002) over the last {days} days. Top offenders: {top_summary}."
+        ),
+        severity="warning",
+        evidence="\n".join(evidence_lines),
+        jump="Diagnose",
+    )]
+
+
+def check_app_stability(days: int = 7) -> List[Finding]:
+    """Query Application log for Event 1000 (crash) and 1002 (hang) over the last N days via wevtutil."""
+    ms = int(days) * 86_400_000
+    query = f"*[System[(EventID=1000 or EventID=1002) and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+    rc, output = _run(["wevtutil", "qe", "Application", f"/q:{query}", "/c:50", "/f:xml"], 20)
+    return evaluate_app_stability(rc, output, days=days)
+
+
+# ---- VSS shadow storage utilization ----------------------------------------------
+
+_SIZE_UNIT_RE = re.compile(r"([\d.,]+)\s*(B|KB|MB|GB|TB|PB)\b", re.IGNORECASE)
+_UNIT_MULT = {
+    "B": 1,
+    "KB": 1024,
+    "MB": 1024 ** 2,
+    "GB": 1024 ** 3,
+    "TB": 1024 ** 4,
+    "PB": 1024 ** 5,
+}
+
+
+def _parse_vss_bytes(text: str) -> Optional[float]:
+    m = _SIZE_UNIT_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        val = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return val * _UNIT_MULT.get(m.group(2).upper(), 1)
+
+
+def evaluate_vss_shadow_storage(rc: Optional[int], output: str) -> List[Finding]:
+    """Evaluate `vssadmin list shadowstorage` for volumes at >= 90% of max shadow storage."""
+    if rc is None:
+        return [_unknown("vss_shadow_storage", "VSS shadow storage usage", output[:200], jump="Restore")]
+    if rc != 0:
+        lowered = (output or "").lower()
+        if "permissions" in lowered or "access is denied" in lowered or "administrator" in lowered:
+            logger.warning("vssadmin list shadowstorage refused (unelevated): %s", (output or "")[:120])
+            return [Finding(
+                id="vss_shadow_storage:refused",
+                title="Could not inspect VSS shadow storage usage",
+                detail="vssadmin could not query Volume Shadow Copy storage allocations (requires Administrator privileges).",
+                severity="info",
+                evidence=(output or f"vssadmin exited {rc}")[:200],
+                jump="Restore",
+            )]
+        return [_unknown("vss_shadow_storage", "VSS shadow storage usage",
+                         (output or f"vssadmin exited {rc}")[:200], jump="Restore")]
+
+    blocks: List[Dict[str, str]] = []
+    cur: Dict[str, str] = {}
+    for raw_line in (output or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith("for volume:"):
+            if cur:
+                blocks.append(cur)
+            cur = {"volume": line.split(":", 1)[1].strip()}
+        elif low.startswith("used shadow copy storage space:"):
+            cur["used"] = line.split(":", 1)[1].strip()
+        elif low.startswith("allocated shadow copy storage space:"):
+            cur["allocated"] = line.split(":", 1)[1].strip()
+        elif low.startswith("maximum shadow copy storage space:"):
+            cur["max"] = line.split(":", 1)[1].strip()
+    if cur:
+        blocks.append(cur)
+
+    near_limit: List[str] = []
+    for blk in blocks:
+        max_str = blk.get("max", "")
+        if not max_str or "unbounded" in max_str.lower():
+            continue
+        max_b = _parse_vss_bytes(max_str)
+        if not max_b or max_b <= 0:
+            continue
+        used_b = _parse_vss_bytes(blk.get("used", "")) or 0.0
+        alloc_b = _parse_vss_bytes(blk.get("allocated", "")) or 0.0
+        used_pct = (used_b / max_b) * 100.0
+        alloc_pct = (alloc_b / max_b) * 100.0
+        if used_pct >= 90.0 or alloc_pct >= 90.0:
+            vol = blk.get("volume", "Volume")
+            m_drive = re.search(r"\(([A-Za-z]:)\)", vol)
+            vol_label = m_drive.group(1) if m_drive else vol
+            peak_pct = max(used_pct, alloc_pct)
+            near_limit.append(
+                f"• {vol_label}: {peak_pct:.0f}% full (Used: {blk.get('used', '?')}, "
+                f"Allocated: {blk.get('allocated', '?')}, Max: {max_str})"
+            )
+
+    if not near_limit:
+        return []
+
+    return [Finding(
+        id="vss_shadow_storage:near_limit",
+        title=f"VSS shadow storage near limit on {len(near_limit)} volume(s)",
+        detail=(
+            "Volume Shadow Copy storage has reached at least 90% of its configured maximum. "
+            "When full, Windows silently drops older System Restore points or fails to create new shadow copies."
+        ),
+        severity="warning",
+        evidence="\n".join(near_limit),
+        jump="Restore",
+    )]
+
+
+def check_vss_shadow_storage() -> List[Finding]:
+    """Query VSS shadow storage usage via `vssadmin list shadowstorage`."""
+    rc, output = _run(["vssadmin", "list", "shadowstorage"], 15)
+    return evaluate_vss_shadow_storage(rc, output)
 
 
 # ---- entry point -----------------------------------------------------------------
@@ -1562,6 +1978,11 @@ CHECKS: Tuple[Tuple[str, Callable[[], List[Finding]]], ...] = (
     ("firmware security", check_firmware_security),
     ("crash history", check_crash_history),
     ("antivirus health", check_antivirus_health),
+    ("driver verifier", check_driver_verifier),
+    ("boot security posture", check_boot_security_posture),
+    ("thermal/power throttling", check_thermal_power_throttling),
+    ("application stability", check_app_stability),
+    ("VSS shadow storage", check_vss_shadow_storage),
 )
 
 

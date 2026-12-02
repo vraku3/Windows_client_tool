@@ -13,13 +13,41 @@ Qt-free, testable on any machine.
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import logging
 import os
+import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
+try:
+    import winreg
+except ImportError:  # pragma: no cover - non-Windows
+    winreg = None  # type: ignore[assignment]
+
 logger = logging.getLogger(__name__)
+
+_CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002
+_TIMER_ALL_ACCESS = 0x001F0003
+_MSI_TARGET_CLASSES = frozenset({"display", "net", "scsiadapter", "usb", "media"})
+_MSI_CLASS_GUID_MAP = {
+    "{4d36e968-e325-11ce-bfc1-08002be10318}": "Display",
+    "{4d36e972-e325-11ce-bfc1-08002be10318}": "Net",
+    "{4d36e97b-e325-11ce-bfc1-08002be10318}": "SCSIAdapter",
+    "{36fc9e60-c465-11cf-8056-444553540000}": "USB",
+    "{4d36e96c-e325-11ce-bfc1-08002be10318}": "MEDIA",
+}
+
+
+def _is_admin() -> bool:
+    """Return True if the current process is elevated (Administrator)."""
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
 
 
 @dataclass
@@ -68,6 +96,33 @@ class LatencySampleResult:
     severe_spikes_2000us: int
     verdict: str
     status: str  # "clean", "warning", "critical"
+    p50_us: float = 0.0
+    p95_us: float = 0.0
+    p99_us: float = 0.0
+    used_high_res_timer: bool = False
+    cancelled: bool = False
+
+
+LatencySampleReport = LatencySampleResult
+
+
+@dataclass
+class BcdTimerConfig:
+    available: bool
+    useplatformclock: Optional[str] = None
+    disabledynamictick: Optional[str] = None
+    tscsyncpolicy: Optional[str] = None
+    useplatformtick: Optional[str] = None
+    reason: str = ""
+    verdict: str = ""
+
+
+@dataclass
+class MsiDeviceEntry:
+    device_name: str
+    device_class: str
+    msi_supported: Optional[bool]
+    message_limit: Optional[int] = None
 
 
 @dataclass
@@ -241,19 +296,54 @@ def get_system_interrupt_stats() -> SystemInterruptStats:
     )
 
 
+def _percentile(sorted_vals: List[float], pct: float) -> float:
+    """Compute linear-interpolated percentile from a pre-sorted list."""
+    if not sorted_vals:
+        return 0.0
+    idx = (pct / 100.0) * (len(sorted_vals) - 1)
+    lo = int(idx)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = idx - lo
+    return sorted_vals[lo] + frac * (sorted_vals[hi] - sorted_vals[lo])
+
+
+def _get_system_exe(exe_name: str) -> str:
+    """Resolve an executable inside System32 without PATH lookup."""
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        length = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+        if 0 < length < len(buf):
+            path = os.path.join(buf.value, exe_name)
+            if os.path.isfile(path):
+                return path
+    except Exception:
+        pass
+    return exe_name
+
+
 def sample_kernel_latency(
-    duration_seconds: float = 1.0,
+    duration_seconds: float = 3.0,
     callback: Optional[Callable[[int], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+    *,
+    duration_sec: Optional[float] = None,
+    progress_cb: Optional[Callable[[int], None]] = None,
 ) -> LatencySampleResult:
     """Measure real-time kernel scheduling jitter and DPC execution interruptions.
 
-    Samples microsecond elapsed time deltas. An executing DPC routine in an elevated
-    driver pauses the user-mode thread, causing a measurable spike in elapsed delta.
+    Uses a Windows high-resolution waitable timer (CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+    so 1.0 ms probes are not distorted by Windows' default 15.625 ms tick granularity.
+    Falls back cleanly to time.sleep(0.001) subtracting the baseline timer period if
+    CreateWaitableTimerExW is unavailable.
+
     Spikes > 1000 us (1 ms) directly correlate with desktop/game micro-stutter and audio crackling.
     """
+    duration = duration_sec if duration_sec is not None else duration_seconds
+    cb = progress_cb if progress_cb is not None else callback
+
     if os.name != "nt":
         return LatencySampleResult(
-            duration_seconds=duration_seconds,
+            duration_seconds=duration,
             samples_count=100,
             max_latency_us=120.0,
             avg_latency_us=45.0,
@@ -261,59 +351,143 @@ def sample_kernel_latency(
             severe_spikes_2000us=0,
             verdict="Clean — synthetic non-Windows environment",
             status="clean",
+            p50_us=40.0,
+            p95_us=95.0,
+            p99_us=115.0,
+            used_high_res_timer=False,
+            cancelled=False,
         )
 
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
     qpc = kernel32.QueryPerformanceCounter
+    qpc.argtypes = [ctypes.POINTER(ctypes.c_int64)]
+    qpc.restype = ctypes.wintypes.BOOL
+
     qpf = kernel32.QueryPerformanceFrequency
+    qpf.argtypes = [ctypes.POINTER(ctypes.c_int64)]
+    qpf.restype = ctypes.wintypes.BOOL
+
     freq = ctypes.c_int64()
     qpf(ctypes.byref(freq))
     f_hz = freq.value
     if f_hz <= 0:
         return LatencySampleResult(0, 0, 0, 0, 0, 0, "QueryPerformanceFrequency unavailable", "warning")
 
-    t_end = time.perf_counter() + duration_seconds
+    # Configure high-resolution waitable timer prototypes on our private kernel32 instance
+    timer_handle = None
+    used_high_res = False
+    try:
+        create_timer = kernel32.CreateWaitableTimerExW
+        create_timer.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_wchar_p,
+            ctypes.wintypes.DWORD,
+            ctypes.wintypes.DWORD,
+        ]
+        create_timer.restype = ctypes.wintypes.HANDLE
+
+        set_timer = kernel32.SetWaitableTimer
+        set_timer.argtypes = [
+            ctypes.wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_int64),
+            ctypes.wintypes.LONG,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.wintypes.BOOL,
+        ]
+        set_timer.restype = ctypes.wintypes.BOOL
+
+        wait_single = kernel32.WaitForSingleObject
+        wait_single.argtypes = [ctypes.wintypes.HANDLE, ctypes.wintypes.DWORD]
+        wait_single.restype = ctypes.wintypes.DWORD
+
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [ctypes.wintypes.HANDLE]
+        close_handle.restype = ctypes.wintypes.BOOL
+
+        h = create_timer(None, None, _CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, _TIMER_ALL_ACCESS)
+        if h:
+            timer_handle = h
+            used_high_res = True
+    except Exception as exc:
+        logger.debug("CreateWaitableTimerExW unavailable, falling back to sleep: %s", exc)
+        timer_handle = None
+        used_high_res = False
+
+    if used_high_res:
+        baseline_us = 1000.0  # 1.0 ms relative wait (-10000 in 100-ns units)
+    else:
+        timer_info = get_timer_resolution()
+        baseline_us = max(1000.0, timer_info.current_resolution_ms * 1000.0)
+
+    due_time = ctypes.c_int64(-10000)  # -10000 * 100ns = 1.0 ms relative
+    target_sleep_s = 0.001
+
     c_prev = ctypes.c_int64()
     c_cur = ctypes.c_int64()
 
-    qpc(ctypes.byref(c_prev))
     max_latency_us = 0.0
     total_jitter_us = 0.0
+    jitters: List[float] = []
     samples = 0
     spikes_1000 = 0
     spikes_2000 = 0
-
-    target_sleep_s = 0.001  # 1 ms sleep interval
-    target_sleep_us = 1000.0
+    cancelled = False
 
     last_pct = 0
     start_t = time.perf_counter()
+    t_end = start_t + duration
 
-    while time.perf_counter() < t_end:
-        time.sleep(target_sleep_s)
-        qpc(ctypes.byref(c_cur))
-        diff_us = ((c_cur.value - c_prev.value) * 1_000_000.0) / f_hz
-        jitter_us = max(0.0, diff_us - target_sleep_us)
+    try:
+        while time.perf_counter() < t_end:
+            if is_cancelled is not None and is_cancelled():
+                cancelled = True
+                break
 
-        if jitter_us > max_latency_us:
-            max_latency_us = jitter_us
-        if jitter_us >= 2000.0:
-            spikes_2000 += 1
-            spikes_1000 += 1
-        elif jitter_us >= 1000.0:
-            spikes_1000 += 1
+            qpc(ctypes.byref(c_prev))
+            if used_high_res and timer_handle:
+                if not set_timer(timer_handle, ctypes.byref(due_time), 0, None, None, False):
+                    # Unexpected failure mid-run: fall back cleanly
+                    time.sleep(target_sleep_s)
+                else:
+                    wait_single(timer_handle, 5000)
+            else:
+                time.sleep(target_sleep_s)
 
-        total_jitter_us += jitter_us
-        samples += 1
-        c_prev.value = c_cur.value
+            qpc(ctypes.byref(c_cur))
+            diff_us = ((c_cur.value - c_prev.value) * 1_000_000.0) / f_hz
+            jitter_us = max(0.0, diff_us - baseline_us)
 
-        if callback:
-            pct = int(((time.perf_counter() - start_t) / duration_seconds) * 100)
-            if pct != last_pct and pct <= 100:
-                callback(pct)
-                last_pct = pct
+            jitters.append(jitter_us)
+            if jitter_us > max_latency_us:
+                max_latency_us = jitter_us
+            if jitter_us >= 2000.0:
+                spikes_2000 += 1
+                spikes_1000 += 1
+            elif jitter_us >= 1000.0:
+                spikes_1000 += 1
+
+            total_jitter_us += jitter_us
+            samples += 1
+
+            if cb and duration > 0:
+                pct = int(((time.perf_counter() - start_t) / duration) * 100)
+                if pct != last_pct and pct <= 100:
+                    cb(pct)
+                    last_pct = pct
+    finally:
+        if timer_handle:
+            try:
+                close_handle(timer_handle)
+            except Exception:
+                pass
 
     avg_us = (total_jitter_us / samples) if samples > 0 else 0.0
+    jitters.sort()
+    p50_us = round(_percentile(jitters, 50.0), 1)
+    p95_us = round(_percentile(jitters, 95.0), 1)
+    p99_us = round(_percentile(jitters, 99.0), 1)
 
     if max_latency_us < 500.0:
         verdict = f"Excellent ({max_latency_us:.1f} µs max) — real-time audio and game frame pacing stable."
@@ -334,8 +508,11 @@ def sample_kernel_latency(
         )
         status = "critical"
 
+    if cancelled:
+        verdict = f"(Cancelled early) {verdict}"
+
     return LatencySampleResult(
-        duration_seconds=duration_seconds,
+        duration_seconds=duration,
         samples_count=samples,
         max_latency_us=round(max_latency_us, 1),
         avg_latency_us=round(avg_us, 1),
@@ -343,7 +520,213 @@ def sample_kernel_latency(
         severe_spikes_2000us=spikes_2000,
         verdict=verdict,
         status=status,
+        p50_us=p50_us,
+        p95_us=p95_us,
+        p99_us=p99_us,
+        used_high_res_timer=used_high_res,
+        cancelled=cancelled,
     )
+
+
+def read_bcd_timer_flags() -> BcdTimerConfig:
+    """Read Windows BCD platform timer flags via `bcdedit.exe /enum {current}`.
+
+    Parses `useplatformclock`, `disabledynamictick`, `tscsyncpolicy`, and `useplatformtick`.
+    If unelevated or access is denied, returns `available=False` with an explicit reason
+    rather than guessing defaults.
+    """
+    if os.name != "nt":
+        return BcdTimerConfig(available=False, reason="Not supported on non-Windows")
+
+    bcdedit_path = _get_system_exe("bcdedit.exe")
+    try:
+        proc = subprocess.run(
+            [bcdedit_path, "/enum", "{current}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as exc:
+        logger.warning("Could not execute bcdedit.exe: %s", exc)
+        return BcdTimerConfig(available=False, reason=f"Failed to run bcdedit.exe: {exc}")
+
+    combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
+    if proc.returncode != 0:
+        if (
+            "access is denied" in combined
+            or "could not be opened" in combined
+            or "administrator" in combined
+            or "privilege" in combined
+            or not _is_admin()
+        ):
+            return BcdTimerConfig(
+                available=False,
+                reason="Requires administrator privileges to read BCD",
+            )
+        err_msg = (proc.stderr or proc.stdout or "").strip() or f"bcdedit exited with code {proc.returncode}"
+        return BcdTimerConfig(available=False, reason=err_msg)
+
+    stdout = proc.stdout or ""
+    if not stdout.strip():
+        return BcdTimerConfig(available=False, reason="bcdedit returned empty output")
+
+    found: dict[str, str] = {}
+    target_keys = ("useplatformclock", "disabledynamictick", "tscsyncpolicy", "useplatformtick")
+    for line in stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            key = parts[0].lower()
+            if key in target_keys:
+                found[key] = parts[1].strip()
+
+    use_platform_clock = found.get("useplatformclock")
+    disable_dynamic_tick = found.get("disabledynamictick")
+    tsc_sync_policy = found.get("tscsyncpolicy")
+    use_platform_tick = found.get("useplatformtick")
+
+    if use_platform_clock and use_platform_clock.lower() == "yes":
+        verdict = "Warning: useplatformclock=Yes forces HPET and can increase QPC overhead/stutter."
+    elif use_platform_tick and use_platform_tick.lower() == "yes":
+        verdict = "Note: useplatformtick=Yes disables synthetic timer ticks."
+    else:
+        verdict = "Optimal: Default Windows BCD timer configuration (no forced HPET)."
+
+    return BcdTimerConfig(
+        available=True,
+        useplatformclock=use_platform_clock,
+        disabledynamictick=disable_dynamic_tick,
+        tscsyncpolicy=tsc_sync_policy,
+        useplatformtick=use_platform_tick,
+        reason="",
+        verdict=verdict,
+    )
+
+
+def _clean_device_desc(desc: str) -> str:
+    """Strip Windows INF/driver indirect resource prefixes and expand `%1..%N` templates."""
+    s = desc.strip()
+    if s.startswith("@") and ";" in s:
+        parts = s.split(";")
+        if len(parts) >= 3 and parts[-1].startswith("(") and parts[-1].endswith(")"):
+            template = parts[1].strip()
+            args = [a.strip() for a in parts[-1][1:-1].split(",")]
+            for i, arg in enumerate(args, start=1):
+                template = template.replace(f"%{i}", arg)
+            return template
+        return parts[-1].strip()
+    return s
+
+
+def _query_reg_value(key, name: str):
+    """Read a registry value, returning None if absent or unreadable."""
+    try:
+        val, _ = winreg.QueryValueEx(key, name)
+        return val
+    except OSError:
+        return None
+
+
+def audit_msi_mode() -> List[MsiDeviceEntry]:
+    """Read-only winreg scan of PCI devices for Message-Signaled Interrupts (MSI) status.
+
+    Audits Display, Net, SCSIAdapter, USB, and MEDIA class PCI devices under
+    HKLM\\SYSTEM\\CurrentControlSet\\Enum\\PCI (no elevation required).
+    """
+    if os.name != "nt" or winreg is None:
+        return []
+
+    entries: List[MsiDeviceEntry] = []
+    pci_root_path = r"SYSTEM\CurrentControlSet\Enum\PCI"
+
+    try:
+        pci_root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, pci_root_path, 0, winreg.KEY_READ)
+    except OSError as exc:
+        logger.warning("Could not open HKLM\\%s: %s", pci_root_path, exc)
+        return []
+
+    try:
+        dev_idx = 0
+        while True:
+            try:
+                dev_key_name = winreg.EnumKey(pci_root, dev_idx)
+            except OSError:
+                break
+            dev_idx += 1
+
+            try:
+                dev_key = winreg.OpenKey(pci_root, dev_key_name, 0, winreg.KEY_READ)
+            except OSError:
+                continue
+
+            try:
+                inst_idx = 0
+                while True:
+                    try:
+                        inst_name = winreg.EnumKey(dev_key, inst_idx)
+                    except OSError:
+                        break
+                    inst_idx += 1
+
+                    try:
+                        inst_key = winreg.OpenKey(dev_key, inst_name, 0, winreg.KEY_READ)
+                    except OSError:
+                        continue
+
+                    try:
+                        dev_class = _query_reg_value(inst_key, "Class")
+                        if not isinstance(dev_class, str) or dev_class.lower() not in _MSI_TARGET_CLASSES:
+                            class_guid = _query_reg_value(inst_key, "ClassGUID")
+                            if isinstance(class_guid, str):
+                                dev_class = _MSI_CLASS_GUID_MAP.get(class_guid.strip().lower())
+                            else:
+                                dev_class = None
+                        if not dev_class:
+                            continue
+
+                        friendly = _query_reg_value(inst_key, "FriendlyName")
+                        desc = _query_reg_value(inst_key, "DeviceDesc")
+                        if isinstance(friendly, str) and friendly.strip():
+                            device_name = _clean_device_desc(friendly)
+                        elif isinstance(desc, str) and desc.strip():
+                            device_name = _clean_device_desc(desc)
+                        else:
+                            device_name = dev_key_name
+
+                        msi_supported: Optional[bool] = None
+                        message_limit: Optional[int] = None
+                        msi_subpath = r"Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+                        try:
+                            msi_key = winreg.OpenKey(inst_key, msi_subpath, 0, winreg.KEY_READ)
+                            try:
+                                msi_val = _query_reg_value(msi_key, "MSISupported")
+                                if isinstance(msi_val, int):
+                                    msi_supported = bool(msi_val)
+                                limit_val = _query_reg_value(msi_key, "MessageNumberLimit")
+                                if isinstance(limit_val, int):
+                                    message_limit = limit_val
+                            finally:
+                                winreg.CloseKey(msi_key)
+                        except OSError:
+                            pass
+
+                        entries.append(
+                            MsiDeviceEntry(
+                                device_name=device_name,
+                                device_class=dev_class,
+                                msi_supported=msi_supported,
+                                message_limit=message_limit,
+                            )
+                        )
+                    finally:
+                        winreg.CloseKey(inst_key)
+            finally:
+                winreg.CloseKey(dev_key)
+    finally:
+        winreg.CloseKey(pci_root)
+
+    entries.sort(key=lambda e: (e.device_class.lower(), e.device_name.lower()))
+    return entries
 
 
 def diagnose_latency_health() -> LatencyHealthReport:

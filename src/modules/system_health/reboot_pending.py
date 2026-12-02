@@ -1,11 +1,12 @@
 """Pending Reboot Reason Matrix.
 
-Inspects all Windows sub-systems for pending restart flags:
+Inspects standalone Windows client sub-systems for pending restart flags:
 1. Component-Based Servicing (CBS): RebootPending & RebootInProgress
 2. Windows Update (AU): RebootRequired & PostRebootReporting
 3. Session Manager: PendingFileRenameOperations & PendingFileRenameOperations2
+   (file replacements only; routine updater deletions are tracked separately
+   via core.pending_reboot.parse_operations so they do not trigger false positives)
 4. ComputerName: ActiveComputerName vs ComputerName
-5. SCCM / Intune Client: Reboot pending flags
 
 Pure Python (Qt-free), SAC-safe and fast.
 """
@@ -15,6 +16,8 @@ import logging
 import winreg
 from dataclasses import dataclass, field
 from typing import List, Optional
+
+from core.pending_reboot import DELETE, REPLACE, parse_operations
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +32,14 @@ class PendingRebootStatus:
     rename_pending: bool = False
     computer_rename_pending: bool = False
     details: str = ""
+    housekeeping_deletes: List[str] = field(default_factory=list)
 
 
 def get_pending_reboot_status() -> PendingRebootStatus:
-    """Evaluate all system reboot indicators."""
+    """Evaluate all standalone Windows client reboot indicators."""
     reasons: List[str] = []
     queued_renames: List[str] = []
+    housekeeping_deletes: List[str] = []
     cbs_flag = False
     wu_flag = False
     rename_flag = False
@@ -91,6 +96,8 @@ def get_pending_reboot_status() -> PendingRebootStatus:
         logger.debug("AU PostRebootReporting key not found or error: %s", e)
 
     # 3. PendingFileRenameOperations in Session Manager
+    # Use core.pending_reboot.parse_operations() so routine updater DELETE entries
+    # (e.g. OneDrive, Edge) do not trigger false-positive pending reboots.
     try:
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE,
@@ -101,20 +108,17 @@ def get_pending_reboot_status() -> PendingRebootStatus:
             for val_name in ("PendingFileRenameOperations", "PendingFileRenameOperations2"):
                 try:
                     val, _ = winreg.QueryValueEx(k, val_name)
-                    if val:
-                        rename_flag = True
-                        items = val if isinstance(val, list) else [val]
-                        for item in items:
-                            if item and isinstance(item, str):
-                                clean_item = item.strip()
-                                # Filter out raw target null markers
-                                if clean_item and clean_item not in queued_renames:
-                                    # Normalize NT device prefixes like \??\
-                                    if clean_item.startswith("\\??\\"):
-                                        clean_item = clean_item[4:]
-                                    elif clean_item.startswith("*1\\??\\"):
-                                        clean_item = clean_item[6:]
-                                    queued_renames.append(clean_item)
+                    if not val:
+                        continue
+                    for op in parse_operations(val):
+                        if op.kind == REPLACE:
+                            rename_flag = True
+                            entry = f"{op.path} -> {op.target}"
+                            if entry not in queued_renames:
+                                queued_renames.append(entry)
+                        elif op.kind == DELETE:
+                            if op.path and op.path not in housekeeping_deletes:
+                                housekeeping_deletes.append(op.path)
                 except OSError as e:
                     logger.debug("Value %s not found in Session Manager: %s", val_name, e)
     except OSError as e:
@@ -122,7 +126,7 @@ def get_pending_reboot_status() -> PendingRebootStatus:
 
     if rename_flag:
         count = len(queued_renames)
-        reasons.append(f"{count} file(s) queued for deletion or rename on reboot (PendingFileRenameOperations).")
+        reasons.append(f"{count} file replacement(s) queued on reboot (PendingFileRenameOperations).")
 
     # 4. Computer Rename Pending
     try:
@@ -148,18 +152,6 @@ def get_pending_reboot_status() -> PendingRebootStatus:
     except OSError as e:
         logger.debug("ComputerName check error: %s", e)
 
-    # 5. SCCM / ConfigMgr reboot flags
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SOFTWARE\Microsoft\SMS\Mobile Client\Reboot Management\RebootData",
-            0,
-            winreg.KEY_READ,
-        ):
-            reasons.append("ConfigMgr / SCCM software deployment requires a system reboot.")
-    except OSError as e:
-        logger.debug("SCCM RebootData key not found or error: %s", e)
-
     is_pending = bool(reasons)
     details = "\n".join(f"• {r}" for r in reasons) if is_pending else "No pending reboots detected. System state is clean."
 
@@ -172,4 +164,5 @@ def get_pending_reboot_status() -> PendingRebootStatus:
         rename_pending=rename_flag,
         computer_rename_pending=comp_flag,
         details=details,
+        housekeeping_deletes=housekeeping_deletes,
     )

@@ -30,13 +30,21 @@ def test_module_declares_the_right_admin_model():
 def test_create_widget_builds_tabs(qapp):
     module, app = _module(qapp)
     try:
-        assert module._tabs.count() == 3
+        assert module._tabs.count() == 4
         assert module._tabs.tabText(0) == "Findings"
         assert module._tabs.tabText(1) == "Servicing"
         assert module._tabs.tabText(2) == "Latency & Timers"
-        # Verify latency widgets exist and are initialized
+        assert module._tabs.tabText(3) == "Storage & Boot Health"
+        # Verify upgraded widgets exist and are initialized
+        assert hasattr(module, "_score_banner")
+        assert hasattr(module, "_copy_fix_btn")
+        assert hasattr(module, "_analyze_store_btn")
+        assert hasattr(module, "_guided_repair_btn")
+        assert hasattr(module, "_servicing_console")
         assert hasattr(module, "_refresh_latency_btn")
         assert hasattr(module, "_sample_latency_btn")
+        assert hasattr(module, "_msi_table")
+        assert hasattr(module, "_lbl_bcd_val")
         assert hasattr(module, "_latency_out")
     finally:
         app.shutdown()

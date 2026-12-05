@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## [1.0.0] - 2026-12-05
+
+First versioned release since 0.1.0. `src/_version.py` (the single source the
+exe's file version, the About pane and `pyproject.toml` read) already said
+1.0.0; this entry is everything that shipped under "Unreleased" until now.
+
+### Changed
+- **Security Dashboard: `security_reader.py` split by area.** The 4,554-line
+  reader module is now twelve modules under `security_dashboard/readers/`;
+  `security_reader` keeps the helpers and aggregation and re-exports every
+  reader, so nothing that imports it changed.
+
+### Fixed
+- **43 `except Exception: pass` blocks now log** what failed (with the
+  traceback) instead of swallowing it, as the project rules require.
+
 ### Added
 - **New Scripts tab, with File Forensics as its first tool.** A redesigned,
   professionalized rebuild of a one-off PowerShell script

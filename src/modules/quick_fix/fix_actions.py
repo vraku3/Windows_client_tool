@@ -48,11 +48,15 @@ def begin_tracking() -> None:
     run was logged as a success. `_run_cmd` and the service helpers now note
     every failure here, and the card fails the run when there are any."""
     _tracking.failures = []
+    _tracking.skipped = []
+    _tracking.dependents = {}
 
 
 def end_tracking() -> List[str]:
     failures = list(getattr(_tracking, "failures", None) or [])
     _tracking.failures = None
+    _tracking.skipped = None
+    _tracking.dependents = None
     return failures
 
 
@@ -96,30 +100,111 @@ def _run_cmd_raw(cmd: List[str], output_cb: Callable[[str], None],
 
 _SERVICE_WAIT_S = 30
 
+#: Win32 errors the service helpers answer differently from a failure.
+_ERROR_DEPENDENT_SERVICES_RUNNING = 1051
+_ERROR_SERVICE_DOES_NOT_EXIST = 1060
+
+
+def _winerror(exc: BaseException) -> Optional[int]:
+    """The Win32 error code of a pywintypes.error (or OSError), else None."""
+    code = getattr(exc, "winerror", None)
+    if isinstance(code, int):
+        return code
+    args = getattr(exc, "args", ())
+    if args and isinstance(args[0], int):
+        return args[0]
+    return None
+
+
+def _skip_missing(name: str, verb: str, output_cb: Callable[[str], None]) -> None:
+    """A service that is not installed is not a failed step.
+
+    Restarting Gaming Services on a PC without the Xbox app used to report
+    four failures and then "restarted": there is nothing to do, so say that
+    once and move on."""
+    output_cb(f"{name} is not installed on this PC -- nothing to {verb}.")
+    skipped = getattr(_tracking, "skipped", None)
+    if skipped is not None and name not in skipped:
+        skipped.append(name)
+
+
+def _restart_after(name: str) -> List[str]:
+    """Dependents this thread stopped in order to stop `name`."""
+    pending = getattr(_tracking, "dependents", None)
+    if pending is None:
+        pending = _tracking.dependents = {}
+    return pending.setdefault(name.lower(), [])
+
+
+def _running_dependents(name: str) -> List[str]:
+    """Services that depend on `name` and are not stopped, in the order
+    `EnumDependentServices` returns them -- the reverse of their start order,
+    i.e. the order to stop them in. It already includes indirect dependents."""
+    import win32service
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        svc = win32service.OpenService(
+            scm, name, win32service.SERVICE_ENUMERATE_DEPENDENTS)
+        try:
+            deps = win32service.EnumDependentServices(
+                svc, win32service.SERVICE_ACTIVE)
+        finally:
+            win32service.CloseServiceHandle(svc)
+    finally:
+        win32service.CloseServiceHandle(scm)
+    return [d[0] for d in deps]
+
+
+def _stop_one(name: str) -> None:
+    import win32service
+    import win32serviceutil
+    if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_STOPPED:
+        win32serviceutil.StopService(name)
+        win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED,
+                                              _SERVICE_WAIT_S)
+
 
 def _stop_service(name: str, output_cb: Callable[[str], None]) -> bool:
     """Stop a service and WAIT until it is stopped. True once it is.
 
     `StopService` only sends the control: the service is often still
     STOP_PENDING when it returns, so whatever ran next (deleting its cache)
-    raced it. A service that was already stopped is fine."""
+    raced it. A service that was already stopped is fine, and so is one that
+    is not installed at all (nothing is running).
+
+    Windows refuses to stop a service other RUNNING services depend on
+    (ERROR_DEPENDENT_SERVICES_RUNNING, 1051 -- CryptSvc, bthserv). Then the
+    dependents are stopped first, as `net stop /y` does, and remembered so
+    `_start_service(name)` starts them again afterwards."""
     output_cb(f"Stopping {name}...")
     try:
-        import win32service
-        import win32serviceutil
-        if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_STOPPED:
-            win32serviceutil.StopService(name)
-            win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED,
-                                                  _SERVICE_WAIT_S)
+        try:
+            _stop_one(name)
+        except Exception as e:
+            if _winerror(e) != _ERROR_DEPENDENT_SERVICES_RUNNING:
+                raise
+            deps = _running_dependents(name)
+            output_cb(f"{name} has running dependent services: "
+                      f"{', '.join(deps) or '(none listed)'}. Stopping them first...")
+            stopped = _restart_after(name)
+            for dep in deps:
+                _stop_one(dep)
+                stopped.append(dep)
+                output_cb(f"{dep} stopped (will be started again).")
+            _stop_one(name)
         output_cb(f"{name} stopped.")
         return True
     except Exception as e:
+        if _winerror(e) == _ERROR_SERVICE_DOES_NOT_EXIST:
+            _skip_missing(name, "stop", output_cb)
+            return True
         output_cb(f"Could not stop {name}: {e}")
         _note_failure(f"could not stop {name}: {e}")
         return False
 
 
 def _start_service(name: str, output_cb: Callable[[str], None]) -> None:
+    """Start a service, then any dependents `_stop_service` stopped for it."""
     output_cb(f"Starting {name}...")
     try:
         import win32service
@@ -128,8 +213,28 @@ def _start_service(name: str, output_cb: Callable[[str], None]) -> None:
             win32serviceutil.StartService(name)
         output_cb(f"{name} started.")
     except Exception as e:
+        if _winerror(e) == _ERROR_SERVICE_DOES_NOT_EXIST:
+            _skip_missing(name, "start", output_cb)
+            return
         output_cb(f"Could not start {name}: {e}")
         _note_failure(f"could not start {name}: {e}")
+    deps = _restart_after(name)
+    # Stopped in dependency order; start them in the reverse order.
+    while deps:
+        _start_service(deps.pop(), output_cb)
+
+
+def _done(output_cb: Callable[[str], None], message: str) -> None:
+    """The closing line of a fix, only when it is true.
+
+    A fix used to print "... restarted." after a step had failed (and the
+    card then reported the failure), which read as a success. With failures
+    on record the line says the fix did NOT complete."""
+    failures = getattr(_tracking, "failures", None)
+    if failures:
+        output_cb(f"Not completed: {len(failures)} step(s) failed (see above).")
+        return
+    output_cb(message)
 
 
 def _own_session() -> int:
@@ -480,7 +585,7 @@ def restart_print_spooler(output_cb: Callable[[str], None]) -> None:
     _stop_service("Spooler", output_cb)
     time.sleep(1)
     _start_service("Spooler", output_cb)
-    output_cb("Print Spooler restarted.")
+    _done(output_cb, "Print Spooler restarted.")
 
 
 def clear_event_logs(output_cb: Callable[[str], None]) -> None:
@@ -660,7 +765,7 @@ def restart_audio_service(output_cb: Callable[[str], None]) -> None:
         _start_service("AudioEndpointBuilder", output_cb)
         output_cb("Starting Windows Audio...")
         _start_service("Audiosrv", output_cb)
-    output_cb("Windows Audio engine restarted.")
+    _done(output_cb, "Windows Audio engine restarted.")
 
 
 def clear_store_cache(output_cb: Callable[[str], None]) -> None:
@@ -695,7 +800,7 @@ def reset_crypto_bits(output_cb: Callable[[str], None]) -> None:
     output_cb("Starting CryptSvc and BITS...")
     _start_service("cryptsvc", output_cb)
     _start_service("bits", output_cb)
-    output_cb("Cryptographic Services and BITS restarted.")
+    _done(output_cb, "Cryptographic Services and BITS restarted.")
 
 
 def reset_vss_writers(output_cb: Callable[[str], None]) -> None:
@@ -706,7 +811,7 @@ def reset_vss_writers(output_cb: Callable[[str], None]) -> None:
     output_cb("Starting Volume Shadow Copy and Provider services...")
     _start_service("vss", output_cb)
     _start_service("swprv", output_cb)
-    output_cb("VSS services restarted. Writers reset to stable state.")
+    _done(output_cb, "VSS services restarted. Writers reset to stable state.")
 
 
 def enable_tcp_autotuning(output_cb: Callable[[str], None]) -> None:
@@ -789,7 +894,7 @@ def reset_delivery_optimization(output_cb: Callable[[str], None]) -> None:
     _start_service("dosvc", output_cb)
     output_cb("Resetting BranchCache via netsh...")
     _run_cmd(["netsh", "branchcache", "reset"], output_cb, tolerate_failure=True)
-    output_cb("Delivery Optimization and BranchCache reset complete.")
+    _done(output_cb, "Delivery Optimization and BranchCache reset complete.")
 
 
 def purge_bits_jobs(output_cb: Callable[[str], None]) -> None:
@@ -802,7 +907,7 @@ def purge_bits_jobs(output_cb: Callable[[str], None]) -> None:
     output_cb("Restarting BITS service...")
     _stop_service("BITS", output_cb)
     _start_service("BITS", output_cb)
-    output_cb("Stuck BITS jobs purged and service restarted.")
+    _done(output_cb, "Stuck BITS jobs purged and service restarted.")
 
 
 def reregister_shell_components(output_cb: Callable[[str], None]) -> None:
@@ -832,7 +937,7 @@ def reset_w32tm(output_cb: Callable[[str], None]) -> None:
     _start_service("w32time", output_cb)
     output_cb("Forcing immediate time synchronization...")
     _run_cmd(["w32tm", "/resync", "/force"], output_cb, tolerate_failure=True)
-    output_cb("Windows Time service reset and resynced.")
+    _done(output_cb, "Windows Time service reset and resynced.")
 
 
 def enable_winre(output_cb: Callable[[str], None]) -> None:
@@ -975,7 +1080,7 @@ def restart_bluetooth_stack(output_cb: Callable[[str], None]) -> None:
         _start_service("bthserv", output_cb)
         output_cb("Starting Bluetooth Audio Gateway...")
         _start_service("BTAGService", output_cb)
-    output_cb("Bluetooth stack restarted.")
+    _done(output_cb, "Bluetooth stack restarted.")
 
 
 def reset_winhttp_proxy(output_cb: Callable[[str], None]) -> None:
@@ -996,7 +1101,11 @@ def restart_gaming_services(output_cb: Callable[[str], None]) -> None:
         for svc in ("GamingServices", "GamingServicesNet"):
             output_cb(f"Starting {svc}...")
             _start_service(svc, output_cb)
-    output_cb("Xbox Gaming Services restarted.")
+    skipped = getattr(_tracking, "skipped", None) or []
+    if all(svc in skipped for svc in ("GamingServices", "GamingServicesNet")):
+        output_cb("Gaming Services (Xbox app) is not installed on this PC -- nothing to restart.")
+        return
+    _done(output_cb, "Xbox Gaming Services restarted.")
 
 
 def run_ssd_trim(output_cb: Callable[[str], None]) -> None:

@@ -957,7 +957,7 @@ def test_real_backend_never_uses_the_safe_stage_and_deletes_through_delete_items
     monkeypatch.setattr(scanners_system, "delete_items_report", report)
     monkeypatch.setattr(stage_runners, "run_cleanup_safe_stage", forbidden)
     dism_calls = []
-    monkeypatch.setattr(stage_runners, "run_dism_stage", lambda app, log, cancelled: dism_calls.append(1) or {"returncode": 0})
+    monkeypatch.setattr("core.dism_cleanup.run_component_cleanup", lambda log: dism_calls.append(1) or {"returncode": 0})
     # A machine with a restart pending (GitHub's runners often are) skips DISM
     # on purpose; this test is about the delete path, so the PC is "clean".
     from core import pending_reboot

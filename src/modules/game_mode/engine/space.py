@@ -386,10 +386,10 @@ class CleanupBackend:
         return False, ""
 
     def dism(self, log, cancelled) -> dict:
-        # One DISM path for the whole app: the Updates stage runner skips on a
-        # pending restart, reports 0x800F0806 and 3010, and is what Run All uses.
-        from modules.updates import stage_runners
-        return stage_runners.run_dism_stage(None, log, cancelled)
+        # One DISM path for the whole app (core.dism_cleanup, also behind Run
+        # All): skips on a pending restart, reports 0x800F0806 and 3010.
+        from core.dism_cleanup import run_component_cleanup
+        return run_component_cleanup(log)
 
     def delivery_size(self) -> int:
         return delivery_size()

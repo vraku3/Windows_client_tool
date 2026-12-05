@@ -799,6 +799,8 @@ class SharedVolumeModule(BaseModule):
         self._ensure_qt_helpers()
         assert self._bridge is not None and self._osd is not None
         self._widget = SharedVolumeWidget(self._service, self._settings, self._bridge, self._osd)
+        from ui.help import pane_help
+        pane_help.apply(self._widget)  # Qt's table corner button
         return self._widget
 
     def on_activate(self) -> None:

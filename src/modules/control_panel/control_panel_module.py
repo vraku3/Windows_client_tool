@@ -108,6 +108,7 @@ class _ControlPanelPane(QWidget):
             "Search applets, commands (ncpa.cpl, mmsys.cpl, powercfg.cpl), or keywords..."
         )
         self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setToolTip("Filter the applets by name, command (ncpa.cpl...) or keyword. Opens nothing.")
         self.search_edit.textChanged.connect(lambda _t: self._render())
         bar.addWidget(self.search_edit, 1)
 
@@ -219,6 +220,8 @@ class ControlPanelModule(BaseModule):
     def create_widget(self) -> QWidget:
         self._pane = _ControlPanelPane()
         from ui.module_intro import add_module_intro
+        from ui.help import pane_help
+        pane_help.apply(self._pane)  # the search box's clear button
         add_module_intro(self._pane, "Opens Windows' own Control Panel applets, MMC consoles and "
                          "legacy tools. Nothing changes until you use the tool that opens.")
         return self._pane

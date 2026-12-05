@@ -34,6 +34,8 @@ class TimelineTab(DashTab):
             button = QPushButton(f"{icon} {label}")
             button.setCheckable(True)
             button.setChecked(source is None)
+            button.setToolTip("Show every timeline event." if source is None
+                              else f"Show only events recorded by {label}. Only the view changes.")
             self._sources.addButton(button)
             button.clicked.connect(lambda checked, value=source: self._select_source(value))
             chips.addWidget(button)
@@ -41,11 +43,13 @@ class TimelineTab(DashTab):
         filters = QHBoxLayout()
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search summaries…")
+        self._search.setToolTip("Show only events whose summary contains this text.")
         self._search.textChanged.connect(self._render)
         filters.addWidget(self._search, 1)
         self._dates = QComboBox()
         for label, days in (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30), ("All", None)):
             self._dates.addItem(label, days)
+        self._dates.setToolTip("Show only events from this period. Only the view changes.")
         self._dates.currentIndexChanged.connect(self._render)
         filters.addWidget(self._dates)
         refresh = QPushButton("Refresh")
@@ -56,6 +60,11 @@ class TimelineTab(DashTab):
         layout.addWidget(self._status)
         self._table = QTableWidget(0, 3)
         self._table.setHorizontalHeaderLabels(["When", "Source", "Summary"])
+        for col, tip in enumerate((
+                "Local time the event was recorded.",
+                "The module that recorded the event (Updates, Game Mode, Cleanup...).",
+                "What happened, as the module recorded it. Select a row for every recorded field.")):
+            self._table.horizontalHeaderItem(col).setToolTip(tip)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

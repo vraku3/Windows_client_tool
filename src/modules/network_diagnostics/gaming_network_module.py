@@ -38,6 +38,52 @@ from ui.table_style import apply_table_style
 logger = logging.getLogger(__name__)
 
 
+_INTRO = ("Measure what matters for online games: latency and jitter to game regions, a pre-flight check "
+          "of this PC's connection, latency under load (bufferbloat), the largest packet the path carries "
+          "(MTU), per-hop loss (MTR) and the NAT type. Every test only measures; nothing is changed.")
+_TABS = {
+    "Ping Matrix & Pre-Flight": "Ping game regions at once and grade them, and check this PC's adapter, gateway and services.",
+    "Bufferbloat & MTU": "Measure how much latency rises while the line is busy, and find the path MTU.",
+    "Live MTR": "Trace the route and measure loss and latency at every hop.",
+    "NAT & Public IP": "Find the public IP and whether this PC sits behind NAT, double NAT or carrier-grade NAT.",
+}
+_CONTROLS = {
+    "Run Ping Matrix": "Ping every listed game region at once and grade latency, jitter and loss.",
+    "Run Pre-Flight": "Check the active adapter (wired or Wi-Fi), link speed, gateway, Delivery Optimization and related services. Reads only.",
+    "Stop": "Stop the running test. A ping already sent still completes.",
+    "Run Bufferbloat Test": "Ping the host while idle, then while downloading about 25 MB from a speed-test server, and grade the rise in latency. Uses that much data.",
+    "Discover Path MTU": "Send ping packets with Don't Fragment set, between 1200 and 1472 bytes, to find the largest that gets through.",
+    "Run MTR Snapshot": "Trace the route to the target (tracert -d), then ping every hop for the chosen number of rounds.",
+    "Detect NAT & Public IP": "Ask a STUN server and public IP services for this PC's public address, and look at the first hops for CGNAT or double NAT.",
+}
+_FIELDS = {
+    "_bb_host": "Host to ping while measuring. 1.1.1.1 is Cloudflare DNS.",
+    "_mtu_host": "Host to send the MTU probes to.",
+    "_host_combo": "Route target: pick a game region or type a host name or IP.",
+    "_rounds": "How many pings to send to every hop.",
+}
+_HEADERS = {
+    "Target": "Game service or region being pinged.",
+    "Region": "Where that server is.",
+    "Host": "Host name or IP pinged.",
+    "Min (ms)": "Fastest reply.",
+    "Avg (ms)": "Average reply time.",
+    "Max (ms)": "Slowest reply.",
+    "Jitter (ms)": "How much reply times vary; high jitter feels like stutter.",
+    "Loss %": "Share of pings that got no reply.",
+    "Grade": "A+ to F from average latency, jitter and loss.",
+    "Check": "What the pre-flight looked at.",
+    "Status": "Result of the check; unknown means it could not be read.",
+    "Detail": "What was read, and why it matters.",
+    "Hop": "Position on the route, 1 being the first router.",
+    "IP Address": "Router at that hop; * means it did not answer.",
+    "Sent": "Pings sent to this hop.",
+    "Last (ms)": "Most recent reply time.",
+    "Best (ms)": "Fastest reply time.",
+    "Worst (ms)": "Slowest reply time.",
+}
+
+
 # ---------------------------------------------------------------------------
 # Reusable QSS-styled helpers (zero inline setStyleSheet)
 # ---------------------------------------------------------------------------
@@ -852,6 +898,8 @@ class GamingNetworkModule(BaseModule):
 
         layout.addWidget(tabs)
         self._tabs = tabs
+        from ui.help import pane_help
+        pane_help.apply(container, _INTRO, _CONTROLS, _HEADERS, _FIELDS, _TABS)
         self._widget = container
         return container
 

@@ -357,6 +357,9 @@ class DriverModule(BaseModule):
         self._restore_points_btn = QPushButton("System Restore Points")
         self._check_all_updates_btn = QPushButton("Check All for Updates")
         self._driver_store_btn = QPushButton("DriverStore Cleanup")
+        self._driver_store_btn.setToolTip(
+            "List the OEM driver packages in the DriverStore and mark superseded ones. "
+            "Removing one uses pnputil /delete-driver after a confirmation and needs administrator rights.")
         self._undo_all_updates_btn = QPushButton("Undo All Updates This Session")
         self._undo_all_updates_btn.setEnabled(False)  # enabled once self._applied_update_tokens is non-empty
         devmgr_btn = QPushButton("Open Device Manager")

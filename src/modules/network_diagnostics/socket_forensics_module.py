@@ -45,6 +45,34 @@ logger = logging.getLogger(__name__)
 
 _ENTRY_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
+_INTRO = ("List every live TCP and UDP socket with the process that owns it, and flag listeners open "
+          "to every network, connections to internet addresses and programs running from a Temp folder. "
+          "Reading changes nothing; Kill TCP Conn and Block Process FW change the PC and ask first.")
+_CONTROLS = {
+    "Refresh": "Read the live socket table again. Changes nothing.",
+    "Export CSV": "Save the rows the filters leave visible to a CSV file.",
+    "Export JSON": "Save the rows the filters leave visible to a JSON file.",
+    "Search process, IP, state, or path": "Show only sockets whose process, address, state or path contains this text.",
+    "Port finder (e.g. 443)": "Show only sockets using this local or remote port, to find what holds a port.",
+    "Established": "Show only TCP connections that are open right now.",
+    "Listening": "Show only sockets waiting for incoming connections.",
+    "External": "Show only connections whose remote address is a public internet address.",
+    "Suspicious": "Show only sockets owned by a program that runs from a Temp folder.",
+    "New Only": "Show only sockets that appeared after the last Take Snapshot.",
+}
+_HEADERS = {
+    "Proto": "TCP or UDP, IPv4 or IPv6.",
+    "Local IP": "Address on this PC. 0.0.0.0 or :: means every network interface.",
+    "Local Port": "Port on this PC.",
+    "Remote IP": "The other end of the connection; empty for a listener or UDP.",
+    "Remote Port": "Port at the other end.",
+    "State": "TCP state (ESTABLISHED, LISTEN, TIME_WAIT...). UDP has none.",
+    "PID": "Process id that owns the socket. Windows reuses ids after a process ends.",
+    "Process": "Name of the owning process; blank when Windows refused to say.",
+    "Flags": "Why the row is flagged: exposed listener, external peer, Temp-folder program, new since snapshot.",
+    "Executable Path": "Full path of the owning program; blank when it could not be read.",
+}
+
 
 def _make_kpi_tile(label_text: str, value_text: str = "—") -> Tuple[QFrame, QLabel]:
     tile = QFrame()
@@ -267,6 +295,8 @@ class SocketForensicsModule(BaseModule):
         table_lay.addWidget(self._table, 1)
         lay.addWidget(table_card, 1)
 
+        from ui.help import pane_help
+        pane_help.apply(root, _INTRO, _CONTROLS, _HEADERS)
         self._widget = root
         return root
 

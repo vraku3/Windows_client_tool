@@ -1,6 +1,6 @@
 """Apply explicit help text to this batch's widgets without changing behaviour."""
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QAbstractButton, QComboBox, QLabel, QLineEdit, QMenu,
+from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QComboBox, QLabel, QLineEdit, QMenu,
                              QScrollArea, QTabBar, QTabWidget, QTableWidget,
                              QTreeWidget, QWidget)
 from ui.module_intro import add_module_intro
@@ -64,6 +64,14 @@ def explain(root, controls=None, headers=None, panes=None, intro=None):
         if isinstance(widget, QMenu):
             for action in widget.actions():
                 action_help(action, controls)
+        if isinstance(widget, QAbstractItemView) and not isinstance(widget, (QTableWidget, QTreeWidget)):
+            model = widget.model()
+            if model is not None and hasattr(widget, 'horizontalHeader'):
+                for col in range(model.columnCount()):
+                    label = str(model.headerData(col, Qt.Orientation.Horizontal) or '')
+                    tip = headers.get(label)
+                    if tip and not model.headerData(col, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole):
+                        model.setHeaderData(col, Qt.Orientation.Horizontal, tip, Qt.ItemDataRole.ToolTipRole)
         if isinstance(widget, (QTableWidget, QTreeWidget)):
             for col in range(widget.columnCount()):
                 item = widget.headerItem() if isinstance(widget, QTreeWidget) else widget.horizontalHeaderItem(col)

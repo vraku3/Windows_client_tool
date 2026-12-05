@@ -12,7 +12,7 @@ from ui.tooltip_audit import audit_modules, inspect_widget
 
 def test_dashboard_audit_has_no_gaps(qapp, tmp_path):
     rows = audit_modules(str(tmp_path), "Dashboard")
-    assert len(rows) == 20
+    assert len(rows) == 21  # Timeline joined the Dashboard
     assert all(row["error"] is None for row in rows), rows
     assert {row["module"]: row["gaps"] for row in rows if row["total"]} == {}
 

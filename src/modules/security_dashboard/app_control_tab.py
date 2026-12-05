@@ -107,9 +107,13 @@ class AppControlTab(QWidget):
         self._file_edit.setPlaceholderText("Enter or browse executable file path to inspect…")
         self._file_edit.setClearButtonEnabled(True)
         browse_btn = QPushButton("Browse…", trust_frame)
+        browse_btn.setToolTip("Pick the executable or library to check.")
         browse_btn.clicked.connect(self._browse_file)
         self._check_btn = QPushButton("Check Cloud Trust", trust_frame)
         self._check_btn.setObjectName("secPrimaryBtn")
+        self._check_btn.setToolTip(
+            "Ask Microsoft Defender (MpCmdRun -TrustCheck) whether the cloud trusts this file, "
+            "the same answer Smart App Control uses. Reads only; the file is not run or changed.")
         self._check_btn.clicked.connect(self._check_trust)
 
         picker_row.addWidget(self._file_edit, 1)
@@ -136,10 +140,12 @@ class AppControlTab(QWidget):
         table_header_row.addWidget(blocks_title, 1)
 
         refresh_btn = QPushButton("Refresh Events", bar)
+        refresh_btn.setToolTip("Read the Code Integrity block events again. Changes nothing.")
         refresh_btn.clicked.connect(self.load)
         table_header_row.addWidget(refresh_btn)
 
         copy_btn = QPushButton("Copy Selected Details", bar)
+        copy_btn.setToolTip("Copy the selected event's details to the clipboard.")
         copy_btn.clicked.connect(self._copy_selected_detail)
         table_header_row.addWidget(copy_btn)
         layout.addWidget(bar)
@@ -155,6 +161,13 @@ class AppControlTab(QWidget):
 
         self._table = QTableWidget(0, 5, self)
         self._table.setHorizontalHeaderLabels(["Timestamp", "Event ID", "Calling Process", "Target File", "Policy"])
+        for col, tip in enumerate((
+                "When Code Integrity recorded the block.",
+                "Code Integrity event id: 3077 (blocked by Smart App Control or WDAC) or 3118.",
+                "The process that tried to load or start the file.",
+                "The file that was blocked.",
+                "The policy that blocked it.")):
+            self._table.horizontalHeaderItem(col).setToolTip(tip)
         self._table.verticalHeader().setVisible(False)
         self._table.setShowGrid(False)
         for i in range(5):

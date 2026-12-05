@@ -55,8 +55,9 @@ ACTIONS = {'cleanmgr': 'Open Windows Disk Cleanup for C:. Windows presents its o
  'reset_search': 'Stop and restart the Windows Search service. Search may be briefly unavailable; '
                  'this implementation does not delete or rebuild the search database.',
  'clear_font_cache': 'Stop the Windows Font Cache service, delete cached font data files in '
-                     'LocalService\\AppData\\Local\\FontCache, and restart the service. '
-                     'Windows rebuilds the font cache automatically.',
+                     'LocalService\\AppData\\Local\\FontCache and your own %LOCALAPPDATA%\\FontCache, '
+                     'remove System32\\FNTCACHE.DAT, and restart the service. It does not delete font files: '
+                     'everything in C:\\Windows\\Fonts stays. Windows rebuilds the font cache automatically.',
  'resize_hibernation': 'Ask powercfg to resize the hibernation file to 50% of RAM. Requires '
                        'elevation and an existing hibernation file; there is no app restore of the '
                        'previous size.',

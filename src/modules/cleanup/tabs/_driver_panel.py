@@ -80,6 +80,13 @@ class _DriverStorePanel(QWidget):
         self._table = QTableWidget(0, 5)
         self._table.setHorizontalHeaderLabels(
             ["Published", "Original INF", "Provider", "Version", "Size"])
+        for col, tip in enumerate((
+                "The oem##.inf name Windows gave the package; pnputil removes it by this name.",
+                "The vendor's own .inf file name inside the driver package.",
+                "The company that published the driver package.",
+                "The driver version. A newer version of the same driver supersedes this one.",
+                "Space the package uses in the DriverStore (blank when Windows records no size).")):
+            self._table.horizontalHeaderItem(col).setToolTip(tip)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         for col in range(5):

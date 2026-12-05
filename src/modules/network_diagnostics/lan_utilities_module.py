@@ -47,6 +47,57 @@ from modules.network_diagnostics import lan_utilities as engine
 logger = logging.getLogger(__name__)
 
 
+_INTRO = ("Small LAN tools: share a file or folder over HTTP for a while, read the keys of saved Wi-Fi "
+          "networks, compare the network setup before and after a change, find UPnP routers, check the "
+          "clock against an NTP server and copy a short diagnostic summary. Only Start Share opens anything "
+          "to the network, and only until you stop it.")
+_TABS = {
+    "Quick LAN File Share": "Serve one file or folder read-only over HTTP on this network until you press Stop Share.",
+    "Wi-Fi Keys & QR": "Read the saved Wi-Fi profiles and their keys (netsh wlan), and build a Wi-Fi QR payload. Reads only.",
+    "Snapshot & Diff": "Record adapters, addresses, listening ports, proxy and the hosts file, then compare two records.",
+    "UPnP, NTP & Summary": "Find UPnP routers, measure this PC's clock offset and copy a Markdown network summary. Reads only.",
+}
+_CONTROLS = {
+    "Choose File...": "Pick a single file to share.",
+    "Choose Folder...": "Pick a folder to share; its files can be listed and downloaded, not changed.",
+    "Select a file or folder to share over your LAN...": "The file or folder Start Share serves.",
+    "All LAN Interfaces (0.0.0.0)": "Where the share listens: every network on this PC, or only this PC (127.0.0.1).",
+    "Start Share": "Start a temporary read-only HTTP server for the chosen file or folder. Anyone who can reach this PC "
+                   "on that port can download it; there is no password. Windows Firewall may ask to allow it.",
+    "Stop Share": "Stop the HTTP server. Leaving this pane stops it too.",
+    "Copy URL": "Copy the address other devices open to download the share.",
+    "Clear Log": "Clear the list of requests shown. The share keeps running.",
+    "Scan Wi-Fi Profiles": "Read the Wi-Fi networks saved on this PC with netsh, including their keys where Windows allows it.",
+    "Copy Password": "Copy the selected network's Wi-Fi key to the clipboard.",
+    "Copy QR Payload": "Copy the WIFI:... text a phone camera reads to join the selected network.",
+    "Capture Baseline": "Record the network setup now, as the 'before' side of a comparison.",
+    "Capture After": "Record the network setup again, as the 'after' side.",
+    "Compare": "List what changed between the baseline and the after record.",
+    "Save Baseline JSON...": "Save the baseline to a JSON file, to compare against later.",
+    "Load Baseline JSON...": "Load a baseline saved earlier from a JSON file.",
+    "Discover Routers (SSDP)": "Send one SSDP search to 239.255.255.250:1900 and list the UPnP routers that answer.",
+    "NTP server hostname (e.g. pool.ntp.org)": "NTP server to compare this PC's clock with.",
+    "Check Clock Offset": "Ask the NTP server for the time over UDP 123 and show how far this PC's clock is off. The clock is not changed.",
+    "Generate Summary": "Build a short Markdown summary of this PC's network setup.",
+    "Copy Markdown": "Copy the generated summary to the clipboard.",
+}
+_FIELDS = {
+    "_port_spin": "Port the share listens on. 0 picks a free port automatically.",
+    "_ntp_server": "NTP server to compare this PC's clock with.",
+}
+_HEADERS = {
+    "IP": "Address of the device that answered.",
+    "Server": "Server text the device reported (vendor, firmware, UPnP version).",
+    "Location": "URL of the device's UPnP description.",
+    "USN": "The device's unique UPnP service name.",
+    "SSID": "Name of the saved Wi-Fi network.",
+    "Auth": "Authentication type, such as WPA2-Personal or WPA3-Personal.",
+    "Cipher": "Encryption cipher, such as CCMP (AES).",
+    "Key": "Whether Windows holds a key for this network (Present / Absent).",
+    "Password": "The saved key in clear text, as netsh shows it. Protected when Windows did not reveal it.",
+}
+
+
 def _copy_to_clipboard(text: str) -> None:
     cb = QGuiApplication.clipboard()
     if cb is not None:
@@ -810,6 +861,8 @@ class LanUtilitiesModule(BaseModule):
 
         lay.addWidget(tabs)
         self._tabs = tabs
+        from ui.help import pane_help
+        pane_help.apply(root, _INTRO, _CONTROLS, _HEADERS, _FIELDS, _TABS)
         self._widget = root
         return root
 

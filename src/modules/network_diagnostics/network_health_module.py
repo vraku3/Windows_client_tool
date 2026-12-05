@@ -383,10 +383,14 @@ class _DnsBenchmarkPane(QWidget):
         top.addWidget(self._status, 1)
 
         self._flush_btn = QPushButton("Flush DNS Cache")
+        self._flush_btn.setToolTip("Run ipconfig /flushdns: empty Windows' DNS resolver cache so names are looked up again. "
+                                   "No confirmation; nothing else changes.")
         self._flush_btn.clicked.connect(self._flush_dns)
         top.addWidget(self._flush_btn)
 
         self._run_btn = QPushButton("Run Benchmark")
+        self._run_btn.setToolTip("Send test DNS queries to public resolvers and this PC's own, and rank them by "
+                                 "measured latency and reliability. Changes no DNS setting.")
         self._run_btn.clicked.connect(self.run_benchmark)
         top.addWidget(self._run_btn)
         lay.addLayout(top)
@@ -452,11 +456,19 @@ class _DnsBenchmarkPane(QWidget):
     def _flush_dns(self) -> None:
         try:
             import subprocess
-            subprocess.run(["ipconfig.exe", "/flushdns"], capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self._status.setText("DNS resolver cache successfully flushed.")
+            from core.system_paths import system_file
+            done = subprocess.run([system_file("ipconfig.exe"), "/flushdns"], capture_output=True,
+                                  text=True, timeout=5,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if done.returncode != 0:
+                reason = (done.stdout or done.stderr or "").strip().splitlines()
+                raise OSError(reason[-1] if reason else f"ipconfig exited with code {done.returncode}")
+            self._status.setText("DNS resolver cache flushed.")
             set_role(self._status, "statusSuccess")
         except Exception as e:
+            logger.warning("DNS cache flush failed: %s", e)
             self._status.setText(f"Failed to flush DNS cache: {e}")
+            set_role(self._status, "statusError")
 
 
 class _PingPane(QWidget):

@@ -13,6 +13,7 @@ READ_ONLY = "Nothing here changes Windows settings. Reading needs no administrat
 PROCESS_ACTIONS = "Process actions can stop programs or change their scheduling; access to other users' processes may need administrator rights. Ending a process cannot recover its unsaved work."
 
 INTRO = {
+    "Timeline": "Read the changes and recovery attempts that modules of this app recorded, newest first. " + READ_ONLY,
     "Dashboard": "Choose a tab to see resource use, running programs, or hardware information. Most views only read information; process, service and power controls can change the PC, as explained on their tabs.",
     "Overview": "See live CPU, memory, disk and network use, plus findings that may need attention. Reading changes no Windows settings; quick tools open other utilities whose changes follow their own controls, and protected reads may need administrator rights.",
     "Processes": "See programs grouped as apps, background tasks and Windows processes, with current resource use. " + PROCESS_ACTIONS,

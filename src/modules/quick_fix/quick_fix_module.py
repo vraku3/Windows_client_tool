@@ -487,6 +487,12 @@ class QuickFixModule(BaseModule):
             btn.setObjectName("filterChip")
             btn.setCheckable(True)
             if cat_key == "All":
+                btn.setToolTip("Show every fix.")
+            elif label.endswith("Needs Attention"):
+                btn.setToolTip("Show only fixes whose last run failed or that a check flagged.")
+            else:
+                btn.setToolTip(f"Show only the {label} fixes.")
+            if cat_key == "All":
                 btn.setChecked(True)
             btn.clicked.connect(lambda checked, k=cat_key: self._on_chip_clicked(k))
             self._filter_chips[cat_key] = btn

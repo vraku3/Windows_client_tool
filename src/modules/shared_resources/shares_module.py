@@ -663,6 +663,17 @@ class _SmbProActionsTab(QWidget):
         self._bench_btn = QPushButton("Benchmark Share…")
         self._bench_btn.setObjectName("secPrimaryBtn")
         self._bench_btn.clicked.connect(self._on_benchmark_share)
+        self._create_share_btn.setToolTip('Share a folder on the network. A dialog asks for the name, folder and who may read or change it. Administrator rights are required.')
+        self._delete_share_btn.setToolTip('Stop sharing a folder, by share name. Asks first; the files on disk are not deleted.')
+        self._harden_smb_btn.setToolTip('Turn off SMBv1, require signing and encryption, and refuse guest access. Asks first; old devices that only speak SMBv1 or guest access lose access.')
+        self._map_drive_btn.setToolTip('Connect a drive letter to a network share. A dialog asks for the letter, the \\\\server\\share path and optional credentials.')
+        self._disconnect_drive_btn.setToolTip('Disconnect a mapped drive letter. Files on the share are not touched.')
+        self._disc_on_btn.setToolTip('Set the four Network Discovery services to Automatic and start them, so this PC sees and is seen in the Network folder.')
+        self._disc_off_btn.setToolTip('Stop and disable the four Network Discovery services. Asks first.')
+        self._mc_check_btn.setToolTip('Read the SMB Multichannel and compression settings. Changes nothing.')
+        self._mc_on_btn.setToolTip("Turn SMB Multichannel on for this PC's SMB server and client (several network paths per connection). Administrator rights are required.")
+        self._mc_off_btn.setToolTip("Turn SMB Multichannel off for this PC's SMB server and client. Administrator rights are required.")
+        self._bench_btn.setToolTip('Write a temporary test file of random data to a folder you choose, read it back and report MB/s. The file is removed afterwards.')
         self._bench_result_label = QLabel("Write: — MB/s   |   Read: — MB/s")
         self._bench_result_label.setObjectName("mono")
         bench_bar_layout.addWidget(self._bench_btn)
@@ -891,6 +902,15 @@ class _SmbProActionsTab(QWidget):
     def _on_toggle_discovery(self, enable: bool) -> None:
         from modules.shared_resources import smb_actions
         verb = "Enabling" if enable else "Disabling"
+        if not enable and QMessageBox.question(
+                self, "Turn off Network Discovery",
+                "Stop and DISABLE the four Network Discovery services (FDResPub, fdPHost, "
+                "SSDPSRV, upnphost)?\n\nThis PC stops appearing in other PCs' Network folder "
+                "and stops finding theirs. Network Discovery On sets them back to Automatic "
+                "and starts them. Administrator rights are required.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         self._start_worker(
             f"{verb} Windows Network Discovery services…",
             lambda: smb_actions.toggle_network_discovery_services(enable),

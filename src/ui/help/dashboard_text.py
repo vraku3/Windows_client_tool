@@ -289,6 +289,7 @@ FILTERS = {
     "Auto, not running": "automatic-start services that are not running; some may legitimately stop when idle",
     "Delayed start": "services configured for delayed automatic startup", "Trigger-start": "services with a Windows start trigger",
     "Custom account": "services configured with an account outside the app's built-in-account list",
+    "Unquoted path": "services whose program path contains a space and is not in quotes, so Windows could start a different program placed earlier on that path",
     "TCP": "TCP connection endpoints", "UDP": "UDP datagram endpoints",
     "Established": "TCP endpoints whose connection is established", "Listening": "endpoints listening for incoming connections",
     "Internet": "endpoints the app classifies as having a public remote address; this is not a security verdict",

@@ -183,7 +183,9 @@ def test_catalog_labels_and_tooltips_render_without_overlap(specs, qapp, tmp_pat
     table.setModel(model)
     table.setItemDelegate(SafetyDelegate(table))
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-    for column, width in enumerate((260, 100, 90, 120, 280, 110)):
+    # Label column 300 (path 240, same total): Segoe UI on windows-latest
+    # measured 221px for the widest label, so 260 left 38px of the 45 needed.
+    for column, width in enumerate((300, 100, 90, 120, 240, 110)):
         table.setColumnWidth(column, width)
     table.verticalHeader().setDefaultSectionSize(52)
     layout.addWidget(table)

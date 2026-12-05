@@ -263,6 +263,16 @@ def _arp_entries():
             logger.debug("Uninstall hive/view unreadable", exc_info=True)
 
 
+def _strictly_inside(path: str, root: str) -> bool:
+    """True when path is below root. Paths on different drives raise
+    ValueError in commonpath; that is "not inside", and must not stop the
+    check against the other Program Files root."""
+    try:
+        return os.path.commonpath([path, root]) == root and path != root
+    except ValueError:
+        return False
+
+
 def find_install_location(winget_id: str, package_name: str = "") -> Optional[str]:
     """An exact machine ARP identity inside a real Program Files folder."""
     roots = [os.path.normcase(os.path.realpath(value)) for name in
@@ -278,10 +288,11 @@ def find_install_location(winget_id: str, package_name: str = "") -> Optional[st
             continue
         try:
             real = os.path.normcase(os.path.realpath(location))
-            if any(os.path.commonpath([real, root]) == root and real != root for root in roots):
-                matches.append(real)
-        except (OSError, ValueError):
+        except OSError:
             logger.warning("Cannot validate install location %s", location, exc_info=True)
+            continue
+        if any(_strictly_inside(real, root) for root in roots):
+            matches.append(real)
     return matches[0] if len(matches) == 1 else None
 
 

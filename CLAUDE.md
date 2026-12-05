@@ -853,6 +853,15 @@ apps. The two removal queues are separate (`_remove_queue` vs
 `read_value`), `staging.py` collects pending changes, `applier.py` writes via
 `TweakEngine`, `reverting.py` undoes, `profile.py`/baselines compare.
 
+**`security_reader.py` is split by area into `readers/`** (2026-12-05):
+`security_reader.py` keeps the helpers (`_ps`, `_reg_read`, `_wmi_namespace`,
+...) and the aggregation (`get_overview_status`, `get_extended_status`) and
+re-exports every reader at its end, so `security_reader.check_x` still works.
+Tests patch helpers ON `security_reader`, so a moved reader calls them as
+`_sr._ps(...)` (and siblings' names as `_sr.<name>`), never by a direct
+import -- an imported copy would not see the patch. Never import a
+`readers.*` module directly; go through `security_reader`.
+
 **Attack Surface Reduction is per-rule, not one count** (2026-10-15).
 `asr_rules.py` (Qt-free) holds Microsoft's documented 18 client rules
 (GUID/name/why); `catalog/defender.py` gives each its own control that

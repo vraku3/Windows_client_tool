@@ -1402,6 +1402,12 @@ lhm_bridge, curves, controller, view) is tested with no hardware; only
 
 ### Driver Manager (`src/modules/driver_manager/`)
 
+**`DriverModule` is split over `_dm_updates.py` and `_dm_tools.py` mixins**
+(2026-12-05). They reach every name of `driver_module` as `_dm.<name>` at call
+time, because tests monkeypatch `driver_module.is_admin`, `.provider_for`,
+`.rollback_one`, `.QMessageBox`... -- a direct import in a mixin would not see
+the patch. Keep that when moving more methods out.
+
 Read, export, and (as of this pass) per-package uninstall for installed
 drivers. `requires_admin = False` — reading and exporting need no
 elevation; only `pnputil /delete-driver` and a backup to a

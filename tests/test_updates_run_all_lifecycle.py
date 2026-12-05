@@ -191,7 +191,7 @@ def test_wu_restart_result_colored_warning_not_error(qapp, tmp_path, monkeypatch
     app = SimpleNamespace(app_data_dir=tmp_path, config=_FakeConfig())
     tab = ui._WinUpdatesTab()
     tab.set_app(app)
-    monkeypatch.setattr(ui, "is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     u = WindowsUpdate(
         kb="KB5000001",
         title="Cumulative Update",

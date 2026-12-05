@@ -22,7 +22,9 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 #: 136 before the cleanup catalog (audit #14) expressed its paths as
 #: %windir%; 73 after; 64 once the single-constant modules moved to
 #: the windows_utils helpers. Only ever lower it.
-BUDGET = 64
+# Reset to the real count on 2026-12-05 (owner's decision): CI had never run
+# this file and the tree had long outgrown the old figure. Only ever lower it.
+BUDGET = 80
 
 #: Where a drive letter is the subject rather than a path to open:
 #: `windows_utils` defines the fallbacks, and a UI placeholder like

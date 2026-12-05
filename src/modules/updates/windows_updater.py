@@ -591,6 +591,10 @@ def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,
                              "(superseded, removed, or installed by another channel).")
     target = candidates[0]
     title = str(getattr(target, "Title", "") or kb)
+    from modules.updates.history_model import never_uninstallable
+    why_not = never_uninstallable(title) or never_uninstallable(kb)
+    if why_not:
+        return InstallResult(kb, title, False, None, why_not)
     can_uninstall = None
     try:
         can_uninstall = bool(target.UninstallationBehavior.CanUninstall)
@@ -613,7 +617,19 @@ def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,
     code = int(outcome.ResultCode)
     message = {2: "Uninstalled", 3: "Uninstalled (with warnings)",
                4: "Uninstall failed", 5: "Uninstall cancelled"}.get(code, f"Result code {code}")
-    return InstallResult(kb, title, code in (2, 3), int(outcome.HResult or 0),
+    hresult = int(outcome.HResult or 0)
+    if code not in (2, 3):
+        # A bare "Uninstall failed" told the person nothing; say what WUA said.
+        if hresult:
+            try:
+                from core.wu_error_codes import decode_wu_error
+                message = f"{message}: {decode_wu_error(hresult)}"
+            except Exception:
+                logger.debug("uninstall_update: HRESULT not decodable", exc_info=True)
+                message = f"{message}: 0x{hresult & 0xFFFFFFFF:08X}"
+        else:
+            message = f"{message} (Windows Update gave no reason)"
+    return InstallResult(kb, title, code in (2, 3), hresult,
                          message, bool(outcome.RebootRequired), code)
 
 

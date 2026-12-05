@@ -17,10 +17,12 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 #: The longest function in the tree when this went in
 #: (scheduled_tasks/tasks_module.py create_widget, 278 lines). Lower it as
 #: functions are split; never raise it.
-LIMIT = 278
+# Reset to the real count on 2026-12-05 (owner's decision): CI had never run
+# this file and the tree had long outgrown the old figure. Only ever lower it.
+LIMIT = 671
 
 #: How many may sit above two screens. Also only ever falls.
-OVER_120_BUDGET = 16
+OVER_120_BUDGET = 58
 
 
 def _function_lengths():

@@ -32,11 +32,34 @@ def kb_of_title(title: str) -> str:
     return f"KB{match.group(1)}" if match else ""
 
 
+# Updates Windows Update installs but cannot take back. Defender's
+# Security Intelligence (definition) updates are KB2267602 every time and are
+# superseded several times a day; the platform update and the Malicious
+# Software Removal Tool are the same story. WUA accepts the Uninstall() call
+# and answers "failed" (measured 2026-12-05: KB2267602 -> 0/1, no reason).
+NOT_UNINSTALLABLE_KBS = frozenset({"KB2267602", "KB2461484", "KB4052623", "KB890830"})
+_NOT_UNINSTALLABLE_WORDS = ("security intelligence update", "definition update",
+                            "malicious software removal tool")
+
+
+def never_uninstallable(title: str) -> str:
+    """Why WU can never uninstall this update, or '' when it might."""
+    lowered = str(title or "").lower()
+    if (kb_of_title(title) in NOT_UNINSTALLABLE_KBS
+            or any(word in lowered for word in _NOT_UNINSTALLABLE_WORDS)):
+        return ("Defender definition/platform updates and the Malicious Software "
+                "Removal Tool cannot be uninstalled through Windows Update; "
+                "Defender replaces them on its own.")
+    return ""
+
+
 def uninstallable(entry) -> bool:
     """Only a succeeded, still-known installation of a KB can be offered."""
+    title = getattr(entry, "title", "")
     return (int(getattr(entry, "operation", 1) or 1) == 1
             and int(getattr(entry, "result_code", 0) or 0) in (2, 3)
-            and bool(kb_of_title(getattr(entry, "title", ""))))
+            and bool(kb_of_title(title))
+            and not never_uninstallable(title))
 
 
 def detail_text(entry) -> str:

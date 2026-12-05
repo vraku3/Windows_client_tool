@@ -1933,6 +1933,8 @@ class _WinUpdatesTab(QWidget):
             text = f"{len(successful)}/{len(results)} uninstalled.{note}"
             self._status_lbl.setText(text)
             self._log.appendPlainText(text)
+            for r in failed:
+                self._log.appendPlainText(f"  {r.kb}: {r.message}")
             from core.timeline import record
             for result in results:
                 record(getattr(app, "app_data_dir", None), "updates",

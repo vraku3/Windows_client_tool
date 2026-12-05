@@ -439,6 +439,7 @@ def _local_windows_network_context() -> str:
         ip_str = ", ".join(ips[:4]) if ips else "unknown"
         return f"Host `{host}` | Local IPv4(s): `{ip_str}`"
     except Exception:
+        logger.warning("_local_windows_network_context: falling back after an error", exc_info=True)
         return ""
 
 

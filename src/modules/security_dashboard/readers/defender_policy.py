@@ -135,8 +135,9 @@ def _threat_check(level_name: str, pref: str):
                 "available": True, "value": v,
                 "details": [(f"{level_name} Threat Action", lbl)],
                 "enabled": protected}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "_threat_check", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 
 # `def`, not `check_x = lambda: ...`: a lambda's __name__ is '<lambda>', which

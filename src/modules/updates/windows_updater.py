@@ -294,6 +294,7 @@ def download_size_mb(updates: List[WindowsUpdate], warn: Callable[[str], None]) 
             try:
                 size = float(update.identity.MinDownloadSize) / (1024 * 1024)
             except Exception:
+                logger.debug("download_size_mb: falling back after an error", exc_info=True)
                 size = update.min_size_mb
             size = max(size if math.isfinite(size) else 0, 10 * 1024)
             warn(f"Windows Update: {update.title}: size uncertain; budgeting {size:.0f} MB")
@@ -370,10 +371,12 @@ def fetch_pending_updates(
             try:
                 release_date = str(u.LastDeploymentChangeTime)[:10]
             except Exception:
+                logger.debug("fetch_pending_updates: falling back after an error", exc_info=True)
                 release_date = "Unknown"
             try:
                 hidden = bool(u.IsHidden)
             except Exception:
+                logger.debug("fetch_pending_updates: falling back after an error", exc_info=True)
                 hidden = False
             kb_ids = [str(k) for k in kb_list]
             support_url = _com_str(u, "SupportUrl")
@@ -452,6 +455,7 @@ def _update_type(u) -> Optional[int]:
     try:
         return int(u.Type)
     except Exception:                                    # late-bound COM refused the field
+        logger.debug("_update_type: falling back after an error", exc_info=True)
         return None
 
 
@@ -471,10 +475,12 @@ def is_held_amd_display_driver(u) -> bool:
         cls = str(getattr(u, "DriverClass", "") or "").lower()
         maker = str(getattr(u, "DriverManufacturer", "") or "").lower()
     except Exception:                                    # late-bound COM refused the field
+        logger.debug("is_held_amd_display_driver: falling back after an error", exc_info=True)
         cls = maker = ""
     try:
         title = str(getattr(u, "Title", "") or "").lower()
     except Exception:                                    # late-bound COM refused the field
+        logger.debug("is_held_amd_display_driver: falling back after an error", exc_info=True)
         title = ""
     # Either source is enough: metadata can be partial (a class with no
     # maker), and a hold missed here installs the driver the user refuses.
@@ -487,6 +493,7 @@ def is_held_amd_display_driver(u) -> bool:
     try:
         hwid = str(getattr(u, "DriverHardwareID", "") or "").upper()
     except Exception:                                    # late-bound COM refused the field
+        logger.debug("is_held_amd_display_driver: falling back after an error", exc_info=True)
         hwid = ""
     return by_metadata or by_title or "VEN_1002" in hwid
 
@@ -525,6 +532,20 @@ def unhide_update(update: WindowsUpdate) -> None:
         raise RuntimeError("Update has no live COM identity - re-scan first.")
     update.identity.IsHidden = False
     update.is_hidden = False
+
+
+def _kb_ids(item) -> List[str]:
+    """The bare KB numbers an IUpdate lists in KBArticleIDs ("5034441", no "KB").
+
+    Unreadable means none: the caller also matches the KB in the title.
+    """
+    try:
+        ids = item.KBArticleIDs
+        return [str(ids.Item(j)).strip().upper().removeprefix("KB")
+                for j in range(int(ids.Count))]
+    except Exception:
+        logger.debug("_kb_ids: KBArticleIDs unreadable", exc_info=True)
+        return []
 
 
 def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,

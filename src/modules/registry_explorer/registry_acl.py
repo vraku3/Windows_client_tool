@@ -115,6 +115,7 @@ def _lookup_name(sid, lookup: Callable) -> str:
         name, domain, _kind = lookup(None, sid)
         return f"{domain}\\{name}" if domain else name
     except Exception:                                   # noqa: BLE001
+        logger.debug("_lookup_name: falling back after an error", exc_info=True)
         sid_string = win32security.ConvertSidToStringSid(sid)
         return _WELL_KNOWN_SID_NAMES.get(sid_string, sid_string)
 

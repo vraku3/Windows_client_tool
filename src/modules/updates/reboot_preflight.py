@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 from modules.updates.run_checkpoint import item_summary, unfinished
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -84,6 +87,7 @@ def read_power_status() -> tuple[Optional[bool], Optional[int]]:
         battery_pct = pct if pct <= 100 else None
         return on_battery, battery_pct
     except Exception:
+        logger.warning("read_power_status: falling back after an error", exc_info=True)
         return None, None
 
 
@@ -101,6 +105,7 @@ def is_msi_installer_busy() -> bool:
             return True
         return False
     except Exception:
+        logger.warning("is_msi_installer_busy: falling back after an error", exc_info=True)
         return False
 
 
@@ -122,6 +127,7 @@ def is_metered_network() -> Optional[bool]:
                     continue
         return False
     except Exception:
+        logger.warning("is_metered_network: falling back after an error", exc_info=True)
         return None
 
 

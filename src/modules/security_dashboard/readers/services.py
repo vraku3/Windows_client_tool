@@ -75,9 +75,9 @@ def _svc_check(name: str, label: str, running_bad: bool = True) -> Dict[str, Any
                 "start_type": facts["start_label"],
                 "details": [(label, f"{facts['status_label']} "
                                     f"({facts['start_label']} start)")]}
-    except Exception:
-        return {"status": "Error", "color": "amber",
-                "details": [(label, "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "_svc_check", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [(label, f"Check failed: {exc}")]}
 
 def _svc_toggle(name: str, label: str, enabled: bool) -> Dict[str, Any]:
     before = _sr._svc_check(name, label, running_bad=True)
@@ -134,8 +134,9 @@ def check_service_defender_status():
         return {"status": "Running" if running else "Stopped", "color": "green" if running else "red",
                 "available": True,
                 "details": [("Defender Service", "Running" if running else "Stopped")], "enabled": running}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("WinDefend", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_service_defender_status", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("WinDefend", f"Check failed: {exc}")]}
 
 # Service toggles live ~500 lines above as `def set_service_*`, using
 # _set_service_startup. There used to be a second set of them here, as

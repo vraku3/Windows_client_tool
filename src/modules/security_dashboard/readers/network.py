@@ -39,8 +39,9 @@ def check_llmnr() -> Dict[str, Any]:
                 "enabled": not disabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_llmnr", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_netbios_tcpip() -> Dict[str, Any]:
     try:
@@ -86,8 +87,9 @@ def check_netbios_tcpip() -> Dict[str, Any]:
                 "enabled": not disabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_netbios_tcpip", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 #: Bit 0x08 of DefaultConnectionSettings byte 8 is "Automatically detect
 #: settings" -- the switch that makes this machine ask the network where its
@@ -139,8 +141,9 @@ def check_wpad() -> Dict[str, Any]:
                 "enabled": enabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_wpad", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_mdns() -> Dict[str, Any]:
     try:
@@ -158,8 +161,9 @@ def check_mdns() -> Dict[str, Any]:
                 "enabled": not disabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_mdns", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_winrm() -> Dict[str, Any]:
     try:
@@ -177,8 +181,9 @@ def check_winrm() -> Dict[str, Any]:
         return {"status": "Running" if running else "Stopped",
                 "color": "red" if running else "green", "available": True,
                 "details": [("WinRM", "Running" if running else "Stopped")], "enabled": running}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_winrm", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_remote_registry() -> Dict[str, Any]:
     try:
@@ -196,8 +201,9 @@ def check_remote_registry() -> Dict[str, Any]:
         return {"status": "Running" if running else "Stopped",
                 "color": "red" if running else "green", "available": True,
                 "details": [("Remote Registry", "Running" if running else "Stopped")], "enabled": running}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_remote_registry", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def _telnet_from_disk() -> Optional[Dict[str, Any]]:
     """Is the Telnet Client installed? Its binary is the feature's payload.
@@ -249,11 +255,11 @@ def check_telnet() -> Dict[str, Any]:
         return {"status": "Enabled" if enabled else "Disabled",
                 "color": "red" if enabled else "green", "available": True,
                 "details": [("Telnet Client", state)], "enabled": enabled}
-    except Exception:
+    except Exception as exc:
         # No reading was taken; `available: False` keeps read() from falling
         # through to read_value and inventing one.
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+        logger.warning("%s: check failed", "check_telnet", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_smb_signing() -> Dict[str, Any]:
     try:
@@ -267,8 +273,9 @@ def check_smb_signing() -> Dict[str, Any]:
                 "details": [("SMB Client Signing Required", "Yes" if required else "No")], "enabled": required}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_smb_signing", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_smb_server_signing() -> Dict[str, Any]:
     try:
@@ -282,8 +289,9 @@ def check_smb_server_signing() -> Dict[str, Any]:
                 "details": [("SMB Server Signing Required", "Yes" if required else "No")], "enabled": required}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_smb_server_signing", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_smb_guest_auth() -> Dict[str, Any]:
     """Read SMB insecure guest authentication policy without elevation.
@@ -316,8 +324,9 @@ def check_smb_guest_auth() -> Dict[str, Any]:
         }
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_smb_guest_auth", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ntlm_level() -> Dict[str, Any]:
     try:
@@ -336,8 +345,9 @@ def check_ntlm_level() -> Dict[str, Any]:
                 "details": [("LM Compatibility Level", f"Level {val} — {label}")]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ntlm_level", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_network_profile() -> Dict[str, Any]:
     try:
@@ -357,8 +367,9 @@ def check_network_profile() -> Dict[str, Any]:
                 "color": "green" if public else "amber",
                 "available": True, "category": label,
                 "details": [("Network Category", label)]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_network_profile", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 #: Get-NetFirewallProfile's DefaultInbound/OutboundAction, read off the live
 #: cmdlet's own enum: NotConfigured=0, Allow=2, Block=4. Nothing maps 0 to
@@ -411,8 +422,9 @@ def check_firewall_stealth() -> Dict[str, Any]:
                            else "Inbound Allowed on " + ", ".join(allowed)),
                 "color": "green" if stealth_ok else "red",
                 "available": True, "enabled": stealth_ok, "details": details}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_firewall_stealth", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 
 def check_firewall_outbound() -> Dict[str, Any]:
@@ -448,8 +460,9 @@ def check_firewall_outbound() -> Dict[str, Any]:
                            else "Outbound Allowed on " + ", ".join(open_profiles)),
                 "color": "green" if all_blocked else "amber",
                 "available": True, "enabled": all_blocked, "details": details}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_firewall_outbound", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 
 #: HKLM\...\FirewallPolicy is the same branch CLAUDE.md already documents as
@@ -494,8 +507,9 @@ def check_firewall_logging() -> Dict[str, Any]:
                 "available": True, "enabled": all_on, "details": details}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_firewall_logging", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 
 def check_listening_ports() -> Dict[str, Any]:
@@ -508,8 +522,9 @@ def check_listening_ports() -> Dict[str, Any]:
         color = "green" if count <= 20 else ("amber" if count <= 40 else "red")
         return {"status": f"{count} listening", "color": color,
                 "details": [("Listening Ports", str(count))]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_listening_ports", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_rdp_nla() -> Dict[str, Any]:
     try:
@@ -524,8 +539,9 @@ def check_rdp_nla() -> Dict[str, Any]:
         return {"status": "Not Configured", "color": "amber", "details": [("RDP NLA", "Not set")]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_rdp_nla", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_anonymous_restrict() -> Dict[str, Any]:
     try:
@@ -542,8 +558,9 @@ def check_anonymous_restrict() -> Dict[str, Any]:
                 "available": True, "enabled": False, "details": details}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_anonymous_restrict", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_admin_shares() -> Dict[str, Any]:
     try:
@@ -555,8 +572,9 @@ def check_admin_shares() -> Dict[str, Any]:
                 "details": [("Admin Shares (C$, ADMIN$)", "On — lateral movement risk")], "enabled": True}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_admin_shares", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_autorun() -> Dict[str, Any]:
     """Whether AutoRun can still run something from a drive.
@@ -581,6 +599,6 @@ def check_autorun() -> Dict[str, Any]:
                 "details": [("AutoRun", "No policy set, so AutoRun can run")]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_autorun", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}

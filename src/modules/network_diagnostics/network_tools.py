@@ -299,6 +299,7 @@ def packet_capture_unavailable_reason() -> Optional[str]:
     try:
         import scapy.all  # noqa: F401
     except Exception:
+        logger.warning("packet_capture_unavailable_reason: falling back after an error", exc_info=True)
         return (
             "Packet capture requires the optional 'scapy' package and the Npcap driver.\n"
             "Install with: pip install scapy\n"

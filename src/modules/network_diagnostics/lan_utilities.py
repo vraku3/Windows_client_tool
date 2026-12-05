@@ -642,6 +642,7 @@ def parse_ssdp_response(raw_bytes: bytes, sender_ip: str = "") -> Optional[Dict[
     try:
         text = raw_bytes.decode("utf-8", errors="replace")
     except Exception:
+        logger.warning("parse_ssdp_response: falling back after an error", exc_info=True)
         return None
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]

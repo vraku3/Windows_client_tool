@@ -51,11 +51,20 @@ def check_firewall() -> Dict[str, Any]:
         fw = win32com.client.Dispatch("HNetCfg.FwPolicy2")
         profile_names = {1: "Domain", 2: "Private", 4: "Public"}
         enabled = {}
+        unread = {}
         for profile_type, name in profile_names.items():
             try:
                 enabled[name] = bool(fw.FirewallEnabled(profile_type))
-            except Exception:
-                enabled[name] = False
+            except Exception as exc:
+                # A refused read is not "Off": an unreadable profile used to
+                # count as disabled and turn the card red.
+                logger.warning("check_firewall: %s profile unreadable", name, exc_info=True)
+                unread[name] = exc
+        if unread:
+            details = [(k, "On" if v else "Off") for k, v in enabled.items()]
+            details += [(k, f"Could not read: {e}") for k, e in unread.items()]
+            return {"status": "Unknown", "color": "amber", "available": False,
+                    "details": details}
         all_on = all(enabled.values())
         any_on = any(enabled.values())
         return {
@@ -65,7 +74,9 @@ def check_firewall() -> Dict[str, Any]:
             "details": [(k, "On" if v else "Off") for k, v in enabled.items()]
         }
     except Exception as e:
-        return {"status": f"Error: {e}", "color": "amber", "details": []}
+        logger.warning("check_firewall failed", exc_info=True)
+        return {"status": f"Error: {e}", "color": "amber", "available": False,
+                "details": [("Error", f"Could not read: {e}")]}
 
 
 def check_bitlocker() -> Dict[str, Any]:
@@ -263,9 +274,9 @@ def check_hvci() -> Dict[str, Any]:
             status, color = "Disabled", "red"
         return {"status": status, "color": color, "available": True,
                 "enabled": hvci_on, "details": details}
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": [("HVCI", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_hvci", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("HVCI", f"Check failed: {exc}")]}
 
 
 def is_credential_guard_licensed() -> bool:
@@ -360,9 +371,9 @@ def check_tamper_protection() -> Dict[str, Any]:
         status_obj = c.MSFT_MpComputerStatus()[0]
         try:
             tamper = bool(status_obj.IsTamperProtected)
-        except Exception:
-            return {"status": "Unknown (pre-1903?)", "color": "amber",
-                    "details": [("Tamper Protection", "Not supported on this build")]}
+        except Exception as exc:
+            logger.warning("%s: check failed", "check_tamper_protection", exc_info=True)
+            return {"status": "Unknown (pre-1903?)", "color": "amber", "available": False, "details": [("Tamper Protection", f"Not supported on this build? ({exc})")]}
         if tamper:
             return {"status": "On", "color": "green",
                     "details": [("Tamper Protection", "On")], "enabled": True}

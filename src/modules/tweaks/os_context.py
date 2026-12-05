@@ -185,6 +185,7 @@ class OSContext:
         try:
             return int(sys.getwindowsversion().build)
         except Exception:
+            logger.warning("_read_build: falling back after an error", exc_info=True)
             return 0
 
     def service_exists(self, name: str) -> Optional[bool]:

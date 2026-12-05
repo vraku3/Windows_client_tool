@@ -6,6 +6,9 @@ import io
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, List, Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 _KB = re.compile(r"\bKB(\d{6,8})\b", re.I)
 
@@ -46,6 +49,7 @@ def detail_text(entry) -> str:
         from core.wu_error_codes import decode_wu_error
         return decode_wu_error(hresult)
     except Exception:
+        logger.debug("detail_text: falling back after an error", exc_info=True)
         return f"0x{hresult & 0xFFFFFFFF:08X}"
 
 

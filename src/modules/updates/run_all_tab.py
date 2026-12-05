@@ -645,6 +645,7 @@ class _RunAllTab(QWidget):
             try:
                 return bool(win.isActiveWindow())
             except Exception:
+                logger.warning("_is_visible_to_user: falling back after an error", exc_info=True)
                 return True
         return True
 

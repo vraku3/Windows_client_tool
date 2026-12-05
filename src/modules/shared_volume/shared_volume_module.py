@@ -322,6 +322,7 @@ class SharedVolumeWidget(QWidget):
         try:
             outs = list_audio_outputs()
         except Exception:
+            logger.warning("_poll_usb_changes: falling back after an error", exc_info=True)
             return
         sig = tuple(f"{o.device_id}:{o.is_default}" for o in outs)
         if sig != self._last_device_sig:

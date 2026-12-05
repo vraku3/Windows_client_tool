@@ -118,8 +118,9 @@ def check_spectre_v2() -> Dict[str, Any]:
                 "details": [("BTI Hardware", "Present" if hw else "N/A"),
                             ("BTI OS Support", "Enabled" if os_ok else "Disabled"),
                             ("Retpoline", "Enabled" if retpoline else "N/A")], "enabled": enabled}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("Spectre v2", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_spectre_v2", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Spectre v2", f"Check failed: {exc}")]}
 
 def check_meltdown() -> Dict[str, Any]:
     """Meltdown (CVE-2017-5754)."""
@@ -138,8 +139,9 @@ def check_meltdown() -> Dict[str, Any]:
         return {"status": status, "color": color, "available": True,
                 "details": [("Hardware Vulnerable", str(hw_vuln)), ("KVA Shadow", "On" if kva_enabled else "Off"),
                             ("KVA Required", str(kva_required))], "enabled": not hw_vuln or kva_enabled}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("Meltdown", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_meltdown", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Meltdown", f"Check failed: {exc}")]}
 
 def check_l1tf() -> Dict[str, Any]:
     """L1TF/Foreshadow (CVE-2018-3615, -3620, -3646)."""
@@ -158,8 +160,9 @@ def check_l1tf() -> Dict[str, Any]:
                 "color": "green" if enabled else "red", "available": True,
                 "details": [("OS Support", "Present" if os_present else "N/A"),
                             ("OS Enabled", "Yes" if os_enabled else "No")], "enabled": enabled}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("L1TF", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_l1tf", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("L1TF", f"Check failed: {exc}")]}
 
 def check_mds() -> Dict[str, Any]:
     """MDS/Zombieload (CVE-2018-12126/127/130, CVE-2019-11091)."""
@@ -175,8 +178,9 @@ def check_mds() -> Dict[str, Any]:
         return {"status": "Mitigated" if os_present else "Vulnerable (no OS support)",
                 "color": "green" if os_present else "red", "available": True,
                 "details": [("OS MDS Support", "Present" if os_present else "Absent")], "enabled": os_present}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("MDS", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_mds", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("MDS", f"Check failed: {exc}")]}
 
 def check_ssbd() -> Dict[str, Any]:
     """Spectre v4 / SSBD (CVE-2018-3639)."""
@@ -193,8 +197,9 @@ def check_ssbd() -> Dict[str, Any]:
         return {"status": status, "color": color, "available": True,
                 "details": [("HW Support", str(hw_present)), ("OS Support", str(os_present)),
                             ("System-Wide", "Yes" if sys_enabled else "No")], "enabled": enabled}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("SSBD/Spectre v4", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ssbd", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("SSBD/Spectre v4", f"Check failed: {exc}")]}
 
 def check_swapgs() -> Dict[str, Any]:
     """SWAPGS (CVE-2019-1125)."""
@@ -223,12 +228,12 @@ def check_swapgs() -> Dict[str, Any]:
                             ("BhbEnabled", str(enabled)),
                             ("Disabled by policy", str(by_policy))],
                 "enabled": enabled}
-    except Exception:
+    except Exception as exc:
         # "N/A" here (not "Unknown") used to be swept into the aggregate's
         # "mitigated" bucket by its "N/A" substring check -- an unexpected
         # exception told the user they were protected against SWAPGS.
-        return {"status": "Unknown", "color": "amber", "available": False,
-                "details": [("SWAPGS", "Check failed")]}
+        logger.warning("%s: check failed", "check_swapgs", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("SWAPGS", f"Check failed: {exc}")]}
 
 def check_tsx_async_abort() -> Dict[str, Any]:
     """TSX Async Abort / TAA (CVE-2019-11135) — checked via MDS/SBDR/FBSDP."""
@@ -241,8 +246,9 @@ def check_tsx_async_abort() -> Dict[str, Any]:
                 "available": True,
                 "details": [("SBDR HW Vulnerable", str(d.get("SBDRSSDPHardwareVulnerable", "?"))),
                             ("FBSDP HW Vulnerable", str(d.get("FBSDPHardwareVulnerable", "?")))]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("TAA", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_tsx_async_abort", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("TAA", f"Check failed: {exc}")]}
 
 def check_srbds() -> Dict[str, Any]:
     """SRBDS/CrossTalk (CVE-2020-0543) — checked via SBDR."""
@@ -253,8 +259,9 @@ def check_srbds() -> Dict[str, Any]:
         ok = not d.get("SBDRSSDPHardwareVulnerable", True)
         return {"status": "Not vulnerable (HW)" if ok else "Unknown", "color": "green" if ok else "amber",
                 "available": True, "details": [("SBDR HW", "Immune" if ok else "Unknown")]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("SRBDS", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_srbds", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("SRBDS", f"Check failed: {exc}")]}
 
 def check_retbleed() -> Dict[str, Any]:
     """Retbleed (CVE-2022-29900/29901)."""
@@ -269,8 +276,9 @@ def check_retbleed() -> Dict[str, Any]:
                 "available": True,
                 "details": [("Branch Confusion", "HW Immune" if branch_ok else "Unknown"),
                             ("Retpoline", "On" if retpoline else "Off")]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("Retbleed", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_retbleed", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Retbleed", f"Check failed: {exc}")]}
 
 def check_mmio_stale_data() -> Dict[str, Any]:
     """MMIO Stale Data (CVE-2022-21123/125/127/166) — checked via FBClear."""
@@ -301,12 +309,12 @@ def check_mmio_stale_data() -> Dict[str, Any]:
         return {"status": "Not enabled" if present else "No OS support",
                 "color": "amber", "available": True,
                 "details": details, "enabled": False}
-    except Exception:
+    except Exception as exc:
         # Same reasoning as check_swapgs's except-branch above: "N/A" read
         # as "mitigated" to the aggregate's classifier, so an exception here
         # told the user they were protected against MMIO Stale Data.
-        return {"status": "Unknown", "color": "amber", "available": False,
-                "details": [("MMIO", "Check failed")]}
+        logger.warning("%s: check failed", "check_mmio_stale_data", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("MMIO", f"Check failed: {exc}")]}
 
 def check_downfall_gds() -> Dict[str, Any]:
     """Downfall / GDS (CVE-2022-40982)."""
@@ -319,8 +327,9 @@ def check_downfall_gds() -> Dict[str, Any]:
         return {"status": "Not vulnerable (HW immune)" if immune else status,
                 "color": "green" if immune else "amber", "available": True,
                 "details": [("GDS Status", str(status))]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("Downfall", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_downfall_gds", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Downfall", f"Check failed: {exc}")]}
 
 def check_zenbleed() -> Dict[str, Any]:
     """Zenbleed (CVE-2023-20593) — AMD Zen 2."""
@@ -333,8 +342,9 @@ def check_zenbleed() -> Dict[str, Any]:
         return {"status": "Mitigated" if mitigated else "Unknown",
                 "color": "green" if mitigated else "amber", "available": True,
                 "details": [("Divide by Zero", str(d.get("DivideByZeroStatus", "N/A")))]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("Zenbleed", "N/A")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_zenbleed", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Zenbleed", f"Could not read: {exc}")]}
 
 def check_inception() -> Dict[str, Any]:
     """Inception (CVE-2023-20569) — AMD Zen 3/4, checked via SRSO."""
@@ -353,9 +363,9 @@ def check_inception() -> Dict[str, Any]:
         status, color, ok = labels[_sr._speculation_status(raw)]
         return {"status": status, "color": color, "available": True,
                 "details": [("SRSO Status", str(raw or "N/A"))], "enabled": ok}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "available": False,
-                "details": [("Inception", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_inception", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Inception", f"Check failed: {exc}")]}
 
 def check_rfds() -> Dict[str, Any]:
     """RFDS (CVE-2023-28746) — Register File Data Sampling (Atom)."""
@@ -368,8 +378,9 @@ def check_rfds() -> Dict[str, Any]:
         return {"status": "Not vulnerable (HW immune)" if immune else "Unknown",
                 "color": "green" if immune else "amber", "available": True,
                 "details": [("RFDS Status", str(d.get("RfdsStatus", "N/A")))]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("RFDS", "N/A")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_rfds", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("RFDS", f"Could not read: {exc}")]}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -515,9 +526,9 @@ def check_smb_ghost() -> Dict[str, Any]:
                             ("Windows build", str(build))]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "available": False,
-                "details": [("SMBGhost", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_smb_ghost", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("SMBGhost", f"Check failed: {exc}")]}
 
 def check_sam_hive_permissions() -> Dict[str, Any]:
     """HiveNightmare (CVE-2021-36934) — SAM file readable by non-admin (Win10/11 pre-July 2021)."""
@@ -562,9 +573,9 @@ def check_sam_hive_permissions() -> Dict[str, Any]:
         return {"status": "Exposed (vulnerable)", "color": "red",
                 "available": True, "enabled": False,
                 "details": [("SAM ACL", "BUILTIN\\Users has read access!")]}
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "available": False,
-                "details": [("HiveNightmare", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_sam_hive_permissions", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("HiveNightmare", f"Check failed: {exc}")]}
 
 def check_ntlm_relay_protection() -> Dict[str, Any]:
     """NTLM relay attack mitigations (PetitPotam, DFSCoerce, etc.)."""
@@ -647,6 +658,7 @@ def check_windows_defender_cve_mitigations(
                 vulnerable += 1
                 details.append((name, f"CHECK: {s[:40]}"))
         except Exception:
+            logger.warning("check_windows_defender_cve_mitigations: falling back after an error", exc_info=True)
             na += 1
             details.append((name, "Check failed"))
     if vulnerable > 0:

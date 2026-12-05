@@ -81,6 +81,7 @@ def _get_app_config():
         inst = App._instance if hasattr(App, "_instance") else None
         return getattr(inst, "config", None) if inst is not None else None
     except Exception:
+        logger.debug("_get_app_config: falling back after an error", exc_info=True)
         return None
 
 

@@ -8,6 +8,9 @@ from typing import Optional
 
 from modules.packet_analyzer.capture.backends import find_wireshark_binary
 from modules.packet_analyzer.store.models import ProtocolField, ProtocolLayer
+import logging
+
+logger = logging.getLogger(__name__)
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -102,4 +105,5 @@ def dissect_packet_with_tshark(
                 )
         return tuple(layers) if layers else None
     except Exception:
+        logger.warning("dissect_packet_with_tshark: falling back after an error", exc_info=True)
         return None

@@ -299,6 +299,7 @@ class GameModeModule(BaseModule):
             from core.operation_lock import active_owner
             owner = active_owner()
         except Exception:
+            logger.warning("_auto_on: falling back after an error", exc_info=True)
             owner = None
         if owner:
             self._append(f"{session.WARN}\tAuto-ON skipped: {owner} is running.")
@@ -1139,6 +1140,7 @@ class GameModeModule(BaseModule):
             try:
                 alive = game_library.running_game(bound, system.processes())
             except Exception:
+                logger.warning("_enforce: falling back after an error", exc_info=True)
                 alive = None
             if alive:
                 self._saw_game = True
@@ -1206,6 +1208,7 @@ class GameModeModule(BaseModule):
             try:
                 procs = self._system.processes()
             except Exception:
+                logger.warning("_maybe_auto_on: falling back after an error", exc_info=True)
                 return
             matched_game = ""
             for game_path in candidates:

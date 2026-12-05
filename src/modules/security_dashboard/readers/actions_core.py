@@ -250,6 +250,7 @@ def get_security_events(count: int = 30) -> List[Dict[str, str]]:
                     dt = datetime.fromisoformat(tc[:19])
                     current["time"] = dt.strftime("%Y-%m-%d %H:%M")
                 except Exception:
+                    logger.debug("get_security_events: falling back after an error", exc_info=True)
                     current["time"] = tc[:16]
             elif line.startswith("Message:"):
                 current["message"] = line.split(":", 1)[1].strip()

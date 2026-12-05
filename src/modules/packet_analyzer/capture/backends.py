@@ -40,6 +40,7 @@ def is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("is_admin: falling back after an error", exc_info=True)
         return False
 
 
@@ -491,6 +492,7 @@ class ScapyBackend(CaptureBackend):
 
                 scapy_ok = importlib.util.find_spec("scapy") is not None
             except Exception:
+                logger.warning("probe: falling back after an error", exc_info=True)
                 scapy_ok = False
         avail = bool(npcap_ok and scapy_ok)
         return BackendInfo(

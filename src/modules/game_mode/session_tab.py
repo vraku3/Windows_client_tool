@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog,
 from PyQt6.QtCore import Qt
 
 from core.table_ui import set_role
+from core.widget_life import widget_is_valid
 from core.worker import Worker
 from ui.error_banner import ErrorBanner
 from ui.table_style import apply_table_style

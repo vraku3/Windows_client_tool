@@ -26,8 +26,9 @@ def check_guest_account() -> Dict[str, Any]:
         active = "Account active" in out and "Yes" in out
         return {"status": "Active" if active else "Inactive", "color": "red" if active else "green",
                 "details": [("Guest Account", "Active" if active else "Disabled")], "enabled": active}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Guest", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_guest_account", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Guest", f"Check failed: {exc}")]}
 
 def check_autologon() -> Dict[str, Any]:
     try:
@@ -40,8 +41,9 @@ def check_autologon() -> Dict[str, Any]:
                 "available": True, "enabled": active}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("AutoLogon", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_autologon", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("AutoLogon", f"Check failed: {exc}")]}
 
 def check_last_username_hidden() -> Dict[str, Any]:
     try:
@@ -51,8 +53,9 @@ def check_last_username_hidden() -> Dict[str, Any]:
                 "details": [("Last Username", "Hidden on logon" if hidden else "Shown (less secure)")], "enabled": hidden}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_last_username_hidden", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_screensaver_secure() -> Dict[str, Any]:
     try:
@@ -64,8 +67,9 @@ def check_screensaver_secure() -> Dict[str, Any]:
                 "available": True, "enabled": secure}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_screensaver_secure", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_screensaver_active() -> Dict[str, Any]:
     try:
@@ -79,8 +83,9 @@ def check_screensaver_active() -> Dict[str, Any]:
                 "details": [("Screen Saver", "None")], "enabled": False}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_screensaver_active", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_dns_servers() -> Dict[str, Any]:
     try:
@@ -93,8 +98,9 @@ def check_dns_servers() -> Dict[str, Any]:
         details = [("DNS Server", s) for s in servers[:3]]
         return {"status": f"{len(servers)} server(s)", "color": "green",
                 "details": details or [("DNS", "DHCP-assigned")]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_dns_servers", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ntp_sync() -> Dict[str, Any]:
     try:
@@ -109,8 +115,9 @@ def check_ntp_sync() -> Dict[str, Any]:
             return {"status": f"Synced to {source}", "color": "green",
                     "details": [("NTP Source", source)]}
         return {"status": "Unknown", "color": "amber", "details": [("NTP", "No source found")]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ntp_sync", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 # Screen saver toggles
 def set_screensaver_secure(enabled: bool) -> Dict[str, Any]:
@@ -150,9 +157,9 @@ def _event_log_size(log: str, label: str, green_at: int) -> Dict[str, Any]:
         return {"status": f"{mb:.0f} MB", "color": color, "available": True,
                 "megabytes": int(mb),
                 "details": [(label, f"{mb:.0f} MB")]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "_event_log_size", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 
 def check_security_log_size() -> Dict[str, Any]:

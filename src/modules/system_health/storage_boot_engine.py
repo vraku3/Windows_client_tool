@@ -286,6 +286,7 @@ def query_volumes_integrity() -> List[VolumeIntegrity]:
     try:
         partitions = psutil.disk_partitions(all=False)
     except Exception:
+        logger.warning("query_volumes_integrity: falling back after an error", exc_info=True)
         partitions = []
 
     for part in partitions:

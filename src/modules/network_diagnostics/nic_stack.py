@@ -786,6 +786,7 @@ def _parse_cert_time(raw: str) -> Optional[datetime]:
         ts = ssl.cert_time_to_seconds(raw)
         return datetime.fromtimestamp(ts, tz=timezone.utc)
     except Exception:
+        logger.warning("_parse_cert_time: falling back after an error", exc_info=True)
         return None
 
 

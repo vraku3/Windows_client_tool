@@ -63,6 +63,7 @@ def _is_cached(exe: str) -> bool:
     try:
         return os.path.isfile(os.path.join(_get_cache_dir(), exe))
     except Exception:
+        logger.warning("_is_cached: falling back after an error", exc_info=True)
         return False
 
 

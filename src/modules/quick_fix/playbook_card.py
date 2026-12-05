@@ -38,6 +38,7 @@ def _get_playbook_pool(fallback_pool: QThreadPool) -> QThreadPool:
         from core.long_op_pool import get_long_op_pool
         return get_long_op_pool()
     except Exception:
+        logger.warning("_get_playbook_pool: falling back after an error", exc_info=True)
         return fallback_pool
 
 

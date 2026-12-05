@@ -676,6 +676,7 @@ class WinSystem:
             hwnd = win32gui.GetForegroundWindow()
             return win32process.GetWindowThreadProcessId(hwnd)[1] if hwnd else None
         except Exception:
+            logger.warning("foreground_pid: falling back after an error", exc_info=True)
             return None
 
     def window_titles(self, pids) -> List[str]:
@@ -710,6 +711,7 @@ class WinSystem:
             finally:
                 kernel32.CloseHandle(handle)
         except Exception:
+            logger.warning("power_throttling: falling back after an error", exc_info=True)
             return None
 
     def set_power_throttling(self, pid: int, enabled: bool) -> Optional[str]:
@@ -753,6 +755,7 @@ class WinSystem:
             finally:
                 kernel32.CloseHandle(handle)
         except Exception:
+            logger.warning("get_affinity: falling back after an error", exc_info=True)
             return None
 
     def set_affinity(self, pid: int, mask: int) -> Optional[str]:

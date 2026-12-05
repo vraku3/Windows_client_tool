@@ -234,6 +234,7 @@ def _reg_write(key: str, value: str, data: Any, kind: str = "REG_DWORD") -> bool
         )
         return result.returncode == 0
     except Exception:
+        logger.warning("_reg_write: falling back after an error", exc_info=True)
         return False
 
 
@@ -283,8 +284,9 @@ def check_applocker() -> Dict[str, Any]:
                 "details": [("AppLocker", "Not configured")], "enabled": False}
     except RegistryReadError as exc:
         return _registry_unavailable(exc)
-    except Exception:
-        return {"status": "Unknown", "color": "amber", "details": [("AppLocker", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_applocker", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("AppLocker", f"Check failed: {exc}")]}
 
 
 def check_windows_hello() -> Dict[str, Any]:
@@ -315,9 +317,9 @@ def check_windows_hello() -> Dict[str, Any]:
                 "details": [("Windows Hello", "Not set up")], "enabled": False}
     except RegistryReadError as exc:
         return _registry_unavailable(exc)
-    except Exception:
-        return {"status": "Unknown", "color": "amber",
-                "details": [("Windows Hello", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_windows_hello", exc_info=True)
+        return {"status": "Unknown", "color": "amber", "available": False, "details": [("Windows Hello", f"Check failed: {exc}")]}
 
 
 def get_overview_status() -> dict:
@@ -430,6 +432,7 @@ def _windows_build() -> Optional[int]:
     try:
         return int(sys.getwindowsversion().build)
     except Exception:
+        logger.warning("_windows_build: falling back after an error", exc_info=True)
         return None
 
 

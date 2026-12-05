@@ -6,6 +6,9 @@ fallback is NOT valid for other facilities (e.g. 0x8024xxxx WU-specific codes),
 so it is intentionally restricted to 0x8007xxxx.
 """
 from typing import Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 WU_ERROR_MAP = {
     0x80240017: "the update is not applicable to this system (WU_E_NOT_APPLICABLE)",
@@ -120,4 +123,5 @@ def _win32_message(code: int) -> Optional[str]:
 
         return ctypes.WinError(code).strerror
     except Exception:
+        logger.debug("_win32_message: falling back after an error", exc_info=True)
         return None

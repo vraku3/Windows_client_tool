@@ -1002,6 +1002,7 @@ class LogPane(QWidget):
                 src = str(getattr(entry, "source", ""))
                 return bool(rx.search(msg) or rx.search(src))
             except Exception:
+                logger.debug("_matches_single_clause: falling back after an error", exc_info=True)
                 return False
 
         # Time range clauses
@@ -1023,6 +1024,7 @@ class LogPane(QWidget):
                 rx = re.compile(clause, flags)
                 return bool(rx.search(str(getattr(entry, "message", ""))) or rx.search(str(getattr(entry, "source", ""))))
             except Exception:
+                logger.debug("_matches_single_clause: falling back after an error", exc_info=True)
                 return False
 
         if is_case:

@@ -44,9 +44,9 @@ def _check_service(service_name: str, display: str, good_running: bool = True) -
                 "details": [(f"{display} Service",
                              f"{facts['status_label']} "
                              f"({facts['start_label']} start)")]}
-    except Exception:
-        return {"status": "Error", "color": "amber",
-                "details": [(display, "Check failed")], "enabled": False}
+    except Exception as exc:
+        logger.warning("%s: check failed", "_check_service", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [(display, f"Check failed: {exc}")], "enabled": False}
 
 
 def check_service_lanman_workstation() -> Dict[str, Any]:
@@ -92,6 +92,7 @@ def _set_service_startup(svc: str, label: str, enabled: bool) -> Dict[str, Any]:
         info = snapshots.service_states().get(svc.lower())
         before_val = info.get("start_type", "Unknown") if info else None
     except Exception:
+        logger.warning("_set_service_startup: falling back after an error", exc_info=True)
         before_val = None
 
     rc, out, err = _sr._ps(
@@ -136,6 +137,7 @@ def set_service_remote_registry_disabled() -> Dict[str, Any]:
         info = snapshots.service_states().get("remoteregistry")
         before_val = info.get("start_type", "Unknown") if info else None
     except Exception:
+        logger.warning("set_service_remote_registry_disabled: falling back after an error", exc_info=True)
         before_val = None
     rc, out, err = _sr._cmd_run(["sc", "config", "RemoteRegistry", "start=", "disabled"], timeout=15)
     success = rc == 0
@@ -166,8 +168,9 @@ def _check_win_feature(feature: str, label: str, good_enabled: bool = True) -> D
             color, status = ("red", "Disabled") if good_enabled else ("green", "Disabled")
         return {"status": status, "color": color, "available": True,
                 "details": [(label, state)], "enabled": enabled}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [(label, "Check failed")], "enabled": False}
+    except Exception as exc:
+        logger.warning("%s: check failed", "_check_win_feature", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [(label, f"Check failed: {exc}")], "enabled": False}
 
 
 def check_feature_windows_media_player() -> Dict[str, Any]:
@@ -224,8 +227,9 @@ def check_disk_cleanup_state() -> Dict[str, Any]:
         return {"status": "Limited", "color": "amber", "details": details, "enabled": False}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Disk Cleanup", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_disk_cleanup_state", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Disk Cleanup", f"Check failed: {exc}")]}
 
 def check_system_restore_disks() -> Dict[str, Any]:
     try:
@@ -248,8 +252,9 @@ def check_system_restore_disks() -> Dict[str, Any]:
             return {"status": f"{used_total:.1f}% used", "color": color, "details": details, "enabled": True}
         details.append(("Shadow Storage", "0% used"))
         return {"status": "0% used", "color": "green", "details": details, "enabled": True}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("System Restore", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_system_restore_disks", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("System Restore", f"Check failed: {exc}")]}
 
 def check_hibernation() -> Dict[str, Any]:
     try:
@@ -267,8 +272,9 @@ def check_hibernation() -> Dict[str, Any]:
             details.append(("Hibernation Status", "Enabled"))
             return {"status": "Enabled", "color": "amber", "details": details, "enabled": True}
         return {"status": "Disabled / Not Available", "color": "green", "details": details, "enabled": False}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Hibernation", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_hibernation", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Hibernation", f"Check failed: {exc}")]}
 
 # Reports "Not Configured" (not Enabled/Disabled) when HiberbootEnabled is absent, because an
 # absent value means the Windows default applies and that default differs by build.
@@ -285,8 +291,9 @@ def check_fast_startup() -> Dict[str, Any]:
                 "details": [("Fast Startup", "On" if enabled else "Off")], "enabled": enabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Fast Startup", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_fast_startup", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Fast Startup", f"Check failed: {exc}")]}
 
 def check_core_isolation_summary() -> Dict[str, Any]:
     try:
@@ -301,8 +308,9 @@ def check_core_isolation_summary() -> Dict[str, Any]:
                 "details": [("Core Isolation / Memory Integrity", "On" if enabled else "Off")], "enabled": enabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Core Isolation", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_core_isolation_summary", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Core Isolation", f"Check failed: {exc}")]}
 
 def check_memory_integrity_registry() -> Dict[str, Any]:
     try:
@@ -317,8 +325,9 @@ def check_memory_integrity_registry() -> Dict[str, Any]:
                 "details": [("HypervisorEnforcedCodeIntegrity\\Enabled", str(val))], "enabled": enabled}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Memory Integrity", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_memory_integrity_registry", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Memory Integrity", f"Check failed: {exc}")]}
 
 def check_vulnerable_driver_blocklist() -> Dict[str, Any]:
     """Read Microsoft Vulnerable Driver Blocklist state without elevation.
@@ -343,5 +352,6 @@ def check_vulnerable_driver_blocklist() -> Dict[str, Any]:
         }
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": [("Vulnerable Driver Blocklist", "Check failed")]}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_vulnerable_driver_blocklist", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Vulnerable Driver Blocklist", f"Check failed: {exc}")]}

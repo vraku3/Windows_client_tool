@@ -623,6 +623,7 @@ def _fetch_text(url: str, timeout: float = 2.5) -> str:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read(128).decode("utf-8", errors="replace").strip()
     except Exception:
+        logger.warning("_fetch_text: falling back after an error", exc_info=True)
         return ""
 
 
@@ -1061,6 +1062,7 @@ def run_mtr_snapshot(
             try:
                 results[idx] = fut.result()
             except Exception:
+                logger.debug("run_mtr_snapshot: falling back after an error", exc_info=True)
                 hop_num, ip = discovered[idx]
                 results[idx] = MtrHop(
                     hop=hop_num, ip=ip, sent=rounds, loss_pct=100.0,

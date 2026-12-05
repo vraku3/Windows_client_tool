@@ -58,6 +58,7 @@ def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("_is_admin: falling back after an error", exc_info=True)
         return False
 
 
@@ -947,6 +948,7 @@ def _get_file_version(file_path: str) -> str:
         revision = fixed.dwFileVersionLS & 0xFFFF
         return f"{major}.{minor}.{build}.{revision}"
     except Exception:
+        logger.debug("_get_file_version: falling back after an error", exc_info=True)
         return ""
 
 

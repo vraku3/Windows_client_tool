@@ -73,6 +73,7 @@ def detect_running_game(system, explicit_binding: str = "") -> str:
                 path, _cmd, _elev = system.details(p.pid)
                 return path or p.name
             except Exception:
+                logger.debug("detect_running_game: falling back after an error", exc_info=True)
                 return p.name
     return ""
 
@@ -844,6 +845,7 @@ class _On:
         try:
             all_procs = self.s.processes()
         except Exception:
+            logger.warning("lower_io_priority: falling back after an error", exc_info=True)
             all_procs = []
         for p in all_procs:
             low = p.name.casefold()
@@ -885,6 +887,7 @@ class _On:
         try:
             all_procs = self.s.processes()
         except Exception:
+            logger.warning("lower_memory_priority: falling back after an error", exc_info=True)
             all_procs = []
         for p in all_procs:
             low = p.name.casefold()
@@ -979,6 +982,7 @@ class _On:
         try:
             all_procs = self.s.processes()
         except Exception:
+            logger.warning("isolate_background_affinity: falling back after an error", exc_info=True)
             all_procs = []
         for p in all_procs:
             low = p.name.casefold()
@@ -1386,6 +1390,7 @@ def _enforce_late_game_tuning(system, journal: Journal, log: Log) -> int:
     try:
         procs = [p for p in system.processes() if p.name.casefold() == wanted and p.pid not in already_pids]
     except Exception:
+        logger.warning("_enforce_late_game_tuning: falling back after an error", exc_info=True)
         return 0
     if not procs:
         return 0
@@ -1418,6 +1423,7 @@ def _enforce_ccd_isolation(system, journal: Journal, log: Log,
     try:
         procs = system.processes()
     except Exception:
+        logger.warning("_enforce_ccd_isolation: falling back after an error", exc_info=True)
         return 0
     pinned = 0
     for p in procs:

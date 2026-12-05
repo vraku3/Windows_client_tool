@@ -94,8 +94,9 @@ def check_powershell_v2() -> Dict[str, Any]:
                 "color": "red" if enabled else "green", "available": True,
                 "details": [("PowerShell v2 Engine", "Enabled (downgrade risk)" if enabled else "Disabled")],
                 "enabled": enabled}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_powershell_v2", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ps_constrained_lang() -> Dict[str, Any]:
     try:
@@ -106,8 +107,9 @@ def check_ps_constrained_lang() -> Dict[str, Any]:
         constrained = mode == "ConstrainedLanguage"
         return {"status": mode, "color": "green" if constrained else "amber",
                 "details": [("PS Language Mode", mode)]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ps_constrained_lang", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ps_execution_policy() -> Dict[str, Any]:
     """The machine's execution policy, not this process's.
@@ -129,8 +131,9 @@ def check_ps_execution_policy() -> Dict[str, Any]:
                 "policy": policy,
                 "details": [("PowerShell Execution Policy (LocalMachine)",
                              policy)]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ps_execution_policy", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ps_script_block_logging() -> Dict[str, Any]:
     try:
@@ -142,8 +145,9 @@ def check_ps_script_block_logging() -> Dict[str, Any]:
                 "details": [("Script Block Logging", "Off")], "enabled": False}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ps_script_block_logging", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ps_transcription() -> Dict[str, Any]:
     try:
@@ -155,8 +159,9 @@ def check_ps_transcription() -> Dict[str, Any]:
                 "details": [("PS Transcription", "Off (not configured)")], "enabled": False}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ps_transcription", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_wdigest() -> Dict[str, Any]:
     try:
@@ -177,8 +182,9 @@ def check_wdigest() -> Dict[str, Any]:
                 "details": [("WDigest Caching", "On — credentials cached")], "enabled": True}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_wdigest", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_cached_logons() -> Dict[str, Any]:
     try:
@@ -194,8 +200,9 @@ def check_cached_logons() -> Dict[str, Any]:
                 "details": [("Cached Logon Count", str(count))]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_cached_logons", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_account_lockout() -> Dict[str, Any]:
     try:
@@ -211,8 +218,9 @@ def check_account_lockout() -> Dict[str, Any]:
                     "details": [("Lockout Threshold", "Never — brute-force risk")], "enabled": False}
         return {"status": f"{threshold} attempts", "color": "green",
                 "details": [("Lockout Threshold", threshold)], "enabled": True}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_account_lockout", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_password_min_length() -> Dict[str, Any]:
     try:
@@ -230,8 +238,9 @@ def check_password_min_length() -> Dict[str, Any]:
         return {"status": f"{min_len} chars", "color": color,
                 "available": True, "length": min_len,
                 "details": [("Minimum Password Length", str(min_len))]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_password_min_length", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_pagefile_clear() -> Dict[str, Any]:
     try:
@@ -243,8 +252,9 @@ def check_pagefile_clear() -> Dict[str, Any]:
                 "details": [("Pagefile Clear", "Off — data may persist")], "enabled": False}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_pagefile_clear", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_ctrl_alt_del() -> Dict[str, Any]:
     try:
@@ -262,8 +272,9 @@ def check_ctrl_alt_del() -> Dict[str, Any]:
                 "details": [("Ctrl+Alt+Del", "Not configured")]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_ctrl_alt_del", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATEGORY D — FEATURES & MISC (12 checks)
@@ -284,8 +295,9 @@ def check_sandbox() -> Dict[str, Any]:
         return {"status": "Enabled" if enabled else "Disabled",
                 "color": "green" if enabled else "amber", "available": True,
                 "details": [("Windows Sandbox", state)], "enabled": enabled}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_sandbox", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_hyperv() -> Dict[str, Any]:
     try:
@@ -302,8 +314,9 @@ def check_hyperv() -> Dict[str, Any]:
         return {"status": "Enabled" if enabled else "Disabled",
                 "color": "green" if enabled else "amber", "available": True,
                 "details": [("Hyper-V Platform", state)], "enabled": enabled}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_hyperv", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_wsl() -> Dict[str, Any]:
     try:
@@ -322,8 +335,9 @@ def check_wsl() -> Dict[str, Any]:
     except FileNotFoundError:
         return {"status": "Not Installed", "color": "amber",
                 "details": [("WSL", "Not installed")], "enabled": False}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_wsl", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_audit_policy() -> Dict[str, Any]:
     """How many audit subcategories are recording anything.
@@ -357,9 +371,9 @@ def check_audit_policy() -> Dict[str, Any]:
                 "details": [("Subcategories auditing", f"{count} of {total}")]
                            + [(line.strip()[:38].strip(), line.strip()[38:].strip())
                               for line in audited[:8]]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_audit_policy", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_tpm_details() -> Dict[str, Any]:
     """TPM state, or an honest refusal — never a claim about absent hardware.
@@ -387,8 +401,9 @@ def check_tpm_details() -> Dict[str, Any]:
             return {"status": "No TPM", "color": "red", "details": [("TPM", "Not present")]}
         return {"status": "Ready" if ready else "Present (not ready)", "color": "green" if ready else "amber",
                 "details": [("TPM Ready", str(ready)), ("TPM Enabled", str(enabled))], "enabled": ready}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_tpm_details", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_bios_mode() -> Dict[str, Any]:
     try:
@@ -397,8 +412,9 @@ def check_bios_mode() -> Dict[str, Any]:
         return {"status": "UEFI" if uefi else "Legacy BIOS",
                 "color": "green" if uefi else "amber",
                 "details": [("Firmware", "UEFI" if uefi else "Legacy")], "enabled": uefi}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_bios_mode", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_test_signing() -> Dict[str, Any]:
     """Whether the boot configuration allows test-signed drivers.
@@ -432,9 +448,9 @@ def check_test_signing() -> Dict[str, Any]:
                 "available": True, "enabled": on,
                 "details": [("Test Signing",
                              "On, unsigned drivers may load" if on else "Off")]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_test_signing", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_windows_version() -> Dict[str, Any]:
     try:
@@ -445,8 +461,9 @@ def check_windows_version() -> Dict[str, Any]:
         build = str(data.get("OsBuildNumber", "?"))
         return {"status": f"Build {build}", "color": "green",
                 "details": [("OS Build", build)]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_windows_version", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_wu_service() -> Dict[str, Any]:
     """The Windows Update service.
@@ -474,8 +491,9 @@ def check_wu_service() -> Dict[str, Any]:
                 "start_type": facts["start_label"],
                 "details": [("Windows Update Service", facts["status_label"]),
                             ("Start Type", facts["start_label"])]}
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_wu_service", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_wu_auto_update() -> Dict[str, Any]:
     try:
@@ -490,8 +508,9 @@ def check_wu_auto_update() -> Dict[str, Any]:
                 "details": [("Auto Update Policy", label)]}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_wu_auto_update", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 def check_dump_encryption() -> Dict[str, Any]:
     try:
@@ -504,8 +523,9 @@ def check_dump_encryption() -> Dict[str, Any]:
                 "details": [("Crash Dump Encryption", "On" if val == 1 else "Off")], "enabled": val == 1}
     except RegistryReadError as exc:
         return _sr._registry_unavailable(exc)
-    except Exception:
-        return {"status": "Error", "color": "amber", "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_dump_encryption", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}
 
 #: Get-BitLockerVolume serialises these as INTEGERS too, and the card used to
 #: render them literally: "Drive C:  0 (0)".
@@ -562,6 +582,6 @@ def check_bitlocker_encryption() -> Dict[str, Any]:
         return {"status": "C: Protected" if c_protected else "C: Not Protected",
                 "color": "green" if c_protected else "red",
                 "available": True, "enabled": c_protected, "details": details}
-    except Exception:
-        return {"status": "Error", "color": "amber", "available": False,
-                "details": []}
+    except Exception as exc:
+        logger.warning("%s: check failed", "check_bitlocker_encryption", exc_info=True)
+        return {"status": "Error", "color": "amber", "available": False, "details": [("Error", f"Could not read: {exc}")]}

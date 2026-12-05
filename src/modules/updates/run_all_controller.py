@@ -71,6 +71,7 @@ def _get_pool(app) -> QThreadPool:
         from core.long_op_pool import get_long_op_pool
         return get_long_op_pool()
     except Exception:
+        logger.warning("_get_pool: falling back after an error", exc_info=True)
         pool = getattr(app, "thread_pool", None)
         if pool is not None:
             return pool

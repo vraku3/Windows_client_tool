@@ -18,6 +18,9 @@ No Qt here, so the resolution rules are testable without a display.
 """
 import os
 from dataclasses import dataclass
+import logging
+
+logger = logging.getLogger(__name__)
 
 PLACES = "Places"
 TEMP = "Temp & caches"
@@ -92,6 +95,7 @@ def shell_folder(name: str) -> str:
             return ""
         return _shell.SHGetKnownFolderPath(guid, 0, 0) or ""
     except Exception:                               # noqa: BLE001
+        logger.debug("shell_folder: falling back after an error", exc_info=True)
         # No pywin32, or a folder this Windows does not define. Not worth an
         # exception: the profile-relative fallback is usable.
         return ""

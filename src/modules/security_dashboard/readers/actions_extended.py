@@ -21,6 +21,7 @@ def _get_mp_pref_value(pref_name: str) -> Optional[int]:
     try:
         return snapshots.mp_preference().get(pref_name)
     except Exception:
+        logger.warning("_get_mp_pref_value: falling back after an error", exc_info=True)
         return None
 
 

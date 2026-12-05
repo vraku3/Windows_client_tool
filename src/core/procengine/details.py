@@ -413,6 +413,7 @@ def _string_value(win32api, path, prefix, key) -> Optional[str]:
     try:
         value = win32api.GetFileVersionInfo(path, f"{prefix}\\{key}")
     except Exception:  # noqa: BLE001 - a missing key is not an error
+        logger.debug("_string_value: falling back after an error", exc_info=True)
         return None
     # Never "": the caller cannot tell an empty string from "not known".
     return value or None
@@ -426,6 +427,7 @@ def _reason(code: int) -> str:
     try:
         return ctypes.WinError(code).strerror or f"error {code}"
     except Exception:  # noqa: BLE001
+        logger.debug("_reason: falling back after an error", exc_info=True)
         return f"error {code}"
 
 

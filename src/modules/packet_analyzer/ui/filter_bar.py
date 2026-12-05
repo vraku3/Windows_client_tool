@@ -406,6 +406,7 @@ class SmartFilterBar(QWidget):
                     n_match = len(compile_filter(text.strip()).match_indices(self._store))
                     preview_txt = f"Preview: would match {n_match:,} / {len(self._store):,} packets"
                 except Exception:
+                    logger.debug("_run_validation: falling back after an error", exc_info=True)
                     preview_txt = ""
             hint_parts = [p for p in (res.canonical_hint, preview_txt) if p]
             if hint_parts:

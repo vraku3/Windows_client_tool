@@ -249,6 +249,7 @@ def _visit_active_outputs(visitor: Callable[[str, c_void_p, c_void_p, str], None
                     visitor(dev_id, dev_ptr, vol_ptr, default_id)
                     visited += 1
                 except Exception:
+                    logger.warning("_visit_active_outputs: falling back after an error", exc_info=True)
                     failures += 1
                 finally:
                     _com_release(vol_ptr)

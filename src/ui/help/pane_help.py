@@ -64,7 +64,9 @@ def apply(root, intro=None, controls=None, headers=None, fields=None, tabs=None)
                 if text and not widget.tabToolTip(i):
                     widget.setTabToolTip(i, text)
                 page = widget.widget(i)
-                if text and page is not None and page.layout() is not None:
+                # add_module_intro unwraps a QScrollArea page itself; checking
+                # page.layout() here skipped every scrolling tab (Keys && Config).
+                if text and page is not None:
                     add_module_intro(page, text, hosting_page=True)
         if isinstance(widget, QTableWidget):
             for col in range(widget.columnCount()):

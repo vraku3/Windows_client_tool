@@ -35,6 +35,10 @@ class StressModule(BaseModule):
 
     def create_widget(self):
         self._widget = StressTab(self)
+        from ui.module_intro import add_module_intro
+        add_module_intro(self._widget, "Loads the CPU and memory to check stability, with live "
+                         "temperatures. A test stops by itself when a safety limit is reached; "
+                         "save your work before starting one.")
         return self._widget
 
     def make_sensors(self):

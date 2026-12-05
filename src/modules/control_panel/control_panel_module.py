@@ -218,6 +218,9 @@ class ControlPanelModule(BaseModule):
 
     def create_widget(self) -> QWidget:
         self._pane = _ControlPanelPane()
+        from ui.module_intro import add_module_intro
+        add_module_intro(self._pane, "Opens Windows' own Control Panel applets, MMC consoles and "
+                         "legacy tools. Nothing changes until you use the tool that opens.")
         return self._pane
 
     def on_start(self, app=None) -> None:

@@ -83,7 +83,8 @@ def test_battlenet_exact_display_name(tmp_path, monkeypatch):
     monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     monkeypatch.setattr(wg, "_arp_entries", lambda: iter([{
         "key": "Battle.net", "DisplayName": "Battle.net", "InstallLocation": str(folder)}]))
-    assert wg.find_install_location("Blizzard.BattleNet", "Battle.net") == os.path.normcase(str(folder))
+    # realpath, as the code does: a runner's TEMP can be an 8.3 short path.
+    assert wg.find_install_location("Blizzard.BattleNet", "Battle.net") == os.path.normcase(os.path.realpath(folder))
     assert wg.find_install_location("Blizzard.BattleNet", "Battle") is None
 
 

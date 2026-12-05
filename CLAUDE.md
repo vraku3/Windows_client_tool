@@ -504,7 +504,7 @@ WP12 ownership.
   an additional review confirmation and fresh dHash distance checks. Every
   removal rechecks keeper/target metadata, `_refusal_reason`, `_protected_entry`
   and cloud attributes. Permanent deletion uses the measured deleter; Recycle
-  Bin uses `IFileOperation` with `FOFX_RECYCLEONDELETE` (never a hard-delete
+  Bin uses shell32 `SHFileOperationW` with `FOF_ALLOWUNDO` (never a hard-delete
   fallback). Recycle Bin and same-volume moves credit **zero** freed bytes. Audit and all-time
   totals are recorded inside the action engine even after cancellation; the
   tab emits session totals without recording them twice. TreeSize MFT is not
@@ -2128,7 +2128,7 @@ AVAILABLE here. Facts the runs added:
   `%WCT_SCRIPTS_DIR%`, which is where the fleet checks read `servers.txt`
   (a test runs one against a chosen folder for real).
 - **The output pane is a PowerShell console** (QSS role `iseConsole`), blue
-  `#012456` PowerShell by default; "Console colors..." picks a scheme
+  `#012456` PowerShell by default (white PowerShell ISE in the light theme until a scheme is saved); "Console colors..." picks a scheme
   (`semantic_colors.CONSOLE_PRESETS`: PowerShell, PowerShell ISE, Campbell,
   Dark), per-role overrides, font and size (`console_style.py`, config
   `modules.scripts.console`; only changed roles are saved). Colours go on the

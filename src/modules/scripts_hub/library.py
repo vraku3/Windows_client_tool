@@ -129,7 +129,7 @@ try {
     Write-Host "[OK]   No shutdown or restart events in the last 30 days."
     return
   }
-  Write-Host ("ERROR: System event log could not be read: {0}" -f $_.Exception.Message)
+  Write-Host ("ERROR: the System log could not be read: {0}" -f $_.Exception.Message)
   return
 }
 

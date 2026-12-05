@@ -136,22 +136,40 @@ def test_resized_images_can_be_manually_removed_after_fresh_similarity_check(tmp
     assert result.outcomes[0].status == "done"
 
 
+class _FakeShell32:
+    """shell32 stand-in: records the SHFILEOPSTRUCTW recycle_file passes."""
+    def __init__(self):
+        self.seen = {}
+        outer = self
+        class _Fn:
+            argtypes = None
+            restype = None
+            def __call__(self, ref):
+                op = ref._obj
+                outer.seen.update(func=op.wFunc, flags=op.fFlags, path=op.pFrom)
+                return 0
+        self.SHFileOperationW = _Fn()
+
+
+def _fake_shell32(monkeypatch):
+    import ctypes
+    shell32 = _FakeShell32()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: shell32, raising=False)
+    return shell32
+
+@pytest.mark.skipif(os.name != "nt", reason="Recycle Bin is Windows-only")
 def test_recycler_forces_recoverable_shell_operation(tmp_path, monkeypatch):
     from modules.cleanup.duplicates.actions import recycle_file
-    from win32com.shell import shell
-    import pythoncom
-    seen = {}
-    class Operation:
-        def SetOperationFlags(self, flags):
-            seen["flags"] = flags
-        def DeleteItem(self, item, sink):
-            seen["item"] = item
-        def PerformOperations(self):
-            seen["performed"] = True
-        def GetAnyOperationsAborted(self):
-            return False
-    monkeypatch.setattr(pythoncom, "CoCreateInstance", lambda *a: Operation())
-    monkeypatch.setattr(shell, "SHCreateItemFromParsingName", lambda *a: "fake shell item")
-    recycle_file(str(tmp_path / "never-created"))
-    assert seen["flags"] & 0x00080000  # FOFX_RECYCLEONDELETE
-    assert seen["performed"]
+    target = tmp_path / "copy.bin"
+    target.write_bytes(b"x")
+    shell32 = _fake_shell32(monkeypatch)
+    recycle_file(str(target))
+    assert shell32.seen["func"] == 0x0003           # FO_DELETE
+    assert shell32.seen["flags"] & 0x0040           # FOF_ALLOWUNDO: to the Recycle Bin, never a hard delete
+    assert shell32.seen["path"] == str(target)
+
+
+def test_recycler_refuses_a_missing_file(tmp_path):
+    from modules.cleanup.duplicates.actions import recycle_file
+    with pytest.raises(OSError):
+        recycle_file(str(tmp_path / "never-created"))

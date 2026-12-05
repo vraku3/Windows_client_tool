@@ -365,6 +365,9 @@ class QuickFixModule(BaseModule):
         from .help_text import CONTROLS, INTRO
         explain(outer, CONTROLS, {}, {'_search': 'Filter repair cards by title or description; no repair runs and no Windows setting changes.'})
         intro(outer, INTRO)
+        # The history file is a small JSON read; show it at once instead of
+        # leaving the two history tiles at a dash until the next activation.
+        self._refresh_history_glance()
         return outer
 
     def _focus_search(self) -> None:

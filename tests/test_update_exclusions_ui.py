@@ -126,7 +126,7 @@ def test_auto_blocklist_keeps_outcome_reason(qapp):
 
 
 def test_windows_tab_shows_excluded_offer_reason(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     owner = app()
     add_exclusion(owner, "KB123", "Waiting for QA")

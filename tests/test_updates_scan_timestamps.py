@@ -82,7 +82,7 @@ def test_scan_labels_and_config(qapp, tmp_path, monkeypatch):
     (tmp_path / "updates/scan_timestamps.json").write_text(json.dumps(data))
     apps._scan_status.refresh()
     assert "results may be stale" in apps._scan_status.text()
-    assert ui.semantic("warning") in apps._scan_status.styleSheet()
+    assert apps._scan_status.objectName() == "statusWarning"
     settings = ui._UpdateSettingsTab()
     monkeypatch.setattr(settings, "_refresh_task_health", lambda: None)
     settings.set_app(app)
@@ -91,9 +91,10 @@ def test_scan_labels_and_config(qapp, tmp_path, monkeypatch):
     assert app.config.get("updates.stale_hours") == 6
     apps._scan_status.refresh()
     assert "results may be stale" not in apps._scan_status.text()
+    assert apps._scan_status.objectName() == ""
     windows = ui._WinUpdatesTab()
     windows.set_app(app)
-    monkeypatch.setattr(ui, "is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     windows._on_updates([])
     assert "just now" in windows._scan_status.text()
     assert engine().load_timestamps(tmp_path)["wu"]["count"] == 0
@@ -129,7 +130,7 @@ def test_timestamp_save_error_keeps_scan_results(qapp, tmp_path, monkeypatch):
     tab.set_app(SimpleNamespace(app_data_dir=tmp_path, config=Config()))
     def refused(*args):
         raise OSError("disk full")
-    monkeypatch.setattr(ui, "record_scan", refused)
+    monkeypatch.setattr("modules.updates.updates_common.record_scan", refused)
     tab._on_updates([])
     assert "could not save" in tab._scan_status.text()
     assert tab._refresh_btn.isEnabled()

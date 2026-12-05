@@ -48,11 +48,15 @@ def begin_tracking() -> None:
     run was logged as a success. `_run_cmd` and the service helpers now note
     every failure here, and the card fails the run when there are any."""
     _tracking.failures = []
+    _tracking.skipped = []
+    _tracking.dependents = {}
 
 
 def end_tracking() -> List[str]:
     failures = list(getattr(_tracking, "failures", None) or [])
     _tracking.failures = None
+    _tracking.skipped = None
+    _tracking.dependents = None
     return failures
 
 
@@ -96,40 +100,149 @@ def _run_cmd_raw(cmd: List[str], output_cb: Callable[[str], None],
 
 _SERVICE_WAIT_S = 30
 
+#: Win32 errors the service helpers answer differently from a failure.
+_ERROR_DEPENDENT_SERVICES_RUNNING = 1051
+_ERROR_SERVICE_ALREADY_RUNNING = 1056
+_ERROR_SERVICE_DOES_NOT_EXIST = 1060
+
+
+def _winerror(exc: BaseException) -> Optional[int]:
+    """The Win32 error code of a pywintypes.error (or OSError), else None."""
+    code = getattr(exc, "winerror", None)
+    if isinstance(code, int):
+        return code
+    args = getattr(exc, "args", ())
+    if args and isinstance(args[0], int):
+        return args[0]
+    return None
+
+
+def _skip_missing(name: str, verb: str, output_cb: Callable[[str], None]) -> None:
+    """A service that is not installed is not a failed step.
+
+    Restarting Gaming Services on a PC without the Xbox app used to report
+    four failures and then "restarted": there is nothing to do, so say that
+    once and move on."""
+    output_cb(f"{name} is not installed on this PC -- nothing to {verb}.")
+    skipped = getattr(_tracking, "skipped", None)
+    if skipped is not None and name not in skipped:
+        skipped.append(name)
+
+
+def _restart_after(name: str) -> List[str]:
+    """Dependents this thread stopped in order to stop `name`."""
+    pending = getattr(_tracking, "dependents", None)
+    if pending is None:
+        pending = _tracking.dependents = {}
+    return pending.setdefault(name.lower(), [])
+
+
+def _running_dependents(name: str) -> List[str]:
+    """Services that depend on `name` and are not stopped, in the order
+    `EnumDependentServices` returns them -- the reverse of their start order,
+    i.e. the order to stop them in. It already includes indirect dependents."""
+    import win32service
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        svc = win32service.OpenService(
+            scm, name, win32service.SERVICE_ENUMERATE_DEPENDENTS)
+        try:
+            deps = win32service.EnumDependentServices(
+                svc, win32service.SERVICE_ACTIVE)
+        finally:
+            win32service.CloseServiceHandle(svc)
+    finally:
+        win32service.CloseServiceHandle(scm)
+    return [d[0] for d in deps]
+
+
+def _stop_one(name: str) -> None:
+    import win32service
+    import win32serviceutil
+    if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_STOPPED:
+        win32serviceutil.StopService(name)
+        win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED,
+                                              _SERVICE_WAIT_S)
+
 
 def _stop_service(name: str, output_cb: Callable[[str], None]) -> bool:
     """Stop a service and WAIT until it is stopped. True once it is.
 
     `StopService` only sends the control: the service is often still
     STOP_PENDING when it returns, so whatever ran next (deleting its cache)
-    raced it. A service that was already stopped is fine."""
+    raced it. A service that was already stopped is fine, and so is one that
+    is not installed at all (nothing is running).
+
+    Windows refuses to stop a service other RUNNING services depend on
+    (ERROR_DEPENDENT_SERVICES_RUNNING, 1051 -- CryptSvc, bthserv). Then the
+    dependents are stopped first, as `net stop /y` does, and remembered so
+    `_start_service(name)` starts them again afterwards."""
     output_cb(f"Stopping {name}...")
     try:
-        import win32service
-        import win32serviceutil
-        if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_STOPPED:
-            win32serviceutil.StopService(name)
-            win32serviceutil.WaitForServiceStatus(name, win32service.SERVICE_STOPPED,
-                                                  _SERVICE_WAIT_S)
+        try:
+            _stop_one(name)
+        except Exception as e:
+            if _winerror(e) != _ERROR_DEPENDENT_SERVICES_RUNNING:
+                raise
+            deps = _running_dependents(name)
+            output_cb(f"{name} has running dependent services: "
+                      f"{', '.join(deps) or '(none listed)'}. Stopping them first...")
+            stopped = _restart_after(name)
+            for dep in deps:
+                _stop_one(dep)
+                stopped.append(dep)
+                output_cb(f"{dep} stopped (will be started again).")
+            _stop_one(name)
         output_cb(f"{name} stopped.")
         return True
     except Exception as e:
+        if _winerror(e) == _ERROR_SERVICE_DOES_NOT_EXIST:
+            _skip_missing(name, "stop", output_cb)
+            return True
         output_cb(f"Could not stop {name}: {e}")
         _note_failure(f"could not stop {name}: {e}")
         return False
 
 
 def _start_service(name: str, output_cb: Callable[[str], None]) -> None:
+    """Start a service, then any dependents `_stop_service` stopped for it."""
     output_cb(f"Starting {name}...")
     try:
         import win32service
         import win32serviceutil
-        if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_RUNNING:
-            win32serviceutil.StartService(name)
+        if win32serviceutil.QueryServiceStatus(name)[1] not in (
+                win32service.SERVICE_RUNNING, win32service.SERVICE_START_PENDING):
+            try:
+                win32serviceutil.StartService(name)
+            except Exception as e:
+                # Another service can start it between our query and our call:
+                # AppIDSvc brings applockerfltr up with it (measured 2026-12-05).
+                if _winerror(e) != _ERROR_SERVICE_ALREADY_RUNNING:
+                    raise
         output_cb(f"{name} started.")
     except Exception as e:
+        if _winerror(e) == _ERROR_SERVICE_DOES_NOT_EXIST:
+            _skip_missing(name, "start", output_cb)
+            return
         output_cb(f"Could not start {name}: {e}")
         _note_failure(f"could not start {name}: {e}")
+    deps = _restart_after(name)
+    # Stopped in dependency order; start them in the reverse order.
+    while deps:
+        _start_service(deps.pop(), output_cb)
+
+
+def _done(output_cb: Callable[[str], None], message: str) -> None:
+    """The closing line of a fix, only when it is true.
+
+    A fix used to print "... restarted." after a step had failed (and the
+    card then reported the failure), which read as a success. With failures
+    on record the line says the fix did NOT complete."""
+    failures = getattr(_tracking, "failures", None)
+    if failures:
+        output_cb(f"Not completed: {len(failures)} step(s) failed (see above).")
+        return
+    output_cb(message)
 
 
 def _own_session() -> int:
@@ -373,14 +486,15 @@ def _ensure_disk_cleanup_flags() -> None:
 
 
 def run_disk_cleanup(output_cb: Callable[[str], None]) -> None:
-    """Run cleanmgr /d C: /sagerun:1 with predefined cleanup."""
+    """Run cleanmgr /d <SystemDrive> /sagerun:1 with predefined cleanup."""
+    drive = os.environ.get("SystemDrive", "C:")
     output_cb("Configuring safe cleanup targets for cleanmgr...")
     _ensure_disk_cleanup_flags()
-    output_cb("Starting Disk Cleanup on C: ...")
+    output_cb(f"Starting Disk Cleanup on {drive} ...")
     try:
-        # Use predefined SAGERUN value to auto-select recommended cleanup
+        # /sagerun:1 and /lowdisk are mutually exclusive in cleanmgr; use /sagerun:1 only.
         rc = _run_cmd(
-            ["cleanmgr", "/d", "C:", "/sagerun:1", "/lowdisk"],
+            ["cleanmgr", "/d", drive, "/sagerun:1"],
             output_cb
         )
         if rc == 0:
@@ -479,7 +593,7 @@ def restart_print_spooler(output_cb: Callable[[str], None]) -> None:
     _stop_service("Spooler", output_cb)
     time.sleep(1)
     _start_service("Spooler", output_cb)
-    output_cb("Print Spooler restarted.")
+    _done(output_cb, "Print Spooler restarted.")
 
 
 def clear_event_logs(output_cb: Callable[[str], None]) -> None:
@@ -494,16 +608,26 @@ def compact_winsxs(output_cb: Callable[[str], None]) -> None:
     /StartComponentCleanup only, deliberately NOT /ResetBase (that flag
     lives solely in System Health's gated Reset Base, per the Sub-project
     4 safety fix -- do not reintroduce it here)."""
-    _run_cmd(["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"], output_cb)
+    from modules.updates.wake_lock import execution_state_awake
+    with execution_state_awake():
+        rc = _run_cmd(["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
+                      output_cb, tolerate_failure=True)
+        if rc == 3010:
+            output_cb("Component cleanup succeeded — restart required to finish.")
+        elif rc != 0:
+            _note_failure(f"DISM /StartComponentCleanup exited {rc}")
 
 
 def wu_deep_clean(output_cb: Callable[[str], None]) -> None:
-    """Ported from Quick Cleanup's _wu_deep_clean. Distinct from
-    System Health's plain Component Cleanup: this adds
-    /SuppressDefaultActions, and distinct from wu_reset above (that
-    clears the WU cache/services; this reclaims WinSxS space)."""
-    _run_cmd(["dism", "/Online", "/Cleanup-Image", "/StartComponentCleanup",
-              "/SuppressDefaultActions"], output_cb)
+    """Deep Windows Update component-store cleanup without invalid DISM flags."""
+    from modules.updates.wake_lock import execution_state_awake
+    with execution_state_awake():
+        rc = _run_cmd(["dism", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
+                      output_cb, tolerate_failure=True)
+        if rc == 3010:
+            output_cb("WU deep clean succeeded — restart required to finish.")
+        elif rc != 0:
+            _note_failure(f"DISM WU deep clean exited {rc}")
 
 
 def clear_clipboard(output_cb: Callable[[str], None]) -> None:
@@ -532,27 +656,34 @@ def clear_font_cache(output_cb: Callable[[str], None]) -> None:
     """Flush the Windows Font Cache service and purge cached font files."""
     output_cb("Stopping Windows Font Cache service...")
     _stop_service("FontCache", output_cb)
-    local = os.environ.get("LOCALAPPDATA", "")
-    font_cache_dir = os.path.join(local, "FontCache")
-    purged = 0
-    if os.path.isdir(font_cache_dir):
-        for f in _glob.glob(os.path.join(font_cache_dir, "*")):
-            try:
-                if os.path.isfile(f):
-                    os.remove(f)
-                    purged += 1
-            except OSError as exc:
-                logger.debug("Could not purge font cache file %s: %s", f, exc)
     windir = os.environ.get("SystemRoot", r"C:\Windows")
-    fntcache_dat = os.path.join(windir, "System32", "FNTCACHE.DAT")
-    if os.path.exists(fntcache_dat):
-        try:
-            os.remove(fntcache_dat)
-            purged += 1
-        except OSError as exc:
-            logger.debug("Could not purge %s: %s", fntcache_dat, exc)
-    output_cb("Starting Windows Font Cache service...")
-    _start_service("FontCache", output_cb)
+    local = os.environ.get("LOCALAPPDATA", "")
+    cache_dirs = [
+        os.path.join(windir, "ServiceProfiles", "LocalService", "AppData", "Local", "FontCache"),
+    ]
+    if local:
+        cache_dirs.append(os.path.join(local, "FontCache"))
+    purged = 0
+    try:
+        for font_cache_dir in cache_dirs:
+            if os.path.isdir(font_cache_dir):
+                for f in _glob.glob(os.path.join(font_cache_dir, "*")):
+                    try:
+                        if os.path.isfile(f):
+                            os.remove(f)
+                            purged += 1
+                    except OSError as exc:
+                        logger.debug("Could not purge font cache file %s: %s", f, exc)
+        fntcache_dat = os.path.join(windir, "System32", "FNTCACHE.DAT")
+        if os.path.exists(fntcache_dat):
+            try:
+                os.remove(fntcache_dat)
+                purged += 1
+            except OSError as exc:
+                logger.debug("Could not purge %s: %s", fntcache_dat, exc)
+    finally:
+        output_cb("Starting Windows Font Cache service...")
+        _start_service("FontCache", output_cb)
     output_cb(f"Font cache cleared ({purged} cache file(s) purged).")
 
 
@@ -631,16 +762,18 @@ def _hibernation_precondition() -> Optional[str]:
 
 
 def restart_audio_service(output_cb: Callable[[str], None]) -> None:
-    """Restart Windows Audio and Audio Endpoint Builder to resolve glitches and stuck sound endpoints."""
-    output_cb("Stopping Windows Audio Endpoint Builder (AudioEndpointBuilder)...")
-    _stop_service("AudioEndpointBuilder", output_cb)
-    output_cb("Stopping Windows Audio (Audiosrv)...")
-    _stop_service("Audiosrv", output_cb)
-    output_cb("Starting Windows Audio Endpoint Builder...")
-    _start_service("AudioEndpointBuilder", output_cb)
-    output_cb("Starting Windows Audio...")
-    _start_service("Audiosrv", output_cb)
-    output_cb("Windows Audio engine restarted.")
+    """Restart Windows Audio and Audio Endpoint Builder in proper dependency order."""
+    try:
+        output_cb("Stopping Windows Audio (Audiosrv)...")
+        _stop_service("Audiosrv", output_cb)
+        output_cb("Stopping Windows Audio Endpoint Builder (AudioEndpointBuilder)...")
+        _stop_service("AudioEndpointBuilder", output_cb)
+    finally:
+        output_cb("Starting Windows Audio Endpoint Builder...")
+        _start_service("AudioEndpointBuilder", output_cb)
+        output_cb("Starting Windows Audio...")
+        _start_service("Audiosrv", output_cb)
+    _done(output_cb, "Windows Audio engine restarted.")
 
 
 def clear_store_cache(output_cb: Callable[[str], None]) -> None:
@@ -675,7 +808,7 @@ def reset_crypto_bits(output_cb: Callable[[str], None]) -> None:
     output_cb("Starting CryptSvc and BITS...")
     _start_service("cryptsvc", output_cb)
     _start_service("bits", output_cb)
-    output_cb("Cryptographic Services and BITS restarted.")
+    _done(output_cb, "Cryptographic Services and BITS restarted.")
 
 
 def reset_vss_writers(output_cb: Callable[[str], None]) -> None:
@@ -686,28 +819,15 @@ def reset_vss_writers(output_cb: Callable[[str], None]) -> None:
     output_cb("Starting Volume Shadow Copy and Provider services...")
     _start_service("vss", output_cb)
     _start_service("swprv", output_cb)
-    output_cb("VSS services restarted. Writers reset to stable state.")
+    _done(output_cb, "VSS services restarted. Writers reset to stable state.")
 
 
 def enable_tcp_autotuning(output_cb: Callable[[str], None]) -> None:
     """Enable TCP Window Auto-Tuning to normal via netsh."""
     output_cb("Enabling TCP Window Auto-Tuning...")
-    cmd = ["netsh", "int", "tcp", "set", "global", "autotuninglevel=normal"]
-    try:
-        res = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if res.returncode == 0:
-            output_cb("TCP Window Auto-Tuning set to 'normal'. Full network throughput restored.")
-        else:
-            output_cb(f"netsh failed (exit {res.returncode}): {res.stderr or res.stdout}")
-    except Exception as exc:
-        logger.debug("enable_tcp_autotuning failed: %s", exc)
-        output_cb(f"Error configuring TCP Auto-Tuning: {exc}")
+    rc = _run_cmd(["netsh", "int", "tcp", "set", "global", "autotuninglevel=normal"], output_cb)
+    if rc == 0:
+        output_cb("TCP Window Auto-Tuning set to 'normal'. Full network throughput restored.")
 
 
 def fix_unquoted_service_paths(output_cb: Callable[[str], None]) -> None:
@@ -782,7 +902,7 @@ def reset_delivery_optimization(output_cb: Callable[[str], None]) -> None:
     _start_service("dosvc", output_cb)
     output_cb("Resetting BranchCache via netsh...")
     _run_cmd(["netsh", "branchcache", "reset"], output_cb, tolerate_failure=True)
-    output_cb("Delivery Optimization and BranchCache reset complete.")
+    _done(output_cb, "Delivery Optimization and BranchCache reset complete.")
 
 
 def purge_bits_jobs(output_cb: Callable[[str], None]) -> None:
@@ -795,7 +915,7 @@ def purge_bits_jobs(output_cb: Callable[[str], None]) -> None:
     output_cb("Restarting BITS service...")
     _stop_service("BITS", output_cb)
     _start_service("BITS", output_cb)
-    output_cb("Stuck BITS jobs purged and service restarted.")
+    _done(output_cb, "Stuck BITS jobs purged and service restarted.")
 
 
 def reregister_shell_components(output_cb: Callable[[str], None]) -> None:
@@ -825,7 +945,7 @@ def reset_w32tm(output_cb: Callable[[str], None]) -> None:
     _start_service("w32time", output_cb)
     output_cb("Forcing immediate time synchronization...")
     _run_cmd(["w32tm", "/resync", "/force"], output_cb, tolerate_failure=True)
-    output_cb("Windows Time service reset and resynced.")
+    _done(output_cb, "Windows Time service reset and resynced.")
 
 
 def enable_winre(output_cb: Callable[[str], None]) -> None:
@@ -910,6 +1030,108 @@ def purge_standby_ram(output_cb: Callable[[str], None]) -> None:
     output_cb(msg)
     if not ok:
         _note_failure(msg)
+
+
+def restart_start_menu(output_cb: Callable[[str], None]) -> None:
+    """Restart StartMenuExperienceHost and ShellExperienceHost so frozen Start/Action Center respawns."""
+    output_cb("Restarting Start Menu & Shell Experience hosts...")
+    for exe in ("StartMenuExperienceHost.exe", "ShellExperienceHost.exe"):
+        _run_cmd(["taskkill", "/F", "/IM", exe], output_cb, tolerate_failure=True)
+    output_cb("Start Menu host restarted — Windows respawns it automatically.")
+
+
+def restart_search_ui(output_cb: Callable[[str], None]) -> None:
+    """Restart SearchHost.exe / SearchApp.exe to fix blank or unresponsive taskbar search."""
+    output_cb("Restarting Windows Search UI host...")
+    for exe in ("SearchHost.exe", "SearchApp.exe"):
+        _run_cmd(["taskkill", "/F", "/IM", exe], output_cb, tolerate_failure=True)
+    output_cb("Windows Search UI restarted.")
+
+
+def clear_directx_shader_cache(output_cb: Callable[[str], None]) -> None:
+    """Purge DirectX shader cache (%LOCALAPPDATA%\\D3DSCache) to fix post-driver game stutters."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        _note_failure("LOCALAPPDATA environment variable is empty")
+        output_cb("Error: LOCALAPPDATA is not set.")
+        return
+    target = os.path.join(local, "D3DSCache")
+    if not os.path.isdir(target):
+        output_cb("DirectX shader cache folder is already empty.")
+        return
+    removed = 0
+    for root, dirs, files in os.walk(target, topdown=False):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                os.remove(p)
+                removed += 1
+            except OSError:
+                logger.debug("clear_directx_shader_cache: OSError ignored", exc_info=True)
+        for dn in dirs:
+            try:
+                os.rmdir(os.path.join(root, dn))
+            except OSError:
+                logger.debug("clear_directx_shader_cache: OSError ignored", exc_info=True)
+    output_cb(f"DirectX shader cache cleared ({removed} file(s) removed).")
+
+
+def restart_bluetooth_stack(output_cb: Callable[[str], None]) -> None:
+    """Restart Windows Bluetooth services (BTAGService + bthserv) to recover stuck audio/controllers."""
+    try:
+        output_cb("Stopping Bluetooth Audio Gateway (BTAGService)...")
+        _stop_service("BTAGService", output_cb)
+        output_cb("Stopping Bluetooth Support Service (bthserv)...")
+        _stop_service("bthserv", output_cb)
+    finally:
+        output_cb("Starting Bluetooth Support Service...")
+        _start_service("bthserv", output_cb)
+        output_cb("Starting Bluetooth Audio Gateway...")
+        _start_service("BTAGService", output_cb)
+    _done(output_cb, "Bluetooth stack restarted.")
+
+
+def reset_winhttp_proxy(output_cb: Callable[[str], None]) -> None:
+    """Reset system WinHTTP proxy to direct access (fixes broken WU/Store/winget proxies)."""
+    output_cb("Resetting WinHTTP proxy to direct...")
+    rc = _run_cmd(["netsh", "winhttp", "reset", "proxy"], output_cb)
+    if rc == 0:
+        output_cb("WinHTTP proxy reset to direct access.")
+
+
+def restart_gaming_services(output_cb: Callable[[str], None]) -> None:
+    """Restart Xbox Gaming Services to unblock stuck Game Pass / Xbox App launches."""
+    try:
+        for svc in ("GamingServicesNet", "GamingServices"):
+            output_cb(f"Stopping {svc}...")
+            _stop_service(svc, output_cb)
+    finally:
+        for svc in ("GamingServices", "GamingServicesNet"):
+            output_cb(f"Starting {svc}...")
+            _start_service(svc, output_cb)
+    skipped = getattr(_tracking, "skipped", None) or []
+    if all(svc in skipped for svc in ("GamingServices", "GamingServicesNet")):
+        output_cb("Gaming Services (Xbox app) is not installed on this PC -- nothing to restart.")
+        return
+    _done(output_cb, "Xbox Gaming Services restarted.")
+
+
+def run_ssd_trim(output_cb: Callable[[str], None]) -> None:
+    """Run SSD TRIM (/L retrim only — never defrags) on the system drive."""
+    drive = os.environ.get("SystemDrive", "C:")
+    output_cb(f"Running SSD TRIM (retrim) on {drive} ...")
+    rc = _run_cmd(["defrag.exe", drive, "/L"], output_cb)
+    if rc == 0:
+        output_cb(f"SSD TRIM completed on {drive}.")
+
+
+def repair_winget_sources(output_cb: Callable[[str], None]) -> None:
+    """Reset and refresh winget package sources to fix broken App Updates / Store scans."""
+    output_cb("Resetting winget sources...")
+    _run_cmd(["winget", "source", "reset", "--force"], output_cb)
+    output_cb("Updating winget sources...")
+    _run_cmd(["winget", "source", "update", "--disable-interactivity"], output_cb)
+    output_cb("Winget sources repaired.")
 
 
 ALL_ACTIONS: List[FixAction] = [
@@ -1084,4 +1306,28 @@ ALL_ACTIONS: List[FixAction] = [
     FixAction("purge_standby_ram", "Purge Standby Memory List",
               "Flush cached Standby RAM pages (useful before gaming or benchmarking)",
               "Performance", fn=purge_standby_ram),
+    FixAction("clear_dx_cache", "Clear DirectX Shader Cache",
+              "Purge DirectX shader cache (D3DSCache) to fix post-driver game stuttering",
+              "Performance", fn=clear_directx_shader_cache),
+    FixAction("ssd_trim", "Run SSD TRIM (ReTrim)",
+              "Send TRIM command to the system SSD to restore write performance",
+              "Performance", fn=run_ssd_trim),
+    FixAction("restart_start_menu", "Restart Start Menu",
+              "Restart StartMenuExperienceHost to recover a frozen Start Menu or Action Center",
+              "Cache & UI", fn=restart_start_menu),
+    FixAction("restart_search_ui", "Restart Taskbar Search UI",
+              "Restart SearchHost to fix a blank or non-typing Windows Search box",
+              "Cache & UI", fn=restart_search_ui),
+    FixAction("restart_bluetooth", "Restart Bluetooth Stack",
+              "Restart Bluetooth support & audio gateway services for stuck headsets or controllers",
+              "System Repairs", fn=restart_bluetooth_stack),
+    FixAction("restart_gaming_services", "Restart Xbox Gaming Services",
+              "Restart GamingServices to fix Xbox App / Game Pass games refusing to launch",
+              "System Repairs", fn=restart_gaming_services),
+    FixAction("reset_winhttp_proxy", "Reset WinHTTP Proxy",
+              "Clear stale WinHTTP proxy settings that block Windows Update, Store, or winget",
+              "Network", fn=reset_winhttp_proxy),
+    FixAction("winget_source_reset", "Repair Winget Sources",
+              "Reset and refresh winget package sources to fix broken app/Store update scans",
+              "Windows Update", fn=repair_winget_sources),
 ]

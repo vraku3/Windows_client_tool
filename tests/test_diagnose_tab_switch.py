@@ -27,10 +27,11 @@ class TestDiagnoseModuleSmoke(unittest.TestCase):
         diag.on_activate()
 
         # Check all child tabs
-        self.assertEqual(len(diag.children), 7)
+        self.assertEqual(len(diag.children), 8)
         self.assertEqual(diag.children[0].name, "Event Viewer")
         self.assertEqual(diag.children[5].name, "Crash Dumps")
         self.assertEqual(diag.children[6].name, "Timeline")
+        self.assertEqual(diag.children[7].name, "Log Viewer")
 
         class DummySignals:
             class DummySig:

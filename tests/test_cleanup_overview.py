@@ -411,7 +411,14 @@ def test_dashboard_render_has_no_card_overlap(qapp, tmp_path, theme, width):
                 assert all(not rect.intersects(other) for other in rects)
                 rects.append(rect)
         page = tab._scroll.widget()
-        assert page.width() <= tab._scroll.viewport().width()
+        viewport = tab._scroll.viewport().width()
+        if page.width() > viewport:
+            from PyQt6.QtWidgets import QWidget
+            wide = sorted(((max(w.minimumSizeHint().width(), w.minimumWidth()), type(w).__name__,
+                            w.objectName(), w.accessibleName()) for w in page.findChildren(QWidget)
+                           if w.isVisible() and max(w.minimumSizeHint().width(), w.minimumWidth()) > viewport),
+                          reverse=True)[:12]
+            raise AssertionError(f"page {page.width()} > viewport {viewport}; too wide: {wide}")
         image_path = tmp_path / f"overview-{theme}-{width}.png"
         assert page.grab().save(str(image_path))
         from PyQt6.QtGui import QImage

@@ -473,6 +473,7 @@ class _DashboardWidget(QWidget):
             sw = psutil.swap_memory()
             sw_pct = f"  •  page file {sw.percent:.0f}%"
         except Exception:
+            logger.warning("_refresh_memory: falling back after an error", exc_info=True)
             sw_pct = ""
         cap = (f"{_fmt(vm.used)} of {_fmt(vm.total)}  •  {_fmt(vm.available)} free{sw_pct}")
         self._tiles["mem"].show_reading(f"{vm.percent:.0f}%", cap, vm.percent,

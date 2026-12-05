@@ -192,6 +192,7 @@ def test_a_key_that_contains_a_colon_does_not_desync_the_fields_we_read():
 # string below.
 # ---------------------------------------------------------------------------
 
+@pytest.mark.real_machine
 def test_real_machine_has_the_unattended_maintenance_task_registered():
     health = check_task_health("WinClientTool_UnattendedMaintenance")
     assert health.exists is True

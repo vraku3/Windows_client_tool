@@ -234,3 +234,13 @@ def test_filter_controls_status_history_and_loss_feed(upgrade_pane, tmp_path, mo
     assert recorded[-1]['outcome'] == 'stopped'
     pane._watch_bridge.events_lost.emit(EVENTS_LOST)
     assert pane._watch_feed.item(0).text() == EVENTS_LOST
+
+
+def test_age_filter_tolerates_a_timestamp_just_after_now():
+    from types import SimpleNamespace
+    from modules.file_forensics.engine.search import CLOCK_SKEW_S
+    now = 1_000_000.0
+    stat = SimpleNamespace(st_size=5, st_ctime=now + 0.5, st_mtime=now + 0.5)
+    assert SearchFilters('dll', created_days=1, modified_days=1).accepts('a.dll', stat, now)
+    far = SimpleNamespace(st_size=5, st_ctime=now + CLOCK_SKEW_S + 60, st_mtime=now)
+    assert not SearchFilters('dll', created_days=1).accepts('a.dll', far, now)

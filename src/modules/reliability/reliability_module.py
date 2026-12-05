@@ -20,6 +20,7 @@ from modules.reliability import reliability_analysis as ra
 from modules.reliability.reliability_reader import read_reliability
 from modules.reliability.reliability_search_provider import ReliabilitySearchProvider
 from modules.reliability.stability_chart import StabilityChart
+from core.system_paths import system_file
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ class ReliabilityModule(LogReaderModule):
         extra["stability_chart"] = self._stability_chart
         rel_btn = QPushButton("Open Reliability Monitor")
         rel_btn.setToolTip("Launch native Windows Reliability Monitor (perfmon /rel)")
-        rel_btn.clicked.connect(lambda: subprocess.Popen(["perfmon.exe", "/rel"], shell=True))
+        rel_btn.clicked.connect(lambda: subprocess.Popen([system_file("perfmon.exe"), "/rel"]))
         toolbar.addWidget(rel_btn)
         extra["rel_btn"] = rel_btn
 

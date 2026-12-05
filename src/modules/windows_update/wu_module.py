@@ -98,7 +98,7 @@ class WindowsUpdateModule(LogReaderModule):
     def build_controls(self, toolbar, extra) -> None:
         settings_btn = QPushButton("WU Settings")
         settings_btn.setToolTip("Open Windows Update page in Settings (ms-settings:windowsupdate).")
-        settings_btn.clicked.connect(lambda: subprocess.Popen(["cmd.exe", "/c", "start", "ms-settings:windowsupdate"], shell=True))
+        settings_btn.clicked.connect(lambda: os.startfile("ms-settings:windowsupdate"))
         toolbar.addWidget(settings_btn)
 
         folder_btn = QPushButton("Open Folder")

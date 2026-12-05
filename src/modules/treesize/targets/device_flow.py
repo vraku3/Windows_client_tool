@@ -127,6 +127,7 @@ def default_transport(timeout: float = 30.0):
         try:
             payload = response.json()
         except Exception:                           # noqa: BLE001
+            logger.warning("post: falling back after an error", exc_info=True)
             payload = {}
         return response.status_code, payload
     return post

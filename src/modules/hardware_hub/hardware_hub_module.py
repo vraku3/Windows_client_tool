@@ -23,3 +23,6 @@ class HardwareHubModule(CompositeModule):
             SharedVolumeModule(),
             StressModule(),
         ]
+
+    def wrap(self, tabs):
+        return self.described_wrap(tabs)

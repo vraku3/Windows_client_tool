@@ -13,6 +13,7 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def _query_nic_wol_properties() -> Tuple[List[Dict[str, Any]], Optional[str]]:
     )
     try:
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
             capture_output=True,
             text=True,
             creationflags=_CREATE_NO_WINDOW,

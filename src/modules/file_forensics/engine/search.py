@@ -9,6 +9,10 @@ from .analysis import FileAnalysis, LockInspection
 from .file_metadata import FileMetadata
 
 RESULT_LIMIT = 5000
+# A file written moments before the search can carry a timestamp slightly AFTER
+# time.time(): NTFS stamps come from a different clock read than time.time(),
+# and a CI runner showed a just-created file excluded as "in the future".
+CLOCK_SKEW_S = 2.0
 logger = logging.getLogger(__name__)
 
 
@@ -25,8 +29,8 @@ class SearchFilters:
                       for item in self.extensions.split(',') if item.strip().lstrip('.')}
         return (not extensions or os.path.splitext(name)[1].casefold() in extensions) and (
             stat.st_size >= self.min_size and
-            (not self.created_days or 0 <= now - stat.st_ctime <= self.created_days * 86400) and
-            (not self.modified_days or 0 <= now - stat.st_mtime <= self.modified_days * 86400))
+            (not self.created_days or -CLOCK_SKEW_S <= now - stat.st_ctime <= self.created_days * 86400) and
+            (not self.modified_days or -CLOCK_SKEW_S <= now - stat.st_mtime <= self.modified_days * 86400))
 
     def summary(self):
         return (f'extensions: {self.extensions or "all"}; created within: {self.created_days or "any"} days; '

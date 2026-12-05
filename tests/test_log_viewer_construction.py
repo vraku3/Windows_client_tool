@@ -17,13 +17,20 @@ MODULE = (pathlib.Path(__file__).resolve().parent.parent
           / "src" / "modules" / "log_viewer" / "log_viewer_module.py")
 
 
+#: The widget is split over the module and its mixin files (_lv_*.py).
+PARTS = [MODULE, *sorted(MODULE.parent.glob("_lv_*.py"))]
+
+
 def _function_lengths():
-    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
-    return {
-        node.name: node.end_lineno - node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef)
-    }
+    lengths = {}
+    for part in PARTS:
+        tree = ast.parse(part.read_text(encoding="utf-8"))
+        lengths.update({
+            node.name: node.end_lineno - node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+        })
+    return lengths
 
 
 def test_no_function_in_the_log_viewer_runs_past_a_screenful():

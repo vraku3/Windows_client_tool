@@ -224,7 +224,7 @@ def test_unattended_skips_without_creating_app_when_busy(monkeypatch, game_mode)
 
 
 @pytest.mark.parametrize("kind", ["apps", "windows", "store", "run_all"])
-def test_gui_worker_refuses_game_mode_before_mutations(monkeypatch, kind):
+def test_gui_worker_refuses_game_mode_before_mutations(monkeypatch, kind, tmp_path):
     from modules.updates import updates_module as ui, store_updates_tab, run_all_tab
     from modules.game_mode.engine.journal import Journal
     from modules.updates.windows_updater import WindowsUpdate
@@ -235,8 +235,8 @@ def test_gui_worker_refuses_game_mode_before_mutations(monkeypatch, kind):
     monkeypatch.setattr("core.disk_space.check_wu_preflight", lambda *a: None)
     def forbidden(*args, **kwargs):
         raise AssertionError("Mutation attempted while Game Mode is active")
-    monkeypatch.setattr(ui, "install_update", forbidden)
-    monkeypatch.setattr(ui, "install_updates_iter", forbidden)
+    monkeypatch.setattr("modules.updates.app_updates_tab.install_update", forbidden)
+    monkeypatch.setattr("modules.updates.win_updates_tab.install_updates_iter", forbidden)
     monkeypatch.setattr("core.system_restore.create_restore_point", forbidden)
     monkeypatch.setattr("core.mdm_store_trigger.trigger_store_scan", forbidden)
     for stage in stage_runners.STAGE_RUNNERS:
@@ -257,7 +257,12 @@ def test_gui_worker_refuses_game_mode_before_mutations(monkeypatch, kind):
     else:
         tab = run_all_tab._RunAllTab()
         start = tab._do_run
-    tab.app = NS(config=NS(get=lambda key, default=None: default))
+    fake_app = NS(config=NS(get=lambda key, default=None: default), app_data_dir=str(tmp_path))
+    if kind == "run_all":
+        # Run All starts through RunAllController, which needs the app too.
+        tab.set_app(fake_app)
+    else:
+        tab.app = fake_app
     try:
         start()
         assert len(queued) == 1

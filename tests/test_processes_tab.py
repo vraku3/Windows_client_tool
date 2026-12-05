@@ -64,6 +64,7 @@ def test_an_app_row_carries_a_pid(tab):
     assert any(pid is not None for pid in pids)
 
 
+@pytest.mark.real_machine  # needs a running multi-process app; a CI runner may have none
 def test_a_multi_process_app_is_one_row_with_children(tab):
     """Chrome's twenty-one processes are one row someone can decide about."""
     parents = [item for item in _all_items(tab)

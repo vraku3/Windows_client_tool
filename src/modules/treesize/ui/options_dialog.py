@@ -18,6 +18,9 @@ from PyQt6.QtWidgets import (
 )
 
 from .formatting import Mode, Unit
+import logging
+
+logger = logging.getLogger(__name__)
 
 CONFIG_PREFIX = "treesize."
 
@@ -253,6 +256,7 @@ def load_settings(config) -> dict:
         try:
             values[key] = config.get(CONFIG_PREFIX + key, default)
         except Exception:                       # noqa: BLE001
+            logger.warning("load_settings: falling back after an error", exc_info=True)
             # A config backend that cannot read one key must not stop the
             # module loading; the default is always usable.
             values[key] = default

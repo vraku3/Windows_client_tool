@@ -23,8 +23,12 @@ def _restore_theme():
     yield
     set_theme("dark")
 
-#: dark and light, plus the four phosphor themes derived from dark (core/phosphor.py).
-ALL_THEMES = {"dark", "light", "green", "amber", "blue", "mono"}
+#: dark, light, 5 curated themes, and monochrome.
+ALL_THEMES = {
+    "dark", "light",
+    "nord", "dracula", "catppuccin", "tokyo_night", "solarized_light",
+    "mono",
+}
 
 
 def test_both_themes_offer_the_same_chrome_roles():

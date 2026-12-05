@@ -83,10 +83,12 @@ def _match_hardware_id(candidates: list, hardware_id: str) -> Optional[WindowsUp
         try:
             manufacturer = u.DriverManufacturer or "Unknown"
         except Exception:
+            logger.debug("_match_hardware_id: falling back after an error", exc_info=True)
             manufacturer = "Unknown"
         try:
             driver_class = u.DriverClass or "Unknown"
         except Exception:
+            logger.debug("_match_hardware_id: falling back after an error", exc_info=True)
             driver_class = "Unknown"
         return WindowsUpdateDriverMatch(
             title=u.Title, manufacturer=manufacturer,

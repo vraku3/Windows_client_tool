@@ -58,7 +58,7 @@ def _system32_exe(filename: str) -> str:
             if os.path.isfile(candidate):
                 return candidate
     except (AttributeError, OSError):
-        pass
+        logger.debug("_system32_exe: (AttributeError, OSError) ignored", exc_info=True)
     return filename
 
 

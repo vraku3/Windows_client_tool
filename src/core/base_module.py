@@ -141,6 +141,15 @@ class BaseModule(ABC):
         """
         self.cancel_all_workers()
 
+    def has_active_operation(self) -> Optional[str]:
+        """Return a short description if this module has an active long-running
+        operation that should warn the user before closing the application.
+
+        Returns None when idle. Override in modules that run background
+        installs or maintenance tasks (e.g., Updates Run All).
+        """
+        return None
+
     def get_config_schema(self) -> dict[str, object]:
         """Return module-specific configuration schema.
 

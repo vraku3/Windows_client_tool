@@ -124,7 +124,7 @@ def _lookup_process_info(
         except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
             exe = ""
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
-        pass
+        logger.debug("_lookup_process_info: (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError) ignored", exc_info=True)
 
     if not name and pid == 4:
         name = "System"
@@ -374,14 +374,14 @@ def parse_dynamic_port_output(text: str) -> Tuple[int, int]:
         try:
             start = int(m_start.group(1))
         except ValueError:
-            pass
+            logger.debug("parse_dynamic_port_output: ValueError ignored", exc_info=True)
 
     m_count = re.search(r"Number\s+of\s+Ports\s*:\s*(\d+)", text or "", re.IGNORECASE)
     if m_count:
         try:
             count = int(m_count.group(1))
         except ValueError:
-            pass
+            logger.debug("parse_dynamic_port_output: ValueError ignored", exc_info=True)
 
     return (start, count)
 

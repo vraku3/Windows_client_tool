@@ -38,7 +38,7 @@ def owner():
 
 
 def test_selected_driver_enables_download_and_driver_manager(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     driver = WindowsUpdate("KB1", "Intel - Display - 31.0", "Drivers", 10.0, "2026-10-01",
@@ -56,7 +56,7 @@ def test_selected_driver_enables_download_and_driver_manager(qapp, monkeypatch):
 
 
 def test_a_quality_only_selection_does_not_enable_driver_manager(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     quality = WindowsUpdate("KB2", "Security Update", "Security Updates", 10.0, "2026-10-01")
@@ -67,7 +67,7 @@ def test_a_quality_only_selection_does_not_enable_driver_manager(qapp, monkeypat
 
 
 def test_download_visible_uses_only_the_visible_rows(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     one = WindowsUpdate("KB1", "Security A", "Security Updates", 10.0, "2026-10-01")
@@ -83,7 +83,7 @@ def test_download_visible_uses_only_the_visible_rows(qapp, monkeypatch):
 
 
 def test_stop_cancels_the_operation_worker_only(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     cancelled = []
@@ -97,7 +97,7 @@ def test_stop_cancels_the_operation_worker_only(qapp, monkeypatch):
 
 
 def test_download_state_filter_hides_the_other_rows(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     done = WindowsUpdate("KB1", "Downloaded one", "Security Updates", 10.0, "2026-10-01",
@@ -111,7 +111,7 @@ def test_download_state_filter_hides_the_other_rows(qapp, monkeypatch):
 
 
 def test_driver_manager_link_carries_the_manufacturer_filter(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     driver = WindowsUpdate("KB1", "Intel - Display - 31.0", "Drivers", 10.0, "2026-10-01",
@@ -125,7 +125,7 @@ def test_driver_manager_link_carries_the_manufacturer_filter(qapp, monkeypatch):
 
 
 def test_offer_export_uses_the_filtered_rows(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     one = WindowsUpdate("KB1", "Security A", "Security Updates", 10.0, "2026-10-01")
@@ -134,14 +134,14 @@ def test_offer_export_uses_the_filtered_rows(qapp, monkeypatch):
     tab._wu_search.setText("KB1")
     captured = []
     monkeypatch.setattr(
-        "modules.updates.updates_module._save_csv",
+        "modules.updates.win_updates_tab._save_csv",
         lambda parent, title, name, text: captured.append(text) or "offers.csv")
     tab._do_export_offers()
     assert captured and "KB1" in captured[0] and "KB2" not in captured[0]
 
 
 def test_hidden_selection_turns_the_hide_button_into_unhide(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     hidden = WindowsUpdate("KB1", "Hidden fix", "Security Updates", 10.0, "2026-10-01",
@@ -155,7 +155,7 @@ def test_hidden_selection_turns_the_hide_button_into_unhide(qapp, monkeypatch):
 
 
 def test_restart_asks_first_and_schedules_sixty_seconds(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: True)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: True)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     tab._installing = False
@@ -172,7 +172,7 @@ def test_restart_asks_first_and_schedules_sixty_seconds(qapp, monkeypatch):
 
 
 def test_restart_is_refused_while_an_update_is_running(qapp, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: True)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: True)
     tab = _WinUpdatesTab()
     tab.set_app(owner())
     tab._downloading = True

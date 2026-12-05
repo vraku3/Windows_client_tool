@@ -208,6 +208,24 @@ class CompositeModule(BaseModule):
             add_module_intro(wrapped, getattr(self, "description", "") or f"Choose a {self.name} tab to inspect its tools.")
         return wrapped
 
+    def described_wrap(self, tabs: QTabWidget) -> QWidget:
+        """A hub with nothing else to add: each tab explains its child (its
+        description), the hub's own description sits above the tabs, and
+        Qt's tab-scroll buttons get their generic explanation."""
+        for index, child in enumerate(self.children):
+            if not tabs.tabToolTip(index):
+                tabs.setTabToolTip(index, getattr(child, "description", "") or child.name)
+        from ui.module_intro import module_intro
+        from ui.help import pane_help
+        root = QWidget()
+        layout = QVBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(module_intro(getattr(self, "description", "")
+                                      or f"Choose a {self.name} tab to inspect its tools."))
+        layout.addWidget(tabs)
+        pane_help.apply(root)
+        return root
+
     def wrap(self, tabs: QTabWidget) -> QWidget:
         """Return the widget the shell should show. Override to add chrome.
 

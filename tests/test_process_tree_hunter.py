@@ -1,5 +1,5 @@
 """Unit tests for Process Tree and Anomaly Hunter."""
-from modules.process.process_tree import ProcessNode, evaluate_anomalies
+from modules.process_explorer.process_tree import ProcessNode, evaluate_anomalies
 
 
 def test_process_anomaly_evaluation():

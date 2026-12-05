@@ -3,7 +3,7 @@
 from html import escape
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QTextBrowser, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QGridLayout, QLabel, QPushButton, QScrollArea, QTextBrowser, QVBoxLayout, QWidget
 
 from core.widget_life import widget_is_valid as _alive
 from modules.cleanup.components.item_rows import RowFacts, knowledge_api
@@ -104,24 +104,33 @@ class DetailPane(QWidget):
             else ((row.path,) if row.path else ())
         )
         for path in paths:
+            # The path on its own line and the four actions two by two under
+            # it: in one row they need ~330px and the pane is often ~260px
+            # wide, which pushed TreeSize/Copy/Exclude out of reach.
             container = QWidget(self)
-            line = QHBoxLayout(container)
-            line.setContentsMargins(0, 0, 0, 0)
+            block = QVBoxLayout(container)
+            block.setContentsMargins(0, 0, 0, 4)
+            block.setSpacing(2)
             label = _PathLabel(path, container)
-            line.addWidget(label, 1)
-            for caption, signal in (
+            block.addWidget(label)
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(4)
+            block.addLayout(grid)
+            for index, (caption, signal) in enumerate((
                 ("Open folder", self.open_folder),
                 ("TreeSize", self.open_treesize),
                 ("Copy path", self.copy_path),
                 ("Exclude…", self.exclude_path),
-            ):
+            )):
                 button = QPushButton(caption, container)
                 button.setAccessibleName(f"{caption}: {path}")
                 button.setToolTip(f"{caption}: {path}")
                 button.clicked.connect(
                     lambda checked=False, p=path, s=signal: s.emit(p) if _alive(self) else None
                 )
-                line.addWidget(button)
+                button.setMinimumWidth(0)
+                grid.addWidget(button, index // 2, index % 2)
                 self.path_buttons.append(button)
             self._paths.addWidget(container)
         self._paths_scroll.setVisible(bool(paths))

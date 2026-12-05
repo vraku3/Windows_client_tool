@@ -70,7 +70,7 @@ def is_standalone_volum_comun_running() -> bool:
             if name == "volumcomun.exe":
                 return True
     except Exception:
-        pass
+        logger.warning("is_standalone_volum_comun_running: import() failed", exc_info=True)
     return False
 
 
@@ -91,9 +91,9 @@ def stop_standalone_volum_comun() -> bool:
                         proc.kill()
                         stopped = True
                     except Exception:
-                        pass
+                        logger.warning("stop_standalone_volum_comun: kill() failed", exc_info=True)
     except Exception:
-        pass
+        logger.warning("stop_standalone_volum_comun: import() failed", exc_info=True)
     return stopped
 
 

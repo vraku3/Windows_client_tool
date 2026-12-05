@@ -16,7 +16,11 @@ from modules.security_dashboard.catalog.model import Category, SecurityControl
 
 def _all_readers():
     return {name for name, obj in inspect.getmembers(security_reader, inspect.isfunction)
-            if name.startswith("check_") and obj.__module__ == security_reader.__name__}
+            if name.startswith("check_") and (
+                obj.__module__ == security_reader.__name__
+                # The readers were split by area into readers/ (2026-12-05);
+                # security_reader re-exports them, so they are still its own.
+                or obj.__module__.startswith("modules.security_dashboard.readers."))}
 
 
 def _bound_reader_names(controls):

@@ -26,6 +26,9 @@ from .owners import (
 from .prune import prune_excluded
 from .volume_info import VolumeInfo, get_volume_info
 from .walk_scanner import WalkScanner
+import logging
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CLUSTER_BYTES = 4096
 
@@ -54,6 +57,7 @@ def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("_is_admin: falling back after an error", exc_info=True)
         return False
 
 

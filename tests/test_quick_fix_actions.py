@@ -237,7 +237,7 @@ def test_compact_winsxs_never_passes_resetbase():
     reintroduce."""
     calls = []
     original = fix_actions._run_cmd
-    fix_actions._run_cmd = lambda cmd, cb, input_bytes=None: (calls.append(list(cmd)), 0)[1]
+    fix_actions._run_cmd = lambda cmd, cb, input_bytes=None, **kw: (calls.append(list(cmd)), 0)[1]
     try:
         fix_actions.compact_winsxs(lambda _line: None)
     finally:
@@ -363,7 +363,7 @@ def test_restart_audio_service(monkeypatch, output):
     monkeypatch.setattr(fix_actions, "_start_service", lambda name, cb: started.append(name))
 
     fix_actions.restart_audio_service(cb)
-    assert stopped == ["AudioEndpointBuilder", "Audiosrv"]
+    assert stopped == ["Audiosrv", "AudioEndpointBuilder"]
     assert started == ["AudioEndpointBuilder", "Audiosrv"]
     assert any("restarted" in l.lower() for l in lines)
 
@@ -420,11 +420,7 @@ def test_reset_vss_writers(monkeypatch, output):
 def test_enable_tcp_autotuning(monkeypatch, output):
     lines, cb = output
     ran = []
-    class MockProc:
-        returncode = 0
-        stdout = "Ok."
-        stderr = ""
-    monkeypatch.setattr(fix_actions.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or MockProc())
+    monkeypatch.setattr(fix_actions, "_run_cmd", lambda cmd, cb, **kw: (ran.append(cmd), 0)[1])
 
     fix_actions.enable_tcp_autotuning(cb)
     assert any("autotuninglevel=normal" in " ".join(cmd) for cmd in ran)

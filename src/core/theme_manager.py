@@ -160,9 +160,9 @@ class ThemeManager(QObject):
                             # Attribute 20 (Win11 / Win10 20H1+)
                             dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(use_dark), ctypes.sizeof(use_dark))
                     except Exception:
-                        pass
+                        logger.warning("_sync_windows_titlebars: int() failed", exc_info=True)
         except Exception:
-            pass
+            logger.warning("_sync_windows_titlebars: import() failed", exc_info=True)
 
     @staticmethod
     def _build_palette(theme: str) -> QPalette:

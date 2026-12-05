@@ -269,6 +269,7 @@ def get_scheduled_task_entries() -> List[StartupEntry]:
                 path = task.Definition.Actions.Item(1).Path \
                     if task.Definition.Actions.Count > 0 else ""
             except Exception:
+                logger.warning("get_scheduled_task_entries: falling back after an error", exc_info=True)
                 path = ""
             entries.append(StartupEntry(
                 name=task.Name,

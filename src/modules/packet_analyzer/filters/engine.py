@@ -31,6 +31,9 @@ from modules.packet_analyzer.store.models import (
 )
 from modules.packet_analyzer.store.packet_store import PacketStore
 from modules.packet_analyzer.store.resolvers import NameResolver
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,11 +250,11 @@ def _coerce_literal(tok: Token) -> Any:
             return int(low, 16)
         return int(raw)
     except ValueError:
-        pass
+        logger.debug("_coerce_literal: ValueError ignored", exc_info=True)
     try:
         return float(raw)
     except ValueError:
-        pass
+        logger.debug("_coerce_literal: ValueError ignored", exc_info=True)
     return raw
 
 
@@ -434,7 +437,7 @@ def _compare_single(lhs: Any, op: str, rhs: Any) -> bool:
             matched = addr in net
             return matched if op == "==" else (not matched)
         except ValueError:
-            pass
+            logger.debug("_compare_single: ValueError ignored", exc_info=True)
 
     # Numeric coercion when comparing numbers/bools
     if isinstance(lhs, bool):

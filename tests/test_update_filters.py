@@ -82,7 +82,7 @@ def test_sorting_is_persistent_and_toggles(qapp, tmp_path):
 
 
 def test_windows_filters_and_sorting(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(make_app(tmp_path))
     tab._on_updates({"updates": [

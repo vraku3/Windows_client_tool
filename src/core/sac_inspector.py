@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.windows_utils import program_files, system32
+from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def get_sac_state() -> Dict[str, Any]:
     ps_mode = "Unknown"
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", "$ExecutionContext.SessionState.LanguageMode"],
+            [powershell_exe(), "-NoProfile", "-Command", "$ExecutionContext.SessionState.LanguageMode"],
             capture_output=True,
             text=True,
             timeout=5,

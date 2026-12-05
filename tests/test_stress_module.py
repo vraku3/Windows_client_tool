@@ -73,7 +73,10 @@ def test_registration_and_every_frozen_import():
     class App:
         module_registry = Registry()
     main.register_all_modules(App())
-    stress = next(m for m in App.module_registry.modules if m.name == 'Stress Test')
+    # Stress Test is hosted by the Hardware & Tuning hub now, not the sidebar.
+    hosted = [c for m in App.module_registry.modules
+              for c in [m, *getattr(m, 'children', [])]]
+    stress = next(m for m in hosted if m.name == 'Stress Test')
     assert stress.requires_admin is False
     assert stress.group == 'TOOLS'
     for path in Path('src/modules/stress_test').rglob('*.py'):

@@ -9,6 +9,8 @@ def explain(root, controls, headers, fields=None):
     widgets = [root, *root.findChildren(QWidget)]
     for widget in widgets:
         text = widget.text() if isinstance(widget, (QAbstractButton, QLabel)) else ''
+        if isinstance(widget, QComboBox):
+            text = widget.currentText()
         tip = controls.get(text.replace('&&', '&'))
         if not tip:
             tip = {'qt_tableview_cornerbutton': 'Select all rows in this table; this only changes the selection.',

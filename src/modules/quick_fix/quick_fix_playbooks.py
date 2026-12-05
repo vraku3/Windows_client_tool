@@ -83,6 +83,26 @@ PLAYBOOKS: List[Playbook] = [
         reboot_required=False,
         estimated_duration="~35s",
     ),
+    Playbook(
+        key="gaming_stutter_reset",
+        title="Gaming & GPU Stutter Reset",
+        description="Clears DirectX shader cache, purges standby RAM, restarts Windows Audio, and refreshes Xbox Gaming Services.",
+        category="Performance",
+        icon="🎮",
+        action_keys=["clear_dx_cache", "purge_standby_ram", "audio_restart", "restart_gaming_services"],
+        reboot_required=False,
+        estimated_duration="~15s",
+    ),
+    Playbook(
+        key="start_menu_rescue",
+        title="Start Menu & Taskbar Rescue",
+        description="Restarts Start Menu, Taskbar Search UI, and File Explorer to recover a frozen Windows shell without rebooting.",
+        category="Cache & UI",
+        icon="🪟",
+        action_keys=["restart_start_menu", "restart_search_ui", "explorer"],
+        reboot_required=False,
+        estimated_duration="~10s",
+    ),
 ]
 
 
@@ -114,6 +134,15 @@ def _run_single_step(
             logger.debug("Playbook step_cb error: %s", e)
 
     output_cb(f"[{time.strftime('%H:%M:%S')}] [Step {step_num}/{total_steps}] >>> {action.title}...")
+    if action.precondition is not None:
+        try:
+            blocked = action.precondition()
+        except Exception as exc:
+            logger.debug("Precondition check failed for %s: %s", action.key, exc)
+            blocked = None
+        if blocked:
+            output_cb(f"[{time.strftime('%H:%M:%S')}] [Step {step_num}/{total_steps}] — Skipped {action.title}: {blocked}")
+            return []
     begin_tracking()
     step_failures: List[str] = []
     try:
@@ -164,7 +193,10 @@ def run_playbook(
     executed_steps = 0
     all_failures: List[str] = []
 
-    for idx, act_key in enumerate(playbook.action_keys, start=1):
+    from modules.updates.wake_lock import execution_state_awake
+
+    with execution_state_awake():
+      for idx, act_key in enumerate(playbook.action_keys, start=1):
         if is_cancelled and is_cancelled():
             output_cb(f"[{time.strftime('%H:%M:%S')}] Playbook cancelled by user at step {idx}/{total_steps}.")
             break

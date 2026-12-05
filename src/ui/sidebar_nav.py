@@ -169,5 +169,28 @@ class SidebarNav(QWidget):
             for name, btn in self._btn_map.items():
                 icon = btn.property("icon_char") or ""
                 display = btn.property("display_name") or name
-                btn.setText(f"{icon}  {display}")
+                badge = btn.property("badge_text") or ""
+                btn.setText(f"{icon}  {display} {badge}".rstrip() if badge else f"{icon}  {display}")
         self._apply_filter(self._filter_edit.text())
+
+    def set_module_badge(self, name: str, badge: str = "", tooltip: str = "") -> None:
+        """Show or clear a compact live badge (e.g. '●') on a sidebar module button."""
+        btn = self._btn_map.get(name)
+        if btn is None:
+            return
+        btn.setProperty("badge_text", badge)
+        btn.setProperty("taskRunning", bool(badge))
+        icon = btn.property("icon_char") or ""
+        display = btn.property("display_name") or name
+        if self._collapsed:
+            btn.setText(f"{icon}{badge}" if badge else icon)
+        else:
+            btn.setText(f"{icon}  {display} {badge}".rstrip() if badge else f"{icon}  {display}")
+        if tooltip:
+            btn.setToolTip(tooltip)
+        elif not badge:
+            btn.setToolTip(display)
+        style = btn.style()
+        if style is not None:
+            style.unpolish(btn)
+            style.polish(btn)

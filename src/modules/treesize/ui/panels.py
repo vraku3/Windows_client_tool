@@ -85,10 +85,13 @@ class DriveList(QTreeWidget):
         self.header().setStretchLastSection(False)
         for column in range(4):
             self.header().setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-        self.setColumnWidth(0, 160)
-        self.setColumnWidth(1, 90)
-        self.setColumnWidth(2, 90)
-        self.setColumnWidth(3, 100)
+        # Columns stay draggable, but until someone drags one they are fitted
+        # to the viewport: the value columns take what their text needs and
+        # Name gets the rest (fixed 160/90/90/100 overflowed a 375px panel).
+        self._fitting = False
+        self._user_sized = False
+        self.header().sectionResized.connect(self._on_section_resized)
+        self._fit_columns()
         # The same delegate the tree uses, so a drive's free space reads the
         # way every other proportional value in the pane reads (spec 5.6).
         self.setItemDelegateForColumn(3, ProportionBarDelegate(self))
@@ -114,6 +117,37 @@ class DriveList(QTreeWidget):
                 item.setTextAlignment(column, Qt.AlignmentFlag.AlignRight
                                       | Qt.AlignmentFlag.AlignVCenter)
             self.addTopLevelItem(item)
+        self._fit_columns()
+
+    def _on_section_resized(self, *_args) -> None:
+        if not self._fitting:
+            self._user_sized = True
+
+    def _fit_columns(self) -> None:
+        if self._user_sized:
+            return
+        self._fitting = True
+        try:
+            header = self.header()
+            values = []
+            for column in (1, 2, 3):
+                values.append(max(self.sizeHintForColumn(column),
+                                  header.sectionSizeHint(column), 48))
+            viewport = self.viewport().width()
+            name = max(40, viewport - sum(values))
+            if name + sum(values) > viewport and viewport > 0:
+                # Too narrow for everything: shrink the value columns in step.
+                scale = max(0.0, viewport - name) / max(1, sum(values))
+                values = [max(30, int(v * scale)) for v in values]
+            self.setColumnWidth(0, name)
+            for column, width in zip((1, 2, 3), values):
+                self.setColumnWidth(column, width)
+        finally:
+            self._fitting = False
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_columns()
 
     def _on_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         letter = item.data(0, Qt.ItemDataRole.UserRole)

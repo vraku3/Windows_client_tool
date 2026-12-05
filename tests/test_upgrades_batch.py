@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem
 
 from core.memory_standby import get_memory_snapshot
 from core.wmi_cache import WmiCache
-from modules.hardware_info.pcie_nvme_auditor import audit_nvme_reliability, audit_pcie_links
+from modules.hardware_inventory.pcie_nvme_auditor import audit_nvme_reliability, audit_pcie_links
 from modules.quick_fix.fix_actions import ALL_ACTIONS
 from modules.thermal_control.engine import nvml
 from ui.table_resizer import _table_persist_key, enhance_splitter

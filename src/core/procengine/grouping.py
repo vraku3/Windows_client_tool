@@ -118,6 +118,7 @@ def windowed_pids() -> Dict[int, List[str]]:
             if pid.value:
                 found.setdefault(pid.value, []).append(buffer.value)
         except Exception:  # noqa: BLE001
+            logger.debug("visit: falling back after an error", exc_info=True)
             # This runs inside a callback invoked by Windows; an exception
             # escaping here crosses an ABI boundary, which is not survivable.
             return True
@@ -234,6 +235,7 @@ def _family(snapshot, pid: int) -> Set[int]:
     try:
         candidates = descendants_of(pid, rows)
     except Exception:  # noqa: BLE001
+        logger.debug("_family: falling back after an error", exc_info=True)
         candidates = []
 
     head = snapshot.by_pid.get(pid)

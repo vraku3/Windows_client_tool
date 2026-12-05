@@ -159,11 +159,9 @@ def check_unquoted_service_paths() -> Optional[HealthFinding]:
                         try:
                             val, typ = winreg.QueryValueEx(svc_key, "ImagePath")
                             if typ in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and isinstance(val, str):
-                                val_clean = val.strip()
-                                if val_clean and not val_clean.startswith('"') and " " in val_clean:
-                                    lower_val = val_clean.lower()
-                                    if ".exe" in lower_val:
-                                        vulnerable_count += 1
+                                from modules.services_manager.service_audit import is_unquoted_path
+                                if is_unquoted_path(val):
+                                    vulnerable_count += 1
                         except OSError as e:
                             logger.debug("Failed reading ImagePath for service %s: %s", svc_name, e)
                 except OSError as e:

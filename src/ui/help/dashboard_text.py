@@ -13,6 +13,7 @@ READ_ONLY = "Nothing here changes Windows settings. Reading needs no administrat
 PROCESS_ACTIONS = "Process actions can stop programs or change their scheduling; access to other users' processes may need administrator rights. Ending a process cannot recover its unsaved work."
 
 INTRO = {
+    "Timeline": "Read the changes and recovery attempts that modules of this app recorded, newest first. " + READ_ONLY,
     "Dashboard": "Choose a tab to see resource use, running programs, or hardware information. Most views only read information; process, service and power controls can change the PC, as explained on their tabs.",
     "Overview": "See live CPU, memory, disk and network use, plus findings that may need attention. Reading changes no Windows settings; quick tools open other utilities whose changes follow their own controls, and protected reads may need administrator rights.",
     "Processes": "See programs grouped as apps, background tasks and Windows processes, with current resource use. " + PROCESS_ACTIONS,
@@ -288,6 +289,7 @@ FILTERS = {
     "Auto, not running": "automatic-start services that are not running; some may legitimately stop when idle",
     "Delayed start": "services configured for delayed automatic startup", "Trigger-start": "services with a Windows start trigger",
     "Custom account": "services configured with an account outside the app's built-in-account list",
+    "Unquoted path": "services whose program path contains a space and is not in quotes, so Windows could start a different program placed earlier on that path",
     "TCP": "TCP connection endpoints", "UDP": "UDP datagram endpoints",
     "Established": "TCP endpoints whose connection is established", "Listening": "endpoints listening for incoming connections",
     "Internet": "endpoints the app classifies as having a public remote address; this is not a security verdict",

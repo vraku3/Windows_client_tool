@@ -41,6 +41,74 @@ from modules.network_diagnostics import nic_stack
 logger = logging.getLogger(__name__)
 
 
+_INTRO = ("Look under the network stack: adapter errors and drops, driver tuning, TCP global settings, a "
+          "packet capture with Windows' own pktmon, proxies, WSL2 subnet clashes, a TLS certificate check "
+          "and a subnet calculator. Reading changes nothing; the buttons marked Admin, Set Private/Public, "
+          "Apply Metric, Renew DHCP, Flush ARP and Clear All Proxies change Windows settings.")
+_TABS = {
+    "NIC & TCP Stack": "Adapter counters, network profile, interface metric, driver presets and TCP global settings.",
+    "Packet Capture (pktmon)": "Capture packets with Windows' built-in pktmon and convert them to PCAPNG for Wireshark.",
+    "Proxy, WSL2 & TLS": "Every proxy layer, WSL2/Hyper-V subnet clashes and a server's TLS certificate.",
+    "Subnet Calculator": "Work out network, broadcast, mask and host range for an IPv4 or IPv6 CIDR. Changes nothing.",
+}
+_CONTROLS = {
+    "Refresh NIC & TCP": "Read adapter counters and TCP global settings again. Changes nothing.",
+    "Flush ARP Cache": "Empty the IP-to-MAC address cache (netsh interface ip delete arpcache). Windows relearns it at once.",
+    "Renew DHCP": "Ask the DHCP server for a fresh address lease on every DHCP adapter (ipconfig /renew). The connection may pause briefly.",
+    "Set Private": "Mark the adapter's network as Private: trusted, so file sharing and discovery rules apply. Administrator rights are required.",
+    "Set Public": "Mark the adapter's network as Public: untrusted, the stricter firewall profile. Administrator rights are required.",
+    "Apply Metric": "Set the adapter's IPv4 interface metric. Lower wins when several adapters can reach the same place. Administrator rights are required.",
+    "Apply Preset (Admin)": "Write the preset's advanced driver properties to the adapter. Asks first; the old values are not saved.",
+    "Read Advanced Properties": "List the adapter driver's advanced properties and current values. Changes nothing.",
+    "Apply TCP Setting (Admin)": "Set one TCP global parameter with netsh int tcp set global. Applies to every connection; set the old value to go back.",
+    "Start Capture": "Start pktmon capturing packets (128 bytes each) to the ETL file, filtered by the address and port if set. Administrator rights are required.",
+    "Stop & Convert to PCAPNG": "Stop pktmon and convert the capture to a PCAPNG file that Wireshark opens.",
+    "Read Drop Counters": "Show where Windows dropped packets, per component (pktmon counters --drop-only).",
+    "Browse": "Choose where the file is written.",
+    "Inspect Proxies": "Read the WinINET (user), WinHTTP (system) and environment-variable proxies. Changes nothing.",
+    "Clear All Proxies": "Remove the user proxy, reset the WinHTTP proxy and clear proxy environment variables. Asks first.",
+    "Inspect TLS": "Connect to the host over TLS and show the certificate, issuer, expiry and protocol. Sends nothing else.",
+    "e.g. google.com or github.com": "Server to check.",
+    "Calculate": "Work out the subnet for the CIDR.",
+}
+_FIELDS = {
+    "_adapter_combo": "Adapter the profile, metric and preset buttons act on.",
+    "_metric_spin": "Interface metric to set (1-9999).",
+    "_preset_combo": "Driver tuning preset; the box below lists exactly what it sets.",
+    "_tcp_key_combo": "TCP global parameter to change.",
+    "_tcp_val_combo": "Value to set it to.",
+    "_ip_edit": "Capture only traffic to or from this address or subnet. Empty captures every address.",
+    "_port_spin": "Capture only this port. 0 captures every port.",
+    "_etl_edit": "Raw capture file pktmon writes.",
+    "_pcap_edit": "PCAPNG file the capture is converted to.",
+    "_tls_host": "Server to check.",
+    "_tls_port": "TLS port, normally 443.",
+    "_cidr_edit": "Network in CIDR form, e.g. 192.168.1.0/24.",
+}
+_HEADERS = {
+    "Adapter": "Network adapter.",
+    "State": "Up or down.",
+    "Speed": "Negotiated link speed.",
+    "MTU": "Largest packet the adapter sends.",
+    "Rx/Tx Errors": "Receive and send errors since the adapter started. Rising numbers point at a cable or driver.",
+    "Rx/Tx Drops": "Packets discarded on receive and send.",
+    "Cable Check": "What the counters suggest about the link.",
+    "Display Name": "Driver property name.",
+    "Value": "Current value.",
+    "Registry Keyword": "The property's registry keyword, used to set it.",
+    "Parameter": "TCP global parameter.",
+    "Active Value": "Value Windows uses now.",
+    "Layer": "Proxy layer: WinINET (user apps), WinHTTP (services) or environment variables.",
+    "Setting": "Proxy setting.",
+    "Virtual Adapter": "WSL2 or Hyper-V virtual adapter.",
+    "Virtual Subnet": "Its subnet.",
+    "Physical Adapter": "Real adapter it may clash with.",
+    "Physical Subnet": "Real adapter's subnet.",
+    "Recommendation": "What to do if the two overlap.",
+    "Field": "Calculated property.",
+}
+
+
 def _make_kpi_tile(label_text: str, initial_value: str = "—") -> tuple[QFrame, QLabel]:
     tile = QFrame()
     tile.setObjectName("secKpiTile")
@@ -391,6 +459,16 @@ class _NicTcpTab(QWidget):
         preset = self._preset_combo.currentText()
         if not adapter:
             self._set_status("Select an adapter first.", "statusWarning")
+            return
+        if QMessageBox.question(
+                self, "Apply NIC preset",
+                f"Change the advanced driver properties of '{adapter}' to the '{preset}' preset?\n\n"
+                "The settings listed in the preview are written to the adapter driver and take "
+                "effect when the adapter restarts (it may drop the connection for a few seconds). "
+                "The previous values are not saved by this app: use Read Advanced Properties "
+                "first if you want to note them.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         self._set_status(f"Applying '{preset}' to '{adapter}'...", "statusInfo")
         self._module.run_task(
@@ -878,6 +956,7 @@ class _SubnetCalcTab(QWidget):
         sample_row.addWidget(QLabel("Examples:"))
         for sample in ("192.168.1.0/24", "10.0.0.0/16", "172.16.10.5/28", "192.168.50.1/30", "fd00:1234::/64"):
             b = QPushButton(sample)
+            b.setToolTip(f"Fill in {sample} and calculate it.")
             b.setObjectName("compactBtn")
             b.clicked.connect(lambda _c=False, s=sample: self._load_sample(s))
             sample_row.addWidget(b)
@@ -975,6 +1054,8 @@ class NicStackModule(BaseModule):
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
         lay.addWidget(self._tabs, 1)
+        from ui.help import pane_help
+        pane_help.apply(root, _INTRO, _CONTROLS, _HEADERS, _FIELDS, _TABS)
         self._widget = root
         return root
 

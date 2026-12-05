@@ -31,7 +31,7 @@ def test_app_tab_install_buttons_follow_the_holder(qapp, tmp_path):
 
 
 def test_windows_tab_install_is_disabled_while_another_operation_runs(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr("modules.updates.updates_module.is_reboot_pending", lambda: False)
+    monkeypatch.setattr("modules.updates.win_updates_tab.is_reboot_pending", lambda: False)
     tab = _WinUpdatesTab()
     tab.set_app(owner_app(tmp_path))
     tab._on_updates({"updates": [WindowsUpdate("KB1", "Fix", "", 0, "")], "held": [], "excluded": []})

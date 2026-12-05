@@ -171,6 +171,7 @@ class TimelineModule(LogReaderModule):
                 from app import _get_app_data_dir
                 app_data_dir = _get_app_data_dir()
             except Exception:
+                logger.warning("load_entries: falling back after an error", exc_info=True)
                 app_data_dir = ""
 
         entries, notes = read_flight_recorder_entries(

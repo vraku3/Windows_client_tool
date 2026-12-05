@@ -19,11 +19,22 @@ def _dark():
 
 @pytest.mark.parametrize("name", sorted(phosphor.PHOSPHOR_THEMES))
 def test_recolouring_replaces_every_dark_accent_with_the_themes_own_ramp(name):
-    out = phosphor.recolour_qss(_dark(), name)
+    dark = _dark()
+    out = phosphor.recolour_qss(dark, name)
     assert "#007acc" not in out.lower() and "#094771" not in out.lower()
     fg, bg = phosphor.PHOSPHOR_THEMES[name]
     assert bg.lower() in out.lower()                  # the pane maps to the theme background
-    assert len(out) == len(_dark())                   # colours swap 1:1, nothing else moves
+    assert len(out) >= len(dark)                      # recoloured base sheet + CRT identity block
+
+
+@pytest.mark.parametrize("removed", ("green", "amber", "blue"))
+def test_removed_phosphor_themes_are_absent_and_fallback_to_dark(qapp, removed):
+    assert removed not in ThemeManager.THEMES
+    assert removed not in phosphor.PHOSPHOR_THEMES
+    assert removed not in phosphor.LABELS
+    manager = ThemeManager(STYLES)
+    manager.apply_theme(removed)
+    assert manager.current_theme == "dark"
 
 
 def test_the_ramp_runs_from_background_to_foreground_and_clamps():

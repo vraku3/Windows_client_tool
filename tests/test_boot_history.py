@@ -1,4 +1,5 @@
 """Boot history parsing (pure) and a plausibility pass against the real logs."""
+import pytest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -173,6 +174,7 @@ def test_read_firmware_type_real_machine():
     assert secure_boot is False
 
 
+@pytest.mark.real_machine
 def test_real_logs_are_plausible():
     facts = bh.read_boot_facts()
     # Unelevated, Diagnostics-Performance/Operational refuses -- a real,

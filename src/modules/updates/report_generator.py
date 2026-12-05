@@ -50,6 +50,7 @@ def _render_deferred_section(wu_deferred: dict) -> tuple[str, str]:
     try:
         from modules.updates.wu_categories import LABELS
     except Exception:
+        logger.warning("_render_deferred_section: falling back after an error", exc_info=True)
         LABELS = {}
     deferred_items = sorted(
         ((LABELS.get(cat, cat), int(count)) for cat, count in wu_deferred.items() if count),

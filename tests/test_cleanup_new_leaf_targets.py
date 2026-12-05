@@ -183,12 +183,19 @@ def test_catalog_labels_and_tooltips_render_without_overlap(specs, qapp, tmp_pat
     table.setModel(model)
     table.setItemDelegate(SafetyDelegate(table))
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-    for column, width in enumerate((260, 100, 90, 120, 280, 110)):
-        table.setColumnWidth(column, width)
     table.verticalHeader().setDefaultSectionSize(52)
     layout.addWidget(table)
-    host.resize(1240, 400)
     host.show()
+    qapp.processEvents()
+    # The label column is sized the way the real panes size it: to the widest
+    # label plus the 45px badge allowance. A fixed 260 was tuned to one PC's
+    # font; Segoe UI on windows-latest needs ~300px for the widest label.
+    # Measured AFTER show: the stylesheet's font applies at polish, and a
+    # width taken before it was 24px short on a real Windows PC.
+    widest = max(table.fontMetrics().horizontalAdvance(r.label) for r in rows)
+    for column, width in enumerate((max(260, widest + 45 + 8), 100, 90, 120, 240, 110)):
+        table.setColumnWidth(column, width)
+    host.resize(max(1240, sum(table.columnWidth(c) for c in range(6)) + 60), 400)
     qapp.processEvents()
     try:
         for row_index, row in enumerate(rows):

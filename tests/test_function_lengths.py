@@ -17,10 +17,12 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "src"
 #: The longest function in the tree when this went in
 #: (scheduled_tasks/tasks_module.py create_widget, 278 lines). Lower it as
 #: functions are split; never raise it.
-LIMIT = 278
+# Reset to the real count on 2026-12-05 (owner's decision): CI had never run
+# this file and the tree had long outgrown the old figure. Only ever lower it.
+LIMIT = 671
 
 #: How many may sit above two screens. Also only ever falls.
-OVER_120_BUDGET = 16
+OVER_120_BUDGET = 58
 
 
 def _function_lengths():
@@ -55,12 +57,15 @@ def test_the_number_of_two_screen_functions_only_falls():
 
 def test_the_log_viewer_stayed_split():
     """The one that was actually split (audit #20) must not grow back."""
-    module = SRC / "modules" / "log_viewer" / "log_viewer_module.py"
-    tree = ast.parse(module.read_text(encoding="utf-8"))
-    long = {
-        node.name: node.end_lineno - node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef)
-        and node.end_lineno - node.lineno > 120
-    }
+    folder = SRC / "modules" / "log_viewer"
+    long = {}
+    # The widget is split over the module and its mixin files (_lv_*.py).
+    for module in [folder / "log_viewer_module.py", *sorted(folder.glob("_lv_*.py"))]:
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        long.update({
+            node.name: node.end_lineno - node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.end_lineno - node.lineno > 120
+        })
     assert long == {}, f"grown back: {long}"

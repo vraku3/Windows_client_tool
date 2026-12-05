@@ -28,6 +28,7 @@ def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("_is_admin: falling back after an error", exc_info=True)
         return False
 
 

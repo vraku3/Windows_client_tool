@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 from core.table_ui import set_role
-from modules.process import process_tree
+from modules.process_explorer import process_tree
 
 logger = logging.getLogger(__name__)
 

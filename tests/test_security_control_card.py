@@ -166,7 +166,9 @@ def test_an_unverified_result_shows_what_the_machine_actually_says(qapp):
                                   False, True, "something is overriding it"))
     text = card.result_label.text()
     assert "True" in text and "False" in text
-    assert semantic_colors.semantic("warning") in card.result_label.styleSheet()
+    # Colour comes from the theme sheet through a role (set_role), not an
+    # inline stylesheet, so it follows a theme switch.
+    assert card.result_label.objectName() == "statusWarning"
 
 
 def test_the_four_states_are_told_apart(qapp):

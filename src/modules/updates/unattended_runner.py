@@ -74,9 +74,12 @@ def _run_unattended_locked(valid_stages: List[str]) -> int:
     record(app.app_data_dir, "system", "app_start", "Unattended maintenance started")
 
     import ctypes
+    from modules.updates.wake_lock import execution_state_awake
     hr = ctypes.windll.ole32.CoInitialize(None)
     exit_code = 0
+    checkpoint_finished = False
     try:
+      with execution_state_awake():
         from modules.updates.history_writer import append_run, load_history
         from modules.updates.report_generator import render_update_report_html, write_report
         from modules.updates.stage_runners import (STAGE_LABELS, STAGE_RUNNERS,
@@ -115,6 +118,7 @@ def _run_unattended_locked(valid_stages: List[str]) -> int:
         logger.info("%s", outstanding_text(data["outstanding"]))
         write_session_log(app.app_data_dir, data, lines)
         run_checkpoint.finish(app.app_data_dir, "completed" if exit_code == 0 else "completed_with_errors")
+        checkpoint_finished = True
         normalized = normalize_stage_data(data)
         append_run(
             app.app_data_dir,
@@ -138,6 +142,11 @@ def _run_unattended_locked(valid_stages: List[str]) -> int:
     except Exception:
         logger.exception("Unattended run failed")
         exit_code = 1
+        if not checkpoint_finished:
+            try:
+                run_checkpoint.finish(app.app_data_dir, "failed")
+            except Exception:
+                logger.warning("Could not finalize failed unattended checkpoint", exc_info=True)
     finally:
         if hr >= 0:
             ctypes.windll.ole32.CoUninitialize()

@@ -10,6 +10,12 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import pytest
 from PyQt6.QtWidgets import QApplication
 
+# The app drops a PSModulePath inherited from PowerShell 7 at start-up (see
+# core.system_paths.drop_foreign_psmodulepath); a pwsh-launched test run needs
+# the same, or every Windows PowerShell child loses the Cert: drive.
+from core.system_paths import drop_foreign_psmodulepath  # noqa: E402
+drop_foreign_psmodulepath()
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_operation_mutex(tmp_path_factory):

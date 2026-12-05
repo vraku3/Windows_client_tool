@@ -354,3 +354,75 @@ def test_casebook_in_log_pane(qapp, isolated_manager):
     assert hasattr(pane, "_casebook_btn")
     assert pane._casebook_btn.text() == "📋 Casebook"
     assert callable(pane._open_casebook_dialog)
+
+
+def _row_text_for(widget, entry):
+    for row in range(widget._model.rowCount()):
+        item = widget._model.item(row, 0)
+        if item is not None and item.data(Qt.ItemDataRole.UserRole) is entry:
+            return item.text()
+    raise AssertionError("entry not in table")
+
+
+def test_table_drops_what_the_casebook_removed(qapp, isolated_manager):
+    """A bookmark/note/tag removed in the Casebook dialog left the row marked
+    until the log was reloaded: the table only ever ADDED what it found."""
+    mgr = isolated_manager
+    dt = datetime(2026, 11, 18, 16, 0, 0)
+    e1 = LogEntry(timestamp=dt, source="Kernel", level="Error", message="Disk I/O timeout", raw={"event_id": "129"})
+    e2 = LogEntry(timestamp=dt, source="App", level="Info", message="App initialized", raw={})
+    stored = mgr.add_from_log_entry(e1, note="AHCI bug", tags=[TAG_ROOT_CAUSE], bookmarked=True)
+
+    widget = LogTableWidget(casebook_manager=mgr)
+    widget.set_entries([e1, e2])
+    assert "★" in _row_text_for(widget, e1)
+
+    mgr.remove_entry(stored.id)        # what the dialog's Remove does
+    QApplication.processEvents()
+
+    text = _row_text_for(widget, e1)
+    assert "★" not in text and "📝" not in text and "🎯" not in text
+    assert not widget.is_bookmarked(e1)
+    assert "_user_note" not in e1.raw
+
+
+def test_table_shows_what_another_view_added(qapp, isolated_manager):
+    mgr = isolated_manager
+    dt = datetime(2026, 11, 18, 16, 0, 0)
+    e1 = LogEntry(timestamp=dt, source="Kernel", level="Error", message="Disk I/O timeout", raw={"event_id": "129"})
+    widget = LogTableWidget(casebook_manager=mgr)
+    widget.set_entries([e1])
+    assert "📝" not in _row_text_for(widget, e1)
+
+    twin = LogEntry(timestamp=dt, source="Kernel", level="Error", message="Disk I/O timeout", raw={"event_id": "129"})
+    mgr.add_from_log_entry(twin, note="seen on the other tab", bookmarked=True)
+    QApplication.processEvents()
+
+    assert "📝" in _row_text_for(widget, e1)
+    assert widget.is_bookmarked(e1)
+
+
+def test_replacing_entries_forgets_old_bookmarks(qapp, isolated_manager):
+    """Bookmarks are keyed by id(entry); the replaced entries' ids must go."""
+    mgr = isolated_manager
+    dt = datetime(2026, 11, 18, 16, 0, 0)
+    e1 = LogEntry(timestamp=dt, source="Kernel", level="Error", message="Disk I/O timeout", raw={"event_id": "129"})
+    mgr.add_from_log_entry(e1, bookmarked=True)
+    widget = LogTableWidget(casebook_manager=mgr)
+    widget.set_entries([e1])
+    assert len(widget._bookmarked_entry_ids) == 1
+    other = LogEntry(timestamp=dt, source="App", level="Info", message="Unrelated", raw={})
+    widget.set_entries([other])
+    assert widget._bookmarked_entry_ids == set()
+
+
+def test_time_mode_keeps_note_and_tag_markers(qapp, isolated_manager):
+    mgr = isolated_manager
+    dt = datetime(2026, 11, 18, 16, 0, 0)
+    e1 = LogEntry(timestamp=dt, source="Kernel", level="Error", message="Disk I/O timeout", raw={"event_id": "129"})
+    mgr.add_from_log_entry(e1, note="n", tags=[TAG_ROOT_CAUSE])
+    widget = LogTableWidget(casebook_manager=mgr)
+    widget.set_entries([e1])
+    widget.set_time_mode(utc=True)
+    text = _row_text_for(widget, e1)
+    assert "🎯" in text and "📝" in text

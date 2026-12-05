@@ -21,7 +21,7 @@ def _driver(i: int, name: str) -> DriverInfo:
         device_name=name, driver_class=f"CLASS{i % 7}", version=f"{i}.0.{i}.1",
         date=f"2024-{(i % 12) + 1:02d}-15", publisher=f"Publisher {i}",
         signed=True, error_code=0, flags="", inf_name=f"oem{i}.inf",
-        device_id=f"PCI\VEN_{i:04X}\DEV", hardware_id=f"PCI\VEN_{i:04X}",
+        device_id=rf"PCI\VEN_{i:04X}\DEV", hardware_id=rf"PCI\VEN_{i:04X}",
         whql_certified=False)
 
 

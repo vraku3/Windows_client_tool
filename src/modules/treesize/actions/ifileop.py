@@ -123,6 +123,7 @@ def _make_sink_class():
             try:
                 path = item.GetDisplayName(shellcon.SHGDN_FORPARSING)
             except Exception:                       # noqa: BLE001
+                logger.debug("_record: falling back after an error", exc_info=True)
                 path = ""
             self.items.append(ItemResult(path, hr, not _failed(hr)))
 
@@ -203,6 +204,7 @@ class _Com:
             self._pythoncom.CoInitialize()
             self._ours = True
         except Exception:                           # noqa: BLE001
+            logger.debug("__enter__: falling back after an error", exc_info=True)
             # Already initialised, possibly in another model. Use it as is.
             self._ours = False
         return self

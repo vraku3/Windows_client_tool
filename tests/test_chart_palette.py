@@ -25,7 +25,7 @@ from tests.test_semantic_colors import _contrast
 ALL_THEMES = {
     "dark", "light",
     "nord", "dracula", "catppuccin", "tokyo_night", "solarized_light",
-    "green", "amber", "blue", "mono",
+    "mono",
 }
 STYLES = pathlib.Path(__file__).resolve().parent.parent / "src" / "ui" / "styles"
 
@@ -93,8 +93,8 @@ def test_chart_accessor_cycles_and_follows_the_theme():
     set_theme("light")
     assert chart(0) == CHART_SERIES["light"][0]
     assert chart_other() == CHART_SERIES["light"][CHART_SERIES_COUNT]
-    set_theme("amber")
-    assert chart(1) == CHART_SERIES["amber"][1]
+    set_theme("mono")
+    assert chart(1) == CHART_SERIES["mono"][1]
 
 
 # --------------------------------------------------------------------------

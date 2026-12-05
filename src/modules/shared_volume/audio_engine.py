@@ -9,6 +9,9 @@ import ctypes
 from ctypes import POINTER, Structure, byref, c_float, c_int, c_uint, c_ulong, c_ushort, c_void_p, c_wchar_p
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # COM / Core Audio Constants & GUIDs
@@ -91,7 +94,7 @@ def _com_release(ptr: Optional[c_void_p]) -> None:
         try:
             _vtbl_call(ptr, 2, c_ulong, [])
         except Exception:
-            pass
+            logger.warning("_com_release: _vtbl_call() failed", exc_info=True)
 
 
 class _ComApartment:
@@ -246,6 +249,7 @@ def _visit_active_outputs(visitor: Callable[[str, c_void_p, c_void_p, str], None
                     visitor(dev_id, dev_ptr, vol_ptr, default_id)
                     visited += 1
                 except Exception:
+                    logger.warning("_visit_active_outputs: falling back after an error", exc_info=True)
                     failures += 1
                 finally:
                     _com_release(vol_ptr)

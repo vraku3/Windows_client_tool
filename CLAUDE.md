@@ -504,7 +504,7 @@ WP12 ownership.
   an additional review confirmation and fresh dHash distance checks. Every
   removal rechecks keeper/target metadata, `_refusal_reason`, `_protected_entry`
   and cloud attributes. Permanent deletion uses the measured deleter; Recycle
-  Bin uses `IFileOperation` with `FOFX_RECYCLEONDELETE` (never a hard-delete
+  Bin uses shell32 `SHFileOperationW` with `FOF_ALLOWUNDO` (never a hard-delete
   fallback). Recycle Bin and same-volume moves credit **zero** freed bytes. Audit and all-time
   totals are recorded inside the action engine even after cancellation; the
   tab emits session totals without recording them twice. TreeSize MFT is not
@@ -852,6 +852,15 @@ apps. The two removal queues are separate (`_remove_queue` vs
 `security_reader.py` reads, `catalog/` describes each control (steps, risk,
 `read_value`), `staging.py` collects pending changes, `applier.py` writes via
 `TweakEngine`, `reverting.py` undoes, `profile.py`/baselines compare.
+
+**`security_reader.py` is split by area into `readers/`** (2026-12-05):
+`security_reader.py` keeps the helpers (`_ps`, `_reg_read`, `_wmi_namespace`,
+...) and the aggregation (`get_overview_status`, `get_extended_status`) and
+re-exports every reader at its end, so `security_reader.check_x` still works.
+Tests patch helpers ON `security_reader`, so a moved reader calls them as
+`_sr._ps(...)` (and siblings' names as `_sr.<name>`), never by a direct
+import -- an imported copy would not see the patch. Never import a
+`readers.*` module directly; go through `security_reader`.
 
 **Attack Surface Reduction is per-rule, not one count** (2026-10-15).
 `asr_rules.py` (Qt-free) holds Microsoft's documented 18 client rules
@@ -1393,6 +1402,12 @@ lhm_bridge, curves, controller, view) is tested with no hardware; only
 
 ### Driver Manager (`src/modules/driver_manager/`)
 
+**`DriverModule` is split over `_dm_updates.py` and `_dm_tools.py` mixins**
+(2026-12-05). They reach every name of `driver_module` as `_dm.<name>` at call
+time, because tests monkeypatch `driver_module.is_admin`, `.provider_for`,
+`.rollback_one`, `.QMessageBox`... -- a direct import in a mixin would not see
+the patch. Keep that when moving more methods out.
+
 Read, export, and (as of this pass) per-package uninstall for installed
 drivers. `requires_admin = False` — reading and exporting need no
 elevation; only `pnputil /delete-driver` and a backup to a
@@ -1801,7 +1816,9 @@ dated snapshot (`EOL_TABLE_AS_OF`), worded "past end of support", never "vulnera
 the pane uses `fetch_software_inventory()`.
 
 **Diagnose**: Event Viewer reads through `wevtutil /f:RenderedXml`, not
-`ReadEventLog` (which returns only raw inserts). Piped wevtutil output is the ANSI
+`ReadEventLog` (which returns only raw inserts). `LogTableWidget` listens to the casebook
+and re-reads it after any change (`_resync_casebook`): a bookmark, note or tag
+removed in the Casebook dialog used to stay on the row until a reload. Piped wevtutil output is the ANSI
 code page, not UTF-8. Problems (critical/error/warning) are queried separately from
 informational events or chatter fills the cap. The Security log is read only when
 elevated and only for 4625/4740/1102/4719. `LogTableWidget` keeps the entry ON the
@@ -2119,7 +2136,7 @@ AVAILABLE here. Facts the runs added:
   `%WCT_SCRIPTS_DIR%`, which is where the fleet checks read `servers.txt`
   (a test runs one against a chosen folder for real).
 - **The output pane is a PowerShell console** (QSS role `iseConsole`), blue
-  `#012456` PowerShell by default; "Console colors..." picks a scheme
+  `#012456` PowerShell by default (white PowerShell ISE in the light theme until a scheme is saved); "Console colors..." picks a scheme
   (`semantic_colors.CONSOLE_PRESETS`: PowerShell, PowerShell ISE, Campbell,
   Dark), per-role overrides, font and size (`console_style.py`, config
   `modules.scripts.console`; only changed roles are saved). Colours go on the
@@ -2487,7 +2504,9 @@ ChatGPT usage limit; these six leads were verified and fixed by Claude):
   that was already Disabled, and FAILS on an unrecorded ("Unknown") state.
 - **Firewall rules are addressed by DISPLAY name**, which is not unique; the
   delete confirmation and the double-click toggle now say how many rules
-  share the name (all are affected). Addressing by rule ID is still owed.
+  share the name (all are affected). Since then every delete and toggle
+  addresses the rule by its unique registry ID (`act_on_rule_by_id`), re-checked
+  just before acting and read back after; only group toggles use the group name.
 - **Hosts save** truncated the live file before writing; it now writes a temp
   file beside it, fsyncs, and `os.replace`s (verified on a scratch file).
 - **`create_restore_point` reads back**: a new point (sequence above every

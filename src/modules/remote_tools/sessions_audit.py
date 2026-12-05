@@ -163,7 +163,7 @@ def _read_custom_rdp_port() -> int:
             if 1 <= port <= 65535:
                 return port
     except Exception:
-        pass
+        logger.warning("_read_custom_rdp_port: import() failed", exc_info=True)
     return 3389
 
 
@@ -332,9 +332,9 @@ def list_active_sessions() -> Tuple[List[ActiveSession], List[str]]:
                 try:
                     username = proc.username() or "-"
                 except (psutil.AccessDenied, psutil.NoSuchProcess):
-                    pass
+                    logger.debug("list_active_sessions: (psutil.AccessDenied, psutil.NoSuchProcess) ignored", exc_info=True)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
+                logger.debug("list_active_sessions: (psutil.NoSuchProcess, psutil.AccessDenied) ignored", exc_info=True)
 
         sessions.append(
             ActiveSession(
@@ -496,6 +496,7 @@ def detect_third_party_remote() -> List[ThirdPartyRemoteApp]:
                 svc = psutil.win_service_get(sname)
                 service_map[sname.lower()] = svc.status()
             except psutil.NoSuchProcess:
+                logger.debug("detect_third_party_remote: psutil.NoSuchProcess ignored", exc_info=True)
                 continue
             except Exception as exc:
                 logger.debug("Could not query service %s: %s", sname, exc)
@@ -550,6 +551,7 @@ def stop_remote_app(app: ThirdPartyRemoteApp, disable_service: bool = False) -> 
             proc.terminate()
             terminated += 1
         except psutil.NoSuchProcess:
+            logger.debug("stop_remote_app: psutil.NoSuchProcess ignored", exc_info=True)
             continue
         except psutil.AccessDenied:
             any_error = True
@@ -654,6 +656,7 @@ def detect_vpn_mesh() -> List[VpnMeshInterface]:
                 svc = psutil.win_service_get(sname)
                 service_map[sname.lower()] = svc.status()
             except psutil.NoSuchProcess:
+                logger.debug("detect_vpn_mesh: psutil.NoSuchProcess ignored", exc_info=True)
                 continue
             except Exception as exc:
                 logger.debug("Could not query VPN service %s: %s", sname, exc)

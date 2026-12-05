@@ -3,7 +3,7 @@ import logging
 from typing import Dict, List, Optional, Set
 
 from PyQt6.QtCore import QThreadPool, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from core.base_module import BaseModule
 from core.long_op_pool import get_long_op_pool
 from core.module_groups import ModuleGroup
+from core.widget_life import widget_is_valid
 from core.table_ui import set_role
 from core.windows_utils import is_reboot_pending
 from core.worker import Worker
@@ -52,6 +53,7 @@ class _FixCard(QFrame):
     def __init__(self, action: FixAction, last_entry: dict = None,
                  recurring_count: int = 0, parent=None):
         super().__init__(parent)
+        self.setObjectName("card")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self._action = action
         self._running = False
@@ -93,14 +95,25 @@ class _FixCard(QFrame):
         set_role(desc, "muted")
         layout.addWidget(desc)
 
-        # Run button
+        # Action button row (Run + inline Cancel)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
         self._run_btn = QPushButton("Run")
         from .help_text import ACTIONS
         prompt = (" Asks for confirmation before running." if self._action.confirm_text
                   else " Starts immediately without another confirmation.")
         self._run_btn.setToolTip(ACTIONS.get(self._action.key, self._action.description + " There is no app undo.") + prompt + " Requires administrator rights.")
         self._run_btn.setFixedWidth(80)
-        layout.addWidget(self._run_btn)
+        btn_row.addWidget(self._run_btn)
+
+        self._cancel_btn = QPushButton("Cancel")
+        self._cancel_btn.setObjectName("dangerButton")
+        self._cancel_btn.setToolTip("Stop this running repair as soon as the current command finishes.")
+        self._cancel_btn.setFixedWidth(80)
+        self._cancel_btn.hide()
+        btn_row.addWidget(self._cancel_btn)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
 
         # Status label
         self._status = QLabel("")
@@ -113,22 +126,29 @@ class _FixCard(QFrame):
         self._output = QPlainTextEdit()
         self._output.setReadOnly(True)
         self._output.setMaximumHeight(150)
-        mono_font = QFont("Consolas", 8)
-        self._output.setFont(mono_font)
+        self._output.setMaximumBlockCount(2000)
+        set_role(self._output, "mono")
         self._output.hide()
         layout.addWidget(self._output)
 
         self._run_btn.clicked.connect(self._run)
+        self._cancel_btn.clicked.connect(self.cancel)
         self._line.connect(self._output.appendPlainText)
+
+    def is_running(self) -> bool:
+        return self._running
 
     def set_recommended(self, recommended: bool) -> None:
         self._is_recommended = recommended
-        self._recommended_badge.setVisible(recommended)
+        if widget_is_valid(self._recommended_badge):
+            self._recommended_badge.setVisible(recommended)
 
     def is_recommended(self) -> bool:
         return self._is_recommended
 
     def _refresh_status(self) -> None:
+        if not widget_is_valid(self):
+            return
         parts = []
         if self._recurring_count:
             parts.append(
@@ -144,6 +164,12 @@ class _FixCard(QFrame):
             parts.append(
                 f"Last run: {self._last_entry['at']} — {self._last_entry['outcome']}")
         self._status.setText(" ".join(parts))
+
+    def _on_log_line(self, line: str, worker) -> None:
+        if not widget_is_valid(self) or self._worker is not worker:
+            return
+        self._output.appendPlainText(line)
+        self.line_logged.emit(self._action.title, line)
 
     def _run(self):
         if self._running:
@@ -165,23 +191,22 @@ class _FixCard(QFrame):
             mb.setDefaultButton(QMessageBox.StandardButton.Cancel)
             if mb.exec() != QMessageBox.StandardButton.Ok:
                 return
+            if not widget_is_valid(self) or self._running:
+                return
 
         self._running = True
         self._run_btn.setEnabled(False)
+        self._cancel_btn.show()
         self._output.clear()
         self._output.show()
         self._status.setText("Running...")
         self.action_started.emit(self._action.title)
 
-        def append(line: str):
-            self._line.emit(line)
-            self.line_logged.emit(self._action.title, line)
-
-        def do_work(_w):
+        def do_work(worker_ctx):
             from modules.quick_fix import fix_actions
             fix_actions.begin_tracking()
             try:
-                action.fn(append)
+                action.fn(lambda line: worker_ctx.signals.log_line.emit(str(line)))
             finally:
                 failed = fix_actions.end_tracking()
             if failed:
@@ -190,19 +215,24 @@ class _FixCard(QFrame):
                 raise RuntimeError(f"Step failed: {first}{more}")
 
         w = Worker(do_work)
-        w.signals.result.connect(lambda: self._on_done(w))
-        w.signals.error.connect(lambda err: self._on_error(err, w))
+        w.signals.log_line.connect(lambda line, _w=w: self._on_log_line(line, _w))
+        w.signals.result.connect(lambda _res=None, _w=w: self._on_done(_w))
+        w.signals.error.connect(lambda err, _w=w: self._on_error(err, _w))
         self._worker = w
 
-        pool = get_long_op_pool() if action.long_running else self._thread_pool
+        if action.long_running and isinstance(self._thread_pool, QThreadPool):
+            pool = get_long_op_pool()
+        else:
+            pool = self._thread_pool
         pool.start(w)
 
     def _on_done(self, worker) -> None:
-        if self._worker is not worker:
+        if not widget_is_valid(self) or self._worker is not worker:
             return
         self._running = False
         self._worker = None
         self._run_btn.setEnabled(True)
+        self._cancel_btn.hide()
         from modules.quick_fix import quick_fix_history
         self._last_entry = quick_fix_history.record(self._action.title, "ok")
         self.history_changed.emit()
@@ -212,11 +242,12 @@ class _FixCard(QFrame):
         self._refresh_status()
 
     def _on_error(self, error_str: str, worker) -> None:
-        if self._worker is not worker:
+        if not widget_is_valid(self) or self._worker is not worker:
             return
         self._running = False
         self._worker = None
         self._run_btn.setEnabled(True)
+        self._cancel_btn.hide()
         self._output.appendPlainText(f"ERROR: {error_str}")
         from modules.quick_fix import quick_fix_history
         self._last_entry = quick_fix_history.record(self._action.title, "error")
@@ -232,10 +263,14 @@ class _FixCard(QFrame):
             retire([self._worker])
             self._running = False
             self._worker = None
-            self._run_btn.setEnabled(True)
-            self._output.appendPlainText("Cancelled.")
             from modules.quick_fix import quick_fix_history
             self._last_entry = quick_fix_history.record(self._action.title, "cancelled")
+            if not widget_is_valid(self):
+                return
+            self._run_btn.setEnabled(True)
+            self._cancel_btn.hide()
+            self._output.appendPlainText("Cancelled.")
+            self.history_changed.emit()
             self.action_completed.emit(self._action.title, False, "Cancelled")
             self._recurring_count = quick_fix_history.recurring_actions().get(
                 self._action.title, 0)
@@ -285,6 +320,7 @@ class QuickFixModule(BaseModule):
         self._cards: list = []
         self._playbook_cards: list = []
         self._workers: list = []
+        self._scan_worker = None
         self._category_headers: Dict[str, QLabel] = {}
         self._selected_category = "All"
         self._filter_chips: Dict[str, QPushButton] = {}
@@ -322,11 +358,22 @@ class QuickFixModule(BaseModule):
         self._wire_console_and_cards()
         self._check_pending_reboot_banner()
 
+        self._search_shortcut = QShortcut(QKeySequence("Ctrl+F"), outer)
+        self._search_shortcut.activated.connect(self._focus_search)
+
         from modules.cleanup.help_ui import explain, intro
         from .help_text import CONTROLS, INTRO
         explain(outer, CONTROLS, {}, {'_search': 'Filter repair cards by title or description; no repair runs and no Windows setting changes.'})
         intro(outer, INTRO)
+        # The history file is a small JSON read; show it at once instead of
+        # leaving the two history tiles at a dash until the next activation.
+        self._refresh_history_glance()
         return outer
+
+    def _focus_search(self) -> None:
+        if widget_is_valid(getattr(self, "_search", None)):
+            self._search.setFocus()
+            self._search.selectAll()
 
     def _build_top_bar(self, layout: QVBoxLayout) -> None:
         history_row = QHBoxLayout()
@@ -357,6 +404,7 @@ class QuickFixModule(BaseModule):
 
     def _build_preflight_banner(self, layout: QVBoxLayout) -> None:
         banner = QFrame()
+        banner.setObjectName("card")
         banner.setFrameShape(QFrame.Shape.StyledPanel)
         banner_layout = QHBoxLayout(banner)
         banner_layout.setContentsMargins(8, 6, 8, 6)
@@ -389,6 +437,7 @@ class QuickFixModule(BaseModule):
 
     def _build_playbooks_section(self, layout: QVBoxLayout) -> None:
         self._playbooks_frame = QFrame()
+        self._playbooks_frame.setObjectName("card")
         self._playbooks_frame.setFrameShape(QFrame.Shape.StyledPanel)
         pb_layout = QVBoxLayout(self._playbooks_frame)
         pb_layout.setContentsMargins(8, 6, 8, 6)
@@ -428,15 +477,24 @@ class QuickFixModule(BaseModule):
             ("Network", "Network"),
             ("Windows Update", "Windows Update"),
             ("Cache & UI", "Cache & UI"),
+            ("Performance", "Performance"),
             ("Print", "Print"),
             ("Cleanup", "Cleanup"),
+            ("Web links", "Web links"),
             ("Needs Attention", "⚠️ Needs Attention"),
         ]
 
         self._filter_chips.clear()
         for cat_key, label in chip_categories:
             btn = QPushButton(label)
+            btn.setObjectName("filterChip")
             btn.setCheckable(True)
+            if cat_key == "All":
+                btn.setToolTip("Show every fix.")
+            elif label.endswith("Needs Attention"):
+                btn.setToolTip("Show only fixes whose last run failed or that a check flagged.")
+            else:
+                btn.setToolTip(f"Show only the {label} fixes.")
             if cat_key == "All":
                 btn.setChecked(True)
             btn.clicked.connect(lambda checked, k=cat_key: self._on_chip_clicked(k))
@@ -448,15 +506,27 @@ class QuickFixModule(BaseModule):
 
     def _build_search_row(self, layout: QVBoxLayout) -> None:
         self._search = QLineEdit()
+        self._search.setClearButtonEnabled(True)
         self._search.setToolTip('Filter repair cards by title or description; no repair runs and no Windows setting changes.')
-        self._search.setPlaceholderText("Search repair actions…")
+        self._search.setPlaceholderText("Search repair actions… (Ctrl+F)")
         self._search.textChanged.connect(self._apply_filter)
         layout.addWidget(self._search)
 
-        self._filter_empty = EmptyState('search', "No matching repair actions", "Clear the search to see the available repair tools.", "Clear search")
-        self._filter_empty.action_triggered.connect(self._search.clear)
+        self._filter_empty = EmptyState('search', "No matching repair actions", "Clear the search or category filter to see all available repair tools.", "Clear filters")
+        self._filter_empty.action_triggered.connect(self._clear_filters)
         self._filter_empty.hide()
         layout.addWidget(self._filter_empty)
+
+    def _clear_filters(self) -> None:
+        self._selected_category = "All"
+        for k, btn in self._filter_chips.items():
+            if widget_is_valid(btn):
+                btn.setChecked(k == "All")
+        if widget_is_valid(getattr(self, "_search", None)):
+            if self._search.text():
+                self._search.clear()
+            else:
+                self._apply_filter("")
 
     def _build_cards_scroll(self, layout: QVBoxLayout) -> None:
         scroll = QScrollArea()
@@ -519,10 +589,11 @@ class QuickFixModule(BaseModule):
             pb_card.line_logged.connect(self._console_drawer.append_line)
             pb_card.playbook_started.connect(self._console_drawer.notify_start)
             pb_card.playbook_finished.connect(self._console_drawer.notify_complete)
+            pb_card.history_changed.connect(self._refresh_history_glance)
 
     def _check_pending_reboot_banner(self) -> None:
         try:
-            if is_reboot_pending():
+            if is_reboot_pending() and widget_is_valid(getattr(self, "_reboot_banner", None)):
                 self._reboot_banner.show()
         except Exception as exc:
             logger.debug("Failed checking pending reboot status: %s", exc)
@@ -530,10 +601,15 @@ class QuickFixModule(BaseModule):
     def _on_chip_clicked(self, category_key: str) -> None:
         self._selected_category = category_key
         for k, btn in self._filter_chips.items():
-            btn.setChecked(k == category_key)
-        self._apply_filter(self._search.text())
+            if widget_is_valid(btn):
+                btn.setChecked(k == category_key)
+        self._apply_filter(self._search.text() if widget_is_valid(getattr(self, "_search", None)) else "")
 
     def run_preflight_scan(self) -> None:
+        if self._scan_worker is not None:
+            return
+        if not widget_is_valid(getattr(self, "_scan_btn", None)):
+            return
         self._scan_btn.setEnabled(False)
         self._scan_status_lbl.setText("Scanning system components and service states...")
         set_role(self._scan_status_lbl, "statusWarning")
@@ -542,18 +618,27 @@ class QuickFixModule(BaseModule):
             return scan_system_health(worker=worker_ctx)
 
         w = Worker(worker_fn)
-        w.signals.result.connect(self._on_scan_completed)
-        w.signals.error.connect(self._on_scan_error)
+        self._scan_worker = w
+        w.signals.result.connect(lambda rep, _w=w: self._on_scan_completed(rep, _w))
+        w.signals.error.connect(lambda err, _w=w: self._on_scan_error(err, _w))
         self._workers.append(w)
-        self.app.thread_pool.start(w) if hasattr(self, "app") and hasattr(self.app, "thread_pool") else QThreadPool.globalInstance().start(w)
+        pool = getattr(getattr(self, "app", None), "thread_pool", None) or QThreadPool.globalInstance()
+        pool.start(w)
 
-    def _on_scan_completed(self, report: QuickFixHealthReport) -> None:
-        self._scan_btn.setEnabled(True)
+    def _on_scan_completed(self, report: QuickFixHealthReport, worker=None) -> None:
+        if worker is not None and self._scan_worker is not worker:
+            return
+        self._scan_worker = None
+        if worker is not None and worker in self._workers:
+            self._workers.remove(worker)
         self._latest_report = report
+        if not widget_is_valid(getattr(self, "_widget", None)):
+            return
+        self._scan_btn.setEnabled(True)
 
         # Update recommended badges on all cards
         for card in self._cards:
-            if isinstance(card, _FixCard):
+            if isinstance(card, _FixCard) and widget_is_valid(card):
                 is_rec = card._action.key in report.recommended_keys
                 card.set_recommended(is_rec)
 
@@ -561,51 +646,87 @@ class QuickFixModule(BaseModule):
         if issue_cnt > 0:
             self._scan_status_lbl.setText(f"Found {issue_cnt} issue(s) needing attention! Recommended fixes badged.")
             set_role(self._scan_status_lbl, "statusError")
-            if "Needs Attention" in self._filter_chips:
+            if "Needs Attention" in self._filter_chips and widget_is_valid(self._filter_chips["Needs Attention"]):
                 self._filter_chips["Needs Attention"].setText(f"⚠️ Needs Attention ({issue_cnt})")
         else:
             self._scan_status_lbl.setText("Clean: No common service, VSS, or component anomalies detected.")
             set_role(self._scan_status_lbl, "statusSuccess")
-            if "Needs Attention" in self._filter_chips:
+            if "Needs Attention" in self._filter_chips and widget_is_valid(self._filter_chips["Needs Attention"]):
                 self._filter_chips["Needs Attention"].setText("⚠️ Needs Attention (0)")
 
-        self._apply_filter(self._search.text())
+        self._apply_filter(self._search.text() if widget_is_valid(getattr(self, "_search", None)) else "")
 
-    def _on_scan_error(self, err: str) -> None:
+    def _on_scan_error(self, err: str, worker=None) -> None:
+        if worker is not None and self._scan_worker is not worker:
+            return
+        self._scan_worker = None
+        if worker is not None and worker in self._workers:
+            self._workers.remove(worker)
+        if not widget_is_valid(getattr(self, "_widget", None)):
+            return
         self._scan_btn.setEnabled(True)
         self._scan_status_lbl.setText(f"Health scan encountered error: {err}")
         set_role(self._scan_status_lbl, "statusWarning")
 
     def _refresh_history_glance(self):
+        if not hasattr(self, "_glance") or not widget_is_valid(getattr(self, "_widget", None)):
+            return
         from modules.quick_fix import quick_fix_history
         runs = quick_fix_history.recent(limit=20)
         failures = sum(run.get("outcome") == "error" for run in runs)
-        if "Recent failed runs" in self._glance:
+        if "Recent failed runs" in self._glance and widget_is_valid(self._glance["Recent failed runs"]):
             self._glance["Recent failed runs"].set(failures, f"In last {len(runs)} recorded runs; History",
                                                    severity="danger" if failures else "info")
         last = runs[0] if runs else None
-        if "Last run" in self._glance:
+        if "Last run" in self._glance and widget_is_valid(self._glance["Last run"]):
             self._glance["Last run"].set(last.get("outcome", "Unknown") if last else "No runs",
                                         last.get("action", "") if last else "History is empty",
                                         tooltip=f"{last.get('at', '') if last else 'No recorded runs'}. Select to open History.",
                                         severity="danger" if last and last.get("outcome") == "error" else "info")
 
+    def has_active_operation(self) -> Optional[str]:
+        for pb in self._playbook_cards:
+            if getattr(pb, "_running", False):
+                return f"Playbook: {pb._playbook.title}"
+        for card in self._cards:
+            if isinstance(card, _FixCard) and card.is_running():
+                return f"Quick Fix: {card._action.title}"
+            if isinstance(card, BrowserLinksCard) and card._active is not None and card._phase in ("apply", "undo", "poll"):
+                return f"Quick Fix: {card._action.title}"
+        return None
+
+    def get_status_info(self) -> str:
+        active = self.has_active_operation()
+        if active:
+            return f"Running — {active}"
+        if self._latest_report is not None:
+            cnt = self._latest_report.issue_count
+            return f"{len(self._cards)} repairs | {cnt} issue(s) flagged" if cnt else f"{len(self._cards)} repairs | Health scan clean"
+        return f"{len(self._cards)} repairs available"
+
     def on_activate(self) -> None:
+        if not widget_is_valid(getattr(self, "_widget", None)):
+            return
         if hasattr(self, "_glance"):
             self._refresh_history_glance()
         for card in self._cards:
-            if isinstance(card, BrowserLinksCard):
+            if isinstance(card, BrowserLinksCard) and widget_is_valid(card):
                 card.activate()
 
     def _show_history(self) -> None:
-        QuickFixHistoryDialog(self._widget).exec()
+        if widget_is_valid(getattr(self, "_widget", None)):
+            QuickFixHistoryDialog(self._widget).exec()
 
     def _apply_filter(self, text: str = "") -> None:
+        if not widget_is_valid(getattr(self, "_widget", None)):
+            return
         query = text.strip().lower()
         selected_cat = self._selected_category
         visible_by_category: Dict[str, bool] = {name: False for name in self._category_headers}
 
         for card in self._cards:
+            if not widget_is_valid(card):
+                continue
             action = card._action
             # Text matching
             text_match = (not query
@@ -624,9 +745,11 @@ class QuickFixModule(BaseModule):
             if visible:
                 visible_by_category[card._category] = True
 
-        self._filter_empty.setVisible(not any(visible_by_category.values()))
+        if widget_is_valid(getattr(self, "_filter_empty", None)):
+            self._filter_empty.setVisible(not any(visible_by_category.values()))
         for cat_name, hdr in self._category_headers.items():
-            hdr.setVisible(visible_by_category[cat_name])
+            if widget_is_valid(hdr):
+                hdr.setVisible(visible_by_category[cat_name])
 
     def on_deactivate(self) -> None:
         pass
@@ -635,6 +758,7 @@ class QuickFixModule(BaseModule):
         self.app = app
 
     def on_stop(self) -> None:
+        self._scan_worker = None
         for card in self._cards:
             card.cancel()
         for pb in self._playbook_cards:

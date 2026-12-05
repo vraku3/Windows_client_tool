@@ -48,6 +48,7 @@ class DriverPackage:
         try:
             return datetime.strptime(self.driver_date.strip(), "%m/%d/%Y")
         except Exception:
+            logger.debug("parsed_date: falling back after an error", exc_info=True)
             return datetime.min
 
 

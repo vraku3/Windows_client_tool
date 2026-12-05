@@ -36,6 +36,9 @@ from modules.packet_analyzer.ui.packet_model import (
     TIME_MODE_TIME_OF_DAY,
 )
 from modules.packet_analyzer.ui.palette import PacketPalette
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class ColorLegendDialog(QDialog):
@@ -361,7 +364,7 @@ class PacketToolbar(QWidget):
                 if isinstance(data, list):
                     return [str(x) for x in data if isinstance(x, str)][:10]
         except Exception:
-            pass
+            logger.warning("_load_recent_files: _recent_path() failed", exc_info=True)
         return []
 
     def _save_recent_files(self) -> None:
@@ -370,7 +373,7 @@ class PacketToolbar(QWidget):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(self._recent_files[:10], indent=2), encoding="utf-8")
         except Exception:
-            pass
+            logger.warning("_save_recent_files: _recent_path() failed", exc_info=True)
 
     def record_recent_file(self, path: str) -> None:
         norm = str(Path(path))

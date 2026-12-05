@@ -172,15 +172,16 @@ class WinSystem:
         """None = not installed on this machine."""
         import pywintypes
         import win32service
+        svc_err = (pywintypes.error, win32service.error)
         try:
             scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
-        except pywintypes.error as error:
+        except svc_err as error:
             return ServiceState(None, error=error.strerror)
         try:
             try:
                 svc = win32service.OpenService(scm, name, win32service.SERVICE_QUERY_STATUS
                                                | win32service.SERVICE_QUERY_CONFIG)
-            except pywintypes.error as error:
+            except svc_err as error:
                 if error.winerror == 1060:          # ERROR_SERVICE_DOES_NOT_EXIST
                     return None
                 return ServiceState(None, error=error.strerror)
@@ -204,7 +205,7 @@ class WinSystem:
             win32service.CloseServiceHandle(svc)
             win32service.CloseServiceHandle(scm)
             return [d[0] for d in deps]
-        except pywintypes.error as error:
+        except (pywintypes.error, win32service.error) as error:
             logger.warning("game mode: dependents of %s unreadable: %s", name, error)
             return []
 
@@ -217,13 +218,14 @@ class WinSystem:
     def _control(self, name: str, stop: bool, wait: float = 12.0) -> Optional[str]:
         import pywintypes
         import win32service
+        svc_err = (pywintypes.error, win32service.error)
         want = win32service.SERVICE_STOPPED if stop else win32service.SERVICE_RUNNING
         access = (win32service.SERVICE_STOP if stop else win32service.SERVICE_START) \
             | win32service.SERVICE_QUERY_STATUS
         try:
             scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
             svc = win32service.OpenService(scm, name, access)
-        except pywintypes.error as error:
+        except svc_err as error:
             return error.strerror
         try:
             try:
@@ -231,7 +233,7 @@ class WinSystem:
                     win32service.ControlService(svc, win32service.SERVICE_CONTROL_STOP)
                 else:
                     win32service.StartService(svc, None)
-            except pywintypes.error as error:
+            except svc_err as error:
                 if error.winerror not in (1056, 1062):  # already running / not started
                     return error.strerror
             deadline = time.monotonic() + wait
@@ -674,6 +676,7 @@ class WinSystem:
             hwnd = win32gui.GetForegroundWindow()
             return win32process.GetWindowThreadProcessId(hwnd)[1] if hwnd else None
         except Exception:
+            logger.warning("foreground_pid: falling back after an error", exc_info=True)
             return None
 
     def window_titles(self, pids) -> List[str]:
@@ -708,6 +711,7 @@ class WinSystem:
             finally:
                 kernel32.CloseHandle(handle)
         except Exception:
+            logger.warning("power_throttling: falling back after an error", exc_info=True)
             return None
 
     def set_power_throttling(self, pid: int, enabled: bool) -> Optional[str]:
@@ -751,6 +755,7 @@ class WinSystem:
             finally:
                 kernel32.CloseHandle(handle)
         except Exception:
+            logger.warning("get_affinity: falling back after an error", exc_info=True)
             return None
 
     def set_affinity(self, pid: int, mask: int) -> Optional[str]:
@@ -960,7 +965,7 @@ class WinSystem:
                 found = win32service.EnumServicesStatusEx(scm, 0x3FF, win32service.SERVICE_STATE_ALL)
             finally:
                 win32service.CloseServiceHandle(scm)
-        except pywintypes.error as error:
+        except (pywintypes.error, win32service.error) as error:
             logger.warning("game mode: services could not be listed: %s", error)
             return []
         low = pattern.lower()

@@ -5,6 +5,9 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable, Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 ABOVE_NORMAL = 0x8000
 HIGH = 0x80
@@ -77,6 +80,7 @@ def affinity_mask(mode: str, total_threads: int, topology=None) -> Optional[int]
             if topo_threads == int(total_threads):
                 topology = topo
         except Exception:
+            logger.warning("affinity_mask: falling back after an error", exc_info=True)
             topology = None
 
     if topology is not None:

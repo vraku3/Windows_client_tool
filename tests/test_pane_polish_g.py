@@ -29,15 +29,20 @@ def test_intro_guard_through_wrappers_preserves_tab_levels(qapp):
     assert len(owned_intros(root)) == 1
 
 
-@pytest.mark.parametrize("hub", ["Dashboard", "Diagnose", "Network Diagnostics", "System Management", "Startup & Boot", "Debloat", "Scripts"])
+# System Management lives inside System Utilities since the utilities fold.
+@pytest.mark.parametrize("hub", ["Dashboard", "Diagnose", "Network Diagnostics", "System Utilities",
+                                 "Security & Policies", "Hardware & Tuning", "Startup & Boot", "Debloat", "Scripts"])
 def test_every_hub_child_has_one_intro_per_host(qapp, tmp_path, hub):
     from app import App
     from main import register_all_modules
     app = App(app_data_dir=str(tmp_path))
-    register_all_modules(app)
-    mod = next(m for m in app.module_registry.modules if m.name == hub)
-    mod._is_admin = lambda: True
+    mod = None
     try:
+        register_all_modules(app)
+        names = [m.name for m in app.module_registry.modules]
+        assert hub in names, (hub, names)
+        mod = next(m for m in app.module_registry.modules if m.name == hub)
+        mod._is_admin = lambda: True
         mod.on_start(app)
         root = mod.create_widget()
         for index in mod._live:
@@ -54,9 +59,14 @@ def test_every_hub_child_has_one_intro_per_host(qapp, tmp_path, hub):
                 for i in range(tabs.count()):
                     assert len(owned_intros(tabs.widget(i))) <= 1, (hub, tabs.tabText(i))
     finally:
-        mod.on_stop()
-        app.shutdown()
-        App.instance = None
+        # Reset the singleton whatever failed above, or every later hub
+        # fails with "App is a singleton" instead of its own error.
+        try:
+            if mod is not None:
+                mod.on_stop()
+            app.shutdown()
+        finally:
+            App.instance = None
 
 
 def test_named_icons_use_symbol_font_or_style_icon(qapp, monkeypatch):

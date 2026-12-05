@@ -1,5 +1,6 @@
 """Main Packet Analyzer Workspace Shell (PyQt6, zero inline stylesheets)."""
 from __future__ import annotations
+from core.worker import retire
 
 from array import array
 import logging
@@ -1084,7 +1085,7 @@ class PacketAnalyzerShell(QWidget):
         # Stop the backend gracefully so PktMon/tshark can flush & emit their final PCAPNG batch!
         self.capture_manager.stop_active()
         if hard_cancel and self._capture_worker is not None:
-            self._capture_worker.cancel()
+            retire([self._capture_worker])  # keeps it alive until its own finished
             self._capture_worker = None
         self.toolbar.set_capturing(False)
 

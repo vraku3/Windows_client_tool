@@ -674,12 +674,14 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
             try:
                 dev_key_name = winreg.EnumKey(pci_root, dev_idx)
             except OSError:
+                logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                 break
             dev_idx += 1
 
             try:
                 dev_key = winreg.OpenKey(pci_root, dev_key_name, 0, winreg.KEY_READ)
             except OSError:
+                logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                 continue
 
             try:
@@ -688,12 +690,14 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
                     try:
                         inst_name = winreg.EnumKey(dev_key, inst_idx)
                     except OSError:
+                        logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                         break
                     inst_idx += 1
 
                     try:
                         inst_key = winreg.OpenKey(dev_key, inst_name, 0, winreg.KEY_READ)
                     except OSError:
+                        logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                         continue
 
                     try:
@@ -731,7 +735,7 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
                             finally:
                                 winreg.CloseKey(msi_key)
                         except OSError:
-                            pass
+                            logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
 
                         entries.append(
                             MsiDeviceEntry(
@@ -790,7 +794,7 @@ def set_pci_msi_mode(instance_path: str, enabled: bool) -> Tuple[bool, str]:
             try:
                 winreg.CloseKey(key)
             except OSError:
-                pass
+                logger.debug("set_pci_msi_mode: OSError ignored", exc_info=True)
 
     state_str = "enabled" if enabled else "disabled"
     return (
@@ -971,6 +975,7 @@ def audit_latency_sensitive_drivers() -> List[LatencyDriverInfo]:
             try:
                 key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path, 0, winreg.KEY_READ)
             except OSError:
+                logger.debug("audit_latency_sensitive_drivers: OSError ignored", exc_info=True)
                 continue
 
             try:

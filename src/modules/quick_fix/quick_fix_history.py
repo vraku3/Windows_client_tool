@@ -63,7 +63,7 @@ def record(action: str, outcome: str) -> dict:
                 try:
                     os.unlink(tmp_path)
                 except OSError:
-                    pass
+                    logger.debug("record: OSError ignored", exc_info=True)
     try:
         from core.timeline import record as timeline_record
         timeline_record(os.path.dirname(path), "quick_fix", "fix_run", f"{action}: {outcome}", {"outcome": outcome}, "error" if outcome == "error" else "warning" if outcome == "cancelled" else "info")

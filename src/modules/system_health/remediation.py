@@ -569,7 +569,7 @@ def _clean_path_hive(
             if removed > 0:
                 winreg.SetValueEx(key, "Path", 0, reg_type, ";".join(kept))
     except FileNotFoundError:
-        pass
+        logger.debug("_clean_path_hive: FileNotFoundError ignored", exc_info=True)
     except PermissionError as exc:
         _emit(on_line, f"[{label}] Skipped (permission denied): {exc}", buf)
     except OSError as exc:
@@ -652,7 +652,7 @@ def _disable_orphaned_firewall_rules(
                 try:
                     disabled_count = int(ln.split("=", 1)[1].strip())
                 except ValueError:
-                    pass
+                    logger.debug("_disable_orphaned_firewall_rules: ValueError ignored", exc_info=True)
             else:
                 _emit(on_line, ln, buf)
         if proc.returncode != 0 and disabled_count == 0:
@@ -722,12 +722,12 @@ def _disable_firewall_rules_by_name(
                 try:
                     disabled_count = int(ln.split("=", 1)[1].strip())
                 except ValueError:
-                    pass
+                    logger.debug("_disable_firewall_rules_by_name: ValueError ignored", exc_info=True)
             elif ln.startswith("TOTAL_FAILED="):
                 try:
                     failed_count = int(ln.split("=", 1)[1].strip())
                 except ValueError:
-                    pass
+                    logger.debug("_disable_firewall_rules_by_name: ValueError ignored", exc_info=True)
             else:
                 _emit(on_line, ln, buf)
         if proc.returncode != 0 and disabled_count == 0:

@@ -405,7 +405,7 @@ class RunAllController(QObject):
         try:
             self._workers.remove(worker)
         except ValueError:
-            pass
+            logger.debug("_on_worker_finished: ValueError ignored", exc_info=True)
         if self._active_worker is worker:
             self._active_worker = None
 

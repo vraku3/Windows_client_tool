@@ -150,6 +150,7 @@ def parse_route_print_ipv4(output: str) -> List[RouteEntry]:
         try:
             metric = int(metric_str)
         except ValueError:
+            logger.debug("parse_route_print_ipv4: ValueError ignored", exc_info=True)
             continue
 
         prefix_len = _netmask_to_prefix_len(dest, mask)
@@ -198,6 +199,7 @@ def simulate_route_decision(
                     f"{route.destination}/{route.prefix_len}", strict=False
                 )
         except ValueError:
+            logger.debug("simulate_route_decision: ValueError ignored", exc_info=True)
             continue
 
         if addr in net:

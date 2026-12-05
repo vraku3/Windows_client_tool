@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import ipaddress
 from typing import Optional
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Common consumer/PC/router OUI prefixes (upper-case XX:XX:XX -> Vendor)
 OUI_VENDORS: dict[str, str] = {
@@ -206,7 +209,7 @@ class NameResolver:
                     if addr in net:
                         return owner
             except ValueError:
-                pass
+                logger.debug("resolve_ip: ValueError ignored", exc_info=True)
         return None
 
     def resolve_mac_vendor(self, mac: str) -> Optional[str]:

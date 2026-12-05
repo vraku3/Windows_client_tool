@@ -1067,12 +1067,12 @@ def clear_directx_shader_cache(output_cb: Callable[[str], None]) -> None:
                 os.remove(p)
                 removed += 1
             except OSError:
-                pass
+                logger.debug("clear_directx_shader_cache: OSError ignored", exc_info=True)
         for dn in dirs:
             try:
                 os.rmdir(os.path.join(root, dn))
             except OSError:
-                pass
+                logger.debug("clear_directx_shader_cache: OSError ignored", exc_info=True)
     output_cb(f"DirectX shader cache cleared ({removed} file(s) removed).")
 
 

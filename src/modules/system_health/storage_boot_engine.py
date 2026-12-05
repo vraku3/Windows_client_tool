@@ -102,6 +102,7 @@ def get_fast_startup_info() -> Dict[str, Any]:
                     hibernate_enabled = bool(val)
                     break
                 except OSError:
+                    logger.debug("get_fast_startup_info: OSError ignored", exc_info=True)
                     continue
     except Exception as e:
         logger.debug("Could not read HibernateEnabled: %s", e)

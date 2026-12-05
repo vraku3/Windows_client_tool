@@ -126,6 +126,7 @@ def read_operations() -> Optional[List[PendingOp]]:
                     any_key = True
                     ops.extend(parse_operations(values))
                 except FileNotFoundError:
+                    logger.debug("read_operations: FileNotFoundError ignored", exc_info=True)
                     continue
     except FileNotFoundError:
         return []

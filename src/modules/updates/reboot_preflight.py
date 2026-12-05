@@ -124,6 +124,7 @@ def is_metered_network() -> Optional[bool]:
                     if int(val) == 2:  # Fixed/Metered
                         return True
                 except FileNotFoundError:
+                    logger.debug("is_metered_network: FileNotFoundError ignored", exc_info=True)
                     continue
         return False
     except Exception:

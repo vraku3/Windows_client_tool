@@ -1173,8 +1173,10 @@ class _ScanTab(QWidget):
                                     elif entry.is_dir(follow_symlinks=False):
                                         stack.append(entry.path)
                                 except OSError:
+                                    logger.debug("_run: OSError ignored", exc_info=True)
                                     continue
                     except OSError:
+                        logger.debug("_run: OSError ignored", exc_info=True)
                         continue
             if not files:
                 return (0, {})

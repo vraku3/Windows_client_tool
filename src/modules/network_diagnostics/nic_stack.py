@@ -604,7 +604,7 @@ def get_unified_proxy_state() -> dict:
                     val, _ = winreg.QueryValueEx(key, "ProxyEnable")
                     wininet["proxy_enable"] = bool(int(val))
                 except FileNotFoundError:
-                    pass
+                    logger.debug("get_unified_proxy_state: FileNotFoundError ignored", exc_info=True)
                 for reg_name, field in (
                     ("ProxyServer", "proxy_server"),
                     ("AutoConfigURL", "auto_config_url"),
@@ -614,7 +614,7 @@ def get_unified_proxy_state() -> dict:
                         val, _ = winreg.QueryValueEx(key, reg_name)
                         wininet[field] = str(val or "")
                     except FileNotFoundError:
-                        pass
+                        logger.debug("get_unified_proxy_state: FileNotFoundError ignored", exc_info=True)
         except OSError as exc:
             wininet["error"] = str(exc)
 
@@ -670,7 +670,7 @@ def clear_all_proxies() -> Tuple[bool, str]:
                     try:
                         winreg.DeleteValue(key, reg_name)
                     except FileNotFoundError:
-                        pass
+                        logger.debug("clear_all_proxies: FileNotFoundError ignored", exc_info=True)
             notes.append("WinINET proxy disabled")
         except OSError as exc:
             errors.append(f"WinINET: {exc}")
@@ -728,6 +728,7 @@ def find_subnet_conflicts_from_addrs(if_addrs: Dict[str, list]) -> List[dict]:
                     continue
                 net = ipaddress.IPv4Network(f"{addr}/{mask}", strict=False)
             except ValueError:
+                logger.debug("find_subnet_conflicts_from_addrs: ValueError ignored", exc_info=True)
                 continue
 
             entry = (nic_name, addr, net)

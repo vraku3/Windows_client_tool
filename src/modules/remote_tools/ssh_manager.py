@@ -122,7 +122,7 @@ def list_ssh_keys(ssh_dir: Optional[str | Path] = None) -> List[SshKeyInfo]:
             if len(parts) >= 3:
                 comment = parts[2]
         except OSError:
-            pass
+            logger.debug("list_ssh_keys: OSError ignored", exc_info=True)
 
         fp = _fingerprint_for_key(pub)
         keys.append(
@@ -151,6 +151,7 @@ def list_ssh_keys(ssh_dir: Optional[str | Path] = None) -> List[SshKeyInfo]:
         try:
             head = entry.read_bytes()[:64]
         except OSError:
+            logger.debug("list_ssh_keys: OSError ignored", exc_info=True)
             continue
         if b"PRIVATE KEY" in head:
             keys.append(
@@ -268,7 +269,7 @@ def parse_ssh_config(path: Optional[str | Path] = None) -> List[SshConfigEntry]:
                     if 1 <= p <= 65535:
                         current.port = p
                 except ValueError:
-                    pass
+                    logger.debug("parse_ssh_config: ValueError ignored", exc_info=True)
             elif key == "identityfile":
                 current.identity_file = val
 

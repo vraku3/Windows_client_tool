@@ -206,8 +206,10 @@ def _read_shader_caches() -> List[tuple]:
                             elif entry.is_dir(follow_symlinks=False):
                                 stack.append(entry.path)
                         except OSError:
+                            logger.debug("_read_shader_caches: OSError ignored", exc_info=True)
                             continue
             except OSError:
+                logger.debug("_read_shader_caches: OSError ignored", exc_info=True)
                 continue
         if total > 0:
             out.append((label, total))
@@ -233,6 +235,7 @@ def _read_nic_power_saving() -> List[str]:
                     sub_name = winreg.EnumKey(root, idx)
                     idx += 1
                 except OSError:
+                    logger.debug("_read_nic_power_saving: OSError ignored", exc_info=True)
                     break
                 if not sub_name.isdigit():
                     continue
@@ -248,10 +251,12 @@ def _read_nic_power_saving() -> List[str]:
                                 if raw in ("1", "2") and label not in enabled:
                                     enabled.append(label)
                             except OSError:
+                                logger.debug("_read_nic_power_saving: OSError ignored", exc_info=True)
                                 continue
                         if enabled:
                             findings_out.append(f"{desc}: {', '.join(enabled)}")
                 except OSError:
+                    logger.debug("_read_nic_power_saving: OSError ignored", exc_info=True)
                     continue
     except OSError as exc:
         logger.debug("game mode: NIC class registry unreadable: %s", exc)

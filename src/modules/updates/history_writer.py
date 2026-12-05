@@ -78,4 +78,4 @@ def append_run(
                 try:
                     os.unlink(tmp_path)
                 except OSError:
-                    pass
+                    logger.debug("append_run: OSError ignored", exc_info=True)

@@ -259,7 +259,7 @@ class _StoreUpdatesTab(QWidget):
         try:
             self._workers.remove(w)
         except ValueError:
-            pass
+            logger.debug("_prune_worker: ValueError ignored", exc_info=True)
 
     def _on_cancelled(self) -> None:
         self._updating = False

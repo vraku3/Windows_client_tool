@@ -67,6 +67,7 @@ def _npcap_installed() -> tuple[bool, bool]:
                         admin_only = bool(val)
                         break
                 except OSError:
+                    logger.debug("_npcap_installed: OSError ignored", exc_info=True)
                     continue
         except OSError:
             admin_only = False
@@ -95,7 +96,7 @@ def find_wireshark_binary(exe_name: str) -> str:
                 if os.path.isfile(cand):
                     return cand
         except OSError:
-            pass
+            logger.debug("find_wireshark_binary: OSError ignored", exc_info=True)
     return ""
 
 
@@ -118,6 +119,7 @@ def cleanup_stale_capture_temps(max_age_hours: float = 24.0) -> int:
                 shutil.rmtree(child, ignore_errors=True)
                 removed += 1
         except OSError:
+            logger.debug("cleanup_stale_capture_temps: OSError ignored", exc_info=True)
             continue
     return removed
 
@@ -457,7 +459,7 @@ class PktMonBackend(CaptureBackend):
             try:
                 etl_path.unlink(missing_ok=True)
             except OSError:
-                pass
+                logger.debug("start: OSError ignored", exc_info=True)
 
     def stop(self) -> None:
         self._stop_evt.set()
@@ -681,8 +683,9 @@ class RawSocketBackend(CaptureBackend):
                     )
                     count += 1
                 except socket.timeout:
-                    pass
+                    logger.debug("start: socket.timeout ignored", exc_info=True)
                 except OSError:
+                    logger.debug("start: OSError ignored", exc_info=True)
                     break
 
                 if batch and (len(batch) >= 64 or (now - last_flush) >= 0.15):

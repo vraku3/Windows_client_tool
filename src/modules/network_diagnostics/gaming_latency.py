@@ -191,7 +191,7 @@ def parse_ping_rtts(output: str) -> List[float]:
             try:
                 rtts.append(float(m.group(1)))
             except ValueError:
-                pass
+                logger.debug("parse_ping_rtts: ValueError ignored", exc_info=True)
     return rtts
 
 
@@ -746,6 +746,7 @@ def _read_delivery_optimization_mode() -> Optional[int]:
                 val, _rtype = winreg.QueryValueEx(key, "DODownloadMode")
                 return int(val)
         except OSError:
+            logger.debug("_read_delivery_optimization_mode: OSError ignored", exc_info=True)
             continue
     return None
 
@@ -766,7 +767,7 @@ def _query_service_state(service_name: str) -> str:
             if "DISABLED" in (qc.stdout or ""):
                 return "DISABLED"
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            logger.debug("_query_service_state: (OSError, subprocess.TimeoutExpired) ignored", exc_info=True)
         return "STOPPED"
     if "1060" in out or proc.returncode != 0:
         return "MISSING"

@@ -8,7 +8,7 @@ means, how often it happened and what else went wrong around it. The table is
 `event_analysis`/`event_detail` (both Qt-free).
 """
 import logging
-import subprocess
+import os
 from datetime import datetime
 from typing import Optional
 
@@ -22,6 +22,7 @@ from modules.event_viewer import event_analysis as ea
 from modules.event_viewer.event_detail import detail_html
 from modules.event_viewer.event_reader import read_logs
 from modules.event_viewer.event_search_provider import EventViewerSearchProvider
+from core.system_paths import system_file
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ class EventViewerModule(LogReaderModule):
 
         ev_btn = QPushButton("Open eventvwr")
         ev_btn.setToolTip("Launch native Windows Event Viewer (eventvwr.msc)")
-        ev_btn.clicked.connect(lambda: subprocess.Popen(["eventvwr.msc"], shell=True))
+        ev_btn.clicked.connect(lambda: os.startfile(system_file("eventvwr.msc")))
         toolbar.addWidget(ev_btn)
         extra["eventvwr_btn"] = ev_btn
 

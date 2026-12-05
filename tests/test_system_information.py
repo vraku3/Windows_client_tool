@@ -85,6 +85,7 @@ def test_the_io_figures_are_filled_in(window):
         assert window._values[f"io.{name}"].text() != "—", name
 
 
+@pytest.mark.real_machine
 def test_the_gpu_tab_graphs_the_adapters(window):
     assert window._gpu_rows, "no adapter was graphed"
 

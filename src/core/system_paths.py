@@ -51,3 +51,16 @@ def drop_foreign_psmodulepath(environ=None) -> bool:
         del env["PSModulePath"]
         return True
     return False
+
+
+def system_file(name: str) -> str:
+    """A file in System32 by absolute path (eventvwr.msc, perfmon.exe, ...).
+
+    Same reason as powershell_exe(): a bare name is searched for beside the
+    (elevated, user-writable) app before System32.
+    """
+    buf = ctypes.create_unicode_buffer(260)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+    if not 0 < length < len(buf):
+        raise OSError("the System32 folder could not be read")
+    return os.path.join(buf.value, name)

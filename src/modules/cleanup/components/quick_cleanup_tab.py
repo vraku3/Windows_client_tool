@@ -1720,8 +1720,10 @@ class QuickCleanupTab(QWidget):
             "pip":          (cs.scan_pip_cache,                "safe"),
             "npm":          (cs.scan_npm_cache,                "safe"),
             "nuget":        (cs.scan_nuget_cache,              "caution"),
-            "gradle":       (cs.scan_gradle_cache,             "safe"),
-            "cargo":        (cs.scan_cargo_cache,              "safe"),
+            # Catalog entries (gradle_caches_cache, rust_cache) rate these
+            # caution: a hand-written "safe" duplicate of each was removed.
+            "gradle":       (cs.scan_gradle_caches_cache,      "caution"),
+            "cargo":        (cs.scan_rust_cache,               "caution"),
             # Smart Finders
             "empty_folders": (cs.scan_empty_folders,          "safe"),
             # Catalog-backed (see the matching comment on ADVANCED_CATEGORIES

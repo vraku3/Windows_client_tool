@@ -203,6 +203,7 @@ def test_volume_findings_operational_status():
     assert f_deg[0].severity == "error"
 
 
+@pytest.mark.real_machine
 def test_real_machine_report_is_plausible():
     try:
         rep = dr.read_disk_report()

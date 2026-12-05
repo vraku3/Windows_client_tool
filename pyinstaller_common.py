@@ -397,7 +397,7 @@ HIDDEN_IMPORTS = [
     "modules.thermal_control.engine.lhm_bridge",
     "core.memory_standby",
     "core.wmi_cache",
-    "modules.hardware_info.pcie_nvme_auditor",
+    "modules.hardware_inventory.pcie_nvme_auditor",
     "modules.security_hub.security_hub_module",
     "modules.hardware_hub.hardware_hub_module",
     "modules.utilities_hub.utilities_hub_module",

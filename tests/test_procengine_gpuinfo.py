@@ -181,6 +181,7 @@ def test_every_adapter_is_named():
         assert facts.name
 
 
+@pytest.mark.real_machine
 def test_a_real_adapter_reports_its_driver_version():
     # Same real shape as above: an adapter with no driver_version at all
     # discloses it via unavailable["driver_version"] -- distinct from a
@@ -215,6 +216,7 @@ def test_the_software_adapter_is_recognised_by_its_ids_not_its_name():
             assert (facts.vendor_id, facts.device_id) == (0x1414, 0x8C)
 
 
+@pytest.mark.real_machine
 def test_dedicated_memory_is_not_read_from_wmi():
     """`Win32_VideoController.AdapterRAM` is a signed 32-bit field: this
     machine's 24 GB card reports -1048576 through it. The registry's figure
@@ -244,6 +246,7 @@ def sampler():
         yield live
 
 
+@pytest.mark.real_machine
 def test_the_first_sample_has_no_utilisation(sampler):
     """The two counter kinds do not arrive together, and the split is not
     arbitrary: memory in use is an instantaneous number and answers at
@@ -278,6 +281,7 @@ def test_utilisation_stays_inside_nought_to_a_hundred(sampler):
             assert 0.0 <= load.percent <= 100.0
 
 
+@pytest.mark.real_machine
 def test_the_adapters_memory_in_use_is_reported(sampler):
     sampler.sample()
     time.sleep(0.4)

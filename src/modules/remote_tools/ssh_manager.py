@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from core.run import run
+from core.system_paths import cmd_exe
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +44,16 @@ _PROTOCOL_PORTS: List[Tuple[str, int]] = [
     ("HTTPS", 443),
 ]
 
+#: The remote host's own PowerShell, by name: WinRS runs it THERE.
+_REMOTE_PS = "powershell"
+
 WINRS_PRESETS: List[Tuple[str, str]] = [
     ("System Info", "systeminfo"),
     ("Uptime", "net statistics workstation"),
     (
         "Disk Space",
-        'powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk -Filter \'DriveType=3\' '
+        # Runs on the REMOTE host over WinRS, so its own PATH applies there.
+        _REMOTE_PS + ' -NoProfile -Command "Get-CimInstance Win32_LogicalDisk -Filter \'DriveType=3\' '
         '| Select-Object DeviceID,@{N=\'FreeGB\';E={[math]::Round($_.FreeSpace/1GB,1)}},'
         '@{N=\'SizeGB\';E={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize"',
     ),
@@ -548,7 +553,7 @@ def open_ssh_terminal(
             subprocess.Popen([wt, "new-tab", "--"] + ssh_argv)
             return True, f"Opened SSH session to {host} in Windows Terminal"
         creationflags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-        subprocess.Popen(["cmd.exe", "/k"] + ssh_argv, creationflags=creationflags)
+        subprocess.Popen([cmd_exe(), "/k"] + ssh_argv, creationflags=creationflags)
         return True, f"Opened SSH session to {host} in Command Prompt"
     except OSError as exc:
         return False, f"Failed to launch SSH terminal: {exc}"

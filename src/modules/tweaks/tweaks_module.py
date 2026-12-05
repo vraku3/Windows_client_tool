@@ -871,6 +871,7 @@ class TweakRow(QFrame):
         )
 
         menu.exec(event.globalPos())
+        event.accept()   # handled: do not also open the parent's menu
 
 
 # ---------------------------------------------------------------------------

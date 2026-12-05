@@ -143,6 +143,7 @@ def test_each_module_names_its_slot_and_form_factor():
     assert any(module.form_factor for module in modules)
 
 
+@pytest.mark.real_machine
 def test_a_module_speed_is_plausible():
     modules = memory_modules()
     if not modules:

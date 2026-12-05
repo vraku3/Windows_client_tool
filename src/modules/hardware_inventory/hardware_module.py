@@ -149,7 +149,7 @@ class _LoadingTab(QWidget):
 
 
 def _load_pcie_nvme_audit(worker=None):
-    from modules.hardware_info.pcie_nvme_auditor import audit_nvme_reliability, audit_pcie_links
+    from modules.hardware_inventory.pcie_nvme_auditor import audit_nvme_reliability, audit_pcie_links
     rows = audit_pcie_links() + audit_nvme_reliability()
     return [
         {"Component": r.component, "Category": r.category, "Status": r.status, "Details": r.detail}

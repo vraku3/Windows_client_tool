@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from modules.driver_manager.pnp_error_resolver import get_failing_pnp_devices
 from modules.gpresult.gpo_diagnostics import inspect_gpo_processing
-from modules.hardware_info.pcie_auditor import audit_pcie_graphics_devices
+from modules.hardware_inventory.pcie_auditor import audit_pcie_graphics_devices
 from modules.system_health.dpc_monitor import sample_dpc_isr_latency
 from modules.system_health.storage_boot_engine import (
     create_restore_point,

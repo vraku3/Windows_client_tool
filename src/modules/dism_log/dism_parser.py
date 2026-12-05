@@ -103,6 +103,22 @@ class DISMParser(LogParserBase):
             raw=raw,
         )
 
+    def _continuation(self, line: str):
+        """A line that is not a new record, but belongs to the one above.
+
+        Inherits timestamp and source, but keeps level as Info.
+        """
+        text = line.strip()
+        if not text:
+            return None
+        return LogEntry(
+            timestamp=self._last_timestamp,
+            source=self._last_source,
+            level="Info",
+            message=line.rstrip(),
+            raw={"continuation": True},
+        )
+
 
 def _extract_dism_hresults(clean_msg: str, raw: dict) -> None:
     hresults = []
@@ -255,18 +271,3 @@ def _extract_dism_remedy(raw: dict, scratch_warning: Optional[str]) -> None:
     if remedy:
         raw["remedy"] = remedy
 
-    def _continuation(self, line: str):
-        """A line that is not a new record, but belongs to the one above.
-
-        Inherits timestamp and source, but keeps level as Info.
-        """
-        text = line.strip()
-        if not text:
-            return None
-        return LogEntry(
-            timestamp=self._last_timestamp,
-            source=self._last_source,
-            level="Info",
-            message=line.rstrip(),
-            raw={"continuation": True},
-        )

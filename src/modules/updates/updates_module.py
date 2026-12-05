@@ -2520,7 +2520,7 @@ class _UpdateSettingsTab(QWidget):
         if workers is not None:
             retire(workers)
         if getattr(self, "_repair_worker", None) is not None:
-            self._repair_worker.cancel()
+            retire([self._repair_worker])  # keeps it alive until its own finished
             self._repair_worker = None
 
     def _do_pause(self) -> None:

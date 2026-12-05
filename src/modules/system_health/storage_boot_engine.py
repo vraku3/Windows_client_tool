@@ -370,7 +370,7 @@ def query_system_partitions() -> List[SystemPartitionInfo]:
     )
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_script],
             capture_output=True,
             text=True,
             errors="replace",

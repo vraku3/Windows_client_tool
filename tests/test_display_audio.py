@@ -371,6 +371,7 @@ def live_display_endpoints(live_endpoints):
     return found
 
 
+@pytest.mark.real_machine
 def test_live_the_machine_has_render_endpoints(live_endpoints):
     assert live_endpoints
     for endpoint in live_endpoints:

@@ -25,7 +25,8 @@ class TestBatch1Engines(unittest.TestCase):
         status = get_pending_reboot_status()
         self.assertTrue(status.is_pending)
         self.assertTrue(status.rename_pending)
-        self.assertIn("C:\\test.dll", status.queued_renames)
+        # Each entry names the source and its destination ("src -> dst").
+        self.assertTrue(any(e.startswith("C:\\test.dll") for e in status.queued_renames))
 
     def test_vssadmin_writer_parsing(self):
         sample = """
@@ -64,7 +65,7 @@ Writer name: 'SqlServerWriter'
     def test_winsxs_analyzer(self, mock_qval, mock_enum, mock_qinfo, mock_open):
         mock_qinfo.return_value = (3, 0, 0)
         mock_enum.side_effect = ["pkg1", "pkg2", "pkg3"]
-        mock_qval.side_effect = [(112, 4), (64, 4), (64, 4)]  # 1 installed, 2 superseded
+        mock_qval.side_effect = [(112, 4), (80, 4), (80, 4)]  # 1 installed, 2 superseded (0x50)
 
         snap = analyze_cbs_packages()
         self.assertEqual(snap.total_packages, 3)

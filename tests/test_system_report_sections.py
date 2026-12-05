@@ -81,6 +81,7 @@ def test_battery_rows_when_present():
     assert rows["Battery health"].startswith("80.0%") and rows["Battery cycle count"] == "312"
 
 
+@pytest.mark.real_machine
 def test_real_machine_sections_all_have_a_title_and_a_state():
     import pythoncom
     pythoncom.CoInitialize()

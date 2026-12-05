@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
 from core.semantic_colors import semantic
 from core.table_ui import centered_item, fit_last, fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import ssh_manager as sm
 from ui.table_style import apply_table_style
 
@@ -641,7 +641,7 @@ class SshShellTab(QWidget):
 
     def _cancel_ssh_command(self) -> None:
         if self._ssh_cmd_worker is not None:
-            self._ssh_cmd_worker.cancel()
+            retire([self._ssh_cmd_worker])  # keeps it alive until its own finished
             self._ssh_cmd_worker = None
         self._ssh_run_btn.setEnabled(True)
         self._ssh_cancel_btn.setEnabled(False)
@@ -986,7 +986,7 @@ class SshShellTab(QWidget):
 
     def _cancel_winrs(self) -> None:
         if self._winrs_worker is not None:
-            self._winrs_worker.cancel()
+            retire([self._winrs_worker])  # keeps it alive until its own finished
             self._winrs_worker = None
         self._winrs_run_btn.setEnabled(True)
         self._winrs_cancel_btn.setEnabled(False)

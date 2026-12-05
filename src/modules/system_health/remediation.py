@@ -16,7 +16,7 @@ import winreg
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from core.system_paths import powershell_exe
+from core.system_paths import powershell_exe, cmd_exe
 from core.windows_utils import system_root
 
 logger = logging.getLogger(__name__)
@@ -883,7 +883,7 @@ def execute_remediation(
         return _clear_crash_dumps(on_line=on_line)
     if plan.action_type == "shell_cmd" and plan.payload:
         cmd_line = plan.payload[0]
-        res = _run_argv_commands([("cmd.exe", "/c", cmd_line)], on_line=on_line, is_cancelled=is_cancelled)
+        res = _run_argv_commands([(cmd_exe(), "/c", cmd_line)], on_line=on_line, is_cancelled=is_cancelled)
         res.requires_reboot = plan.requires_reboot
         return res
     return RemediationResult(False, f"Unknown remediation action type: {plan.action_type}", returncode=1)

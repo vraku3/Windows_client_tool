@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 
 from core.table_ui import fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import lan_discovery as ld
 from modules.remote_tools import wol_manager as wm
 from ui.table_style import apply_table_style
@@ -489,7 +489,7 @@ class WolProTab(QWidget):
 
     def _stop_monitor(self) -> None:
         if self._monitor_worker is not None:
-            self._monitor_worker.cancel()
+            retire([self._monitor_worker])  # keeps it alive until its own finished
             self._monitor_worker = None
         if widget_is_valid(self):
             self._stop_monitor_btn.setEnabled(False)

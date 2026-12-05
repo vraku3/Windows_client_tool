@@ -33,7 +33,7 @@ from core.module_groups import ModuleGroup
 from core.semantic_colors import chrome, semantic
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from ui.error_banner import ErrorBanner
 
 from .engine import (advice, catalog, game_config, game_library,
@@ -846,7 +846,7 @@ class GameModeModule(BaseModule):
 
     def _cancel_preflight(self) -> None:
         if self._preflight_worker is not None:
-            self._preflight_worker.cancel()
+            retire([self._preflight_worker])  # keeps it alive until its own finished
             self._preflight_worker = None
             self._busy = False
             self._show_state()
@@ -972,13 +972,13 @@ class GameModeModule(BaseModule):
             self._monitor_timer.stop()
         if self._preflight_worker is not None:
             try:
-                self._preflight_worker.cancel()
+                retire([self._preflight_worker])  # keeps it alive until its own finished
             except Exception as exc:
                 logger.debug("Could not cancel preflight worker: %s", exc)
             self._preflight_worker = None
         if self._enforce_worker is not None:
             try:
-                self._enforce_worker.cancel()
+                retire([self._enforce_worker])  # keeps it alive until its own finished
             except Exception as exc:
                 logger.debug("Could not cancel enforce worker: %s", exc)
             self._enforce_worker = None

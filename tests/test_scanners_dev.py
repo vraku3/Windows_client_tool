@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import os
-from modules.cleanup.cleanup_scanner.scanners_dev import (
+# pip/npm/nuget/gradle/cargo are CATALOG scanners (definitions/dev.json);
+# hand-written duplicates of them were removed 2026-12-05 because the catalog
+# shadowed them anyway (test_cleanup_catalog's "defined twice").
+from modules.cleanup.cleanup_scanner import (
     scan_pip_cache,
     scan_npm_cache,
     scan_nuget_cache,
-    scan_gradle_cache,
-    scan_cargo_cache,
+    scan_gradle_caches_cache as scan_gradle_cache,
+    scan_rust_cache as scan_cargo_cache,
+)
+from modules.cleanup.cleanup_scanner.scanners_dev import (
     scan_winget_packages,
     scan_yarn_cache,
 )

@@ -44,6 +44,7 @@ from core.casebook import (
     TAG_FOLLOW_UP,
     TAG_BENIGN,
 )
+from core.system_paths import system_file
 
 logger = logging.getLogger(__name__)
 
@@ -1427,7 +1428,7 @@ class LogTableWidget(QWidget):
 
     def _open_in_eventvwr(self) -> None:
         try:
-            subprocess.Popen(["eventvwr.msc"], shell=True)
+            os.startfile(system_file("eventvwr.msc"))
         except Exception as exc:
             logger.warning("Could not launch eventvwr.msc: %s", exc)
 

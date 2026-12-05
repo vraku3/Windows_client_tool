@@ -10,6 +10,7 @@ import logging
 import subprocess
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
     report = PcieTopologyReport()
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", ps_cmd],
+            [powershell_exe(), "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
             timeout=6,

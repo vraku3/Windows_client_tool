@@ -24,7 +24,8 @@ STATE_RESOLVED = 32        # 0x20
 STATE_STAGED = 64          # 0x40
 STATE_SUPERSEDED = 80      # 0x50
 STATE_INSTALLED = 112      # 0x70
-STATE_INSTALL_PENDING = 128  # 0x80
+STATE_INSTALL_PENDING = 96   # 0x60
+STATE_PERMANENT = 128      # 0x80 -- installed, and marked permanent (cannot be removed)
 
 
 @dataclass
@@ -145,7 +146,7 @@ def analyze_cbs_packages() -> WinSxSHealthSnapshot:
                     with winreg.OpenKey(k, sub_name, 0, winreg.KEY_READ) as sub:
                         state, _ = winreg.QueryValueEx(sub, "CurrentState")
                         state = int(state)
-                        if state == STATE_INSTALLED:
+                        if state in (STATE_INSTALLED, STATE_PERMANENT):
                             installed += 1
                         elif state == STATE_SUPERSEDED:
                             superseded += 1

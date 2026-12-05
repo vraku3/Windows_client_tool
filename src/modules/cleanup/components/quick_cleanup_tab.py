@@ -1934,11 +1934,13 @@ class QuickCleanupTab(QWidget):
         title.setToolTip("Every category this dashboard scans. Click a row to see and tick its "
                          "paths; ⓘ explains it; ⋯ has its actions.")
         head.addWidget(title)
-        head.addSpacing(10)
+        head.addStretch()
+        # The hint goes on its own wrapping line under the title: beside it,
+        # title + hint + the two buttons needed 1105px on Windows and forced
+        # the whole Overview wider than a 900px window.
         self._loc_hint = QLabel("Largest first · click a row to see its paths")
         self._loc_hint.setObjectName("muted")
-        head.addWidget(self._loc_hint)
-        head.addStretch()
+        self._loc_hint.setWordWrap(True)
         self._expand_all_btn = QToolButton()
         self._expand_all_btn.setText("Expand all")
         self._expand_all_btn.setToolTip("Show the paths of every category that found something.")
@@ -1950,6 +1952,10 @@ class QuickCleanupTab(QWidget):
         self._collapse_all_btn.clicked.connect(lambda: self._expand_groups(False))
         head.addWidget(self._collapse_all_btn)
         loc_lay.addLayout(head)
+        hint_row = QHBoxLayout()
+        hint_row.setContentsMargins(8, 0, 8, 6)
+        hint_row.addWidget(self._loc_hint, 1)
+        loc_lay.addLayout(hint_row)
 
         self._col_header = ColumnHeader()
         self._col_header.setObjectName("categoryColumns")

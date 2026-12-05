@@ -29,3 +29,34 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m pytest tests/test_upgrades_batch.py tests/test_ui_consistency_and_resizing.py tests/test_no_inline_stylesheets.py tests/test_semantic_colors.py tests/test_chrome_colors.py tests/test_phosphor_themes.py tests/test_chart_palette.py tests/test_script_library.py tests/test_table_ui.py -v
+
+  # Every tests/test_*.py, split into shards (tools/ci_run_shard.py). The job
+  # above stays as the quick smoke set; this one is what catches a refactor
+  # that breaks tests nobody listed by hand.
+  pytest-windows-full:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-timeout
+
+      - name: Run shard ${{ matrix.shard }} of 6
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: python tools/ci_run_shard.py --shard ${{ matrix.shard }} --of 6

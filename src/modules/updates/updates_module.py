@@ -1852,17 +1852,24 @@ class _WinUpdatesTab(QWidget):
 
         def _run(worker):
             from modules.updates.patch_status import read_history
-            return read_history(limit=2000, operations=(1, 2))
+            from modules.updates.windows_updater import installed_uninstall_map
+            entries, reason = read_history(limit=2000, operations=(1, 2))
+            installed = installed_uninstall_map() if entries is not None else None
+            return entries, reason, installed
 
         def _received(payload):
-            entries, reason = payload
+            entries, reason, installed = payload
             self._history_btn.setEnabled(True)
             if entries is None:
                 self._log.appendPlainText(f"Error: {reason}")
                 return
             self._log.appendPlainText(f"{len(entries)} history entries read.")
             from .history_dialog import UpdateHistoryDialog
-            dialog = UpdateHistoryDialog(entries, self)
+            if installed is None:
+                self._log.appendPlainText(
+                    "Could not read which updates are installed now; "
+                    "Uninstall is offered on the history alone.")
+            dialog = UpdateHistoryDialog(entries, self, installed=installed)
             dialog.exec()
             kbs = list(getattr(dialog, "uninstall_kbs", []) or [])
             if not kbs and getattr(dialog, "uninstall_kb", ""):

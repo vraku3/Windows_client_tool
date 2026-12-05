@@ -7,15 +7,18 @@ from PyQt6.QtWidgets import (
 from ui.table_style import apply_table_style
 
 from .history_model import (detail_text, entries_to_csv, filter_entries, kb_of_title,
-                            operation_label, paginate, result_label, uninstallable)
+                            operation_label, paginate, result_label, uninstallable,
+                            why_not_uninstallable)
 
 PAGE_SIZE = 100
 RANGES = (("All entries", None), ("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90))
 
 
 class UpdateHistoryDialog(QDialog):
-    def __init__(self, entries, parent=None):
+    def __init__(self, entries, parent=None, installed=None):
         super().__init__(parent)
+        # KB -> CanUninstall for what is installed now; None = unreadable.
+        self._installed = installed
         self.setWindowTitle("Windows Update history")
         self.resize(900, 560)
         self._entries = list(entries or [])
@@ -126,6 +129,12 @@ class UpdateHistoryDialog(QDialog):
                         item.setForeground(QColor(semantic("warning")))
                 if col == 4:
                     item.setToolTip(value)
+                if col == 2:
+                    why = why_not_uninstallable(entry, self._installed)
+                    item.setToolTip(value + (f"\n\nCannot be uninstalled: {why}"
+                                             if why and int(getattr(entry, "operation", 1) or 1) == 1
+                                             and int(getattr(entry, "result_code", 0) or 0) in (2, 3)
+                                             else ""))
                 self._table.setItem(row, col, item)
         self._count.setText(f"{len(self._rows)} of {len(self._entries)} entries")
         self._page_lbl.setText(f"Page {self._page + 1} of {pages}")
@@ -154,10 +163,17 @@ class UpdateHistoryDialog(QDialog):
 
     def _update_uninstall_button(self) -> None:
         entries = self._selected_entries()
-        self._uninstall_btn.setEnabled(any(uninstallable(entry) for entry in entries))
+        self._uninstall_btn.setEnabled(
+            any(uninstallable(entry, self._installed) for entry in entries))
+        reasons = sorted({why_not_uninstallable(entry, self._installed)
+                          for entry in entries} - {""})
+        self._uninstall_btn.setToolTip(
+            "\n".join(reasons) if reasons and not self._uninstall_btn.isEnabled()
+            else "Remove the selected installed update(s) from this PC.")
 
     def _ask_uninstall(self) -> None:
-        entries = [entry for entry in self._selected_entries() if uninstallable(entry)]
+        entries = [entry for entry in self._selected_entries()
+                   if uninstallable(entry, self._installed)]
         kbs = []
         for entry in entries:
             kb = kb_of_title(getattr(entry, "title", ""))

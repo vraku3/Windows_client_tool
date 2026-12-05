@@ -222,6 +222,8 @@ def _run_game_mode(command: str, profile: str) -> int:
 
 def main():
     args = _parse_args()
+    from core.system_paths import drop_foreign_psmodulepath
+    drop_foreign_psmodulepath()
 
     if args.unattended:
         _s("=== unattended mode ===")

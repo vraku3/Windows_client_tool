@@ -53,13 +53,36 @@ def never_uninstallable(title: str) -> str:
     return ""
 
 
-def uninstallable(entry) -> bool:
-    """Only a succeeded, still-known installation of a KB can be offered."""
+def why_not_uninstallable(entry, installed=None) -> str:
+    """Why this history entry cannot be offered for uninstall, or ''.
+
+    `installed` is `windows_updater.installed_uninstall_map()`: KB -> WUA's
+    own CanUninstall for what is installed NOW. None means that list could not
+    be read, and the entry is then judged on its own, as before.
+    """
     title = getattr(entry, "title", "")
-    return (int(getattr(entry, "operation", 1) or 1) == 1
-            and int(getattr(entry, "result_code", 0) or 0) in (2, 3)
-            and bool(kb_of_title(title))
-            and not never_uninstallable(title))
+    if int(getattr(entry, "operation", 1) or 1) != 1:
+        return "This entry is an uninstall, not an installation."
+    if int(getattr(entry, "result_code", 0) or 0) not in (2, 3):
+        return "This installation did not succeed, so there is nothing to remove."
+    kb = kb_of_title(title)
+    if not kb:
+        return "The entry names no KB number to remove."
+    fixed = never_uninstallable(title)
+    if fixed:
+        return fixed
+    if installed is not None:
+        if kb not in installed:
+            return (f"{kb} is no longer installed (superseded by a newer update, "
+                    "or already removed).")
+        if installed[kb] is False:
+            return f"Windows reports that {kb} cannot be uninstalled (it is permanent)."
+    return ""
+
+
+def uninstallable(entry, installed=None) -> bool:
+    """Only a succeeded, still-installed, removable KB can be offered."""
+    return not why_not_uninstallable(entry, installed)
 
 
 def detail_text(entry) -> str:

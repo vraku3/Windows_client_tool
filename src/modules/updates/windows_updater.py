@@ -1,7 +1,7 @@
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from core.blocklist import is_blocked
 
@@ -546,6 +546,39 @@ def _kb_ids(item) -> List[str]:
     except Exception:
         logger.debug("_kb_ids: KBArticleIDs unreadable", exc_info=True)
         return []
+
+
+def installed_uninstall_map() -> Optional[Dict[str, Optional[bool]]]:
+    """{"KB5034441": can_uninstall} for every installed software update.
+
+    `can_uninstall` is WUA's own `UninstallationBehavior.CanUninstall` (None
+    when the field is unreadable); a KB absent from the map is no longer
+    installed (superseded or removed). Returns None when the list itself could
+    not be read -- the caller then decides per entry as before, never "nothing
+    is removable". Must run on a COM-initialised thread.
+    """
+    try:
+        import win32com.client
+        searcher = win32com.client.Dispatch("Microsoft.Update.Session").CreateUpdateSearcher()
+        found = searcher.Search("IsInstalled=1 and Type='Software'")
+    except Exception:
+        logger.warning("installed_uninstall_map: installed updates unreadable", exc_info=True)
+        return None
+    out: Dict[str, Optional[bool]] = {}
+    for i in range(int(found.Updates.Count)):
+        item = found.Updates.Item(i)
+        try:
+            can = bool(item.UninstallationBehavior.CanUninstall)
+        except Exception:
+            logger.debug("installed_uninstall_map: CanUninstall unreadable", exc_info=True)
+            can = None
+        for number in _kb_ids(item):
+            kb = f"KB{number}"
+            # Two packages can carry one KB: removable beats unknown beats not.
+            rank = {True: 2, None: 1, False: 0}
+            if kb not in out or rank[can] > rank[out[kb]]:
+                out[kb] = can
+    return out
 
 
 def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,

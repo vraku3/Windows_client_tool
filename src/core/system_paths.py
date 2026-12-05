@@ -31,3 +31,23 @@ def powershell_exe() -> str:
     if not os.path.isfile(path):
         raise OSError(f"Windows PowerShell not found at {path}")
     return path
+
+
+def drop_foreign_psmodulepath(environ=None) -> bool:
+    """Forget a PSModulePath inherited from PowerShell 7, before any child starts.
+
+    Started from a pwsh window (or a pwsh CI step), this process inherits
+    pwsh's PSModulePath, and every Windows PowerShell 5.1 child then loads
+    the PowerShell 7 copies of the built-in modules -- which fail, so the
+    `Cert:` drive does not exist ("DriveNotFound", measured on GitHub's
+    windows-latest) and the certificate pane reads every store as refused.
+    With the variable absent, Windows PowerShell builds its own default.
+    Returns True when it removed one.
+    """
+    env = os.environ if environ is None else environ
+    value = env.get("PSModulePath", "")
+    lowered = value.lower().replace("/", "\\")
+    if "\\powershell\\7" in lowered or "\\powershell\\modules" in lowered.replace("windowspowershell", ""):
+        del env["PSModulePath"]
+        return True
+    return False

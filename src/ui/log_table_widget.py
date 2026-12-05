@@ -1245,18 +1245,6 @@ class LogTableWidget(QWidget):
     def _extra_text(self, entry: LogEntry) -> list:
         return [str(v) for v in (self._extra_values(entry) if self._extra_values else [])]
 
-    def _open_casebook_dialog(self) -> None:
-        """Open or show the casebook management dialog."""
-        from ui.investigation_casebook_dialog import InvestigationCasebookDialog
-        mgr = getattr(self, "_casebook_mgr", None) or get_casebook_manager()
-        dlg = InvestigationCasebookDialog(manager=mgr, parent=self)
-        dlg.exec()
-        if self._entries:
-            self._sync_with_casebook(self._entries)
-            self._fill(self._entries)
-            self._update_status_text()
-            self.bookmarks_changed.emit()
-
     def _toggle_bookmark_selected(self) -> None:
         rows = self._table.selectionModel().selectedRows()
         if not rows:

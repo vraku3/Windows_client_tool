@@ -445,13 +445,6 @@ class LogPane(QWidget):
         if self._bookmarks_filter_btn.isChecked():
             self.refresh_view()
 
-    def _open_casebook_dialog(self) -> None:
-        """Open the Investigation Casebook dialog."""
-        from ui.investigation_casebook_dialog import InvestigationCasebookDialog
-        dlg = InvestigationCasebookDialog(parent=self)
-        dlg.exec()
-        self.refresh_view()
-
     def _validate_search_syntax(self, text: str) -> None:
         """Provide real-time visual cue if regex or query pattern is malformed."""
         q = text.strip()
@@ -493,10 +486,6 @@ class LogPane(QWidget):
         }
         query = presets.get(index, "")
         self._search_input.setText(query)
-
-    def _on_tail_toggled(self, checked: bool) -> None:
-        if checked:
-            self._table.scroll_to_bottom()
 
     def _open_casebook_dialog(self) -> None:
         if hasattr(self._table, "_open_casebook_dialog"):
@@ -697,11 +686,6 @@ class LogPane(QWidget):
     def _on_auto_refresh_tick(self) -> None:
         if not sip.isdeleted(self) and self.isVisible() and self._worker is None:
             self.load(force=True)
-
-    def _on_tail_toggled(self, checked: bool) -> None:
-        if checked and self._table._model.rowCount() > 0:
-            last_idx = self._table._model.index(self._table._model.rowCount() - 1, 0)
-            self._table._table.scrollTo(last_idx)
 
     def _filter_level(self, key) -> None:
         if key in self._chips.chips:

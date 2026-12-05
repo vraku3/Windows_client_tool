@@ -1816,7 +1816,9 @@ dated snapshot (`EOL_TABLE_AS_OF`), worded "past end of support", never "vulnera
 the pane uses `fetch_software_inventory()`.
 
 **Diagnose**: Event Viewer reads through `wevtutil /f:RenderedXml`, not
-`ReadEventLog` (which returns only raw inserts). Piped wevtutil output is the ANSI
+`ReadEventLog` (which returns only raw inserts). `LogTableWidget` listens to the casebook
+and re-reads it after any change (`_resync_casebook`): a bookmark, note or tag
+removed in the Casebook dialog used to stay on the row until a reload. Piped wevtutil output is the ANSI
 code page, not UTF-8. Problems (critical/error/warning) are queried separately from
 informational events or chatter fills the cap. The Security log is read only when
 elevated and only for 4625/4740/1102/4719. `LogTableWidget` keeps the entry ON the
@@ -2502,7 +2504,9 @@ ChatGPT usage limit; these six leads were verified and fixed by Claude):
   that was already Disabled, and FAILS on an unrecorded ("Unknown") state.
 - **Firewall rules are addressed by DISPLAY name**, which is not unique; the
   delete confirmation and the double-click toggle now say how many rules
-  share the name (all are affected). Addressing by rule ID is still owed.
+  share the name (all are affected). Since then every delete and toggle
+  addresses the rule by its unique registry ID (`act_on_rule_by_id`), re-checked
+  just before acting and read back after; only group toggles use the group name.
 - **Hosts save** truncated the live file before writing; it now writes a temp
   file beside it, fsyncs, and `os.replace`s (verified on a scratch file).
 - **`create_restore_point` reads back**: a new point (sequence above every

@@ -279,7 +279,7 @@ def main():
     try:
         app.theme._sync_windows_titlebars(app.theme.current_theme)
     except Exception:
-        pass
+        logger.warning("main: _sync_windows_titlebars() failed", exc_info=True)
     if getattr(args, "open_pcap", ""):
         pcap_arg = args.open_pcap
         try:

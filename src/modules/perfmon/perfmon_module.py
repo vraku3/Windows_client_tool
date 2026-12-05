@@ -541,7 +541,7 @@ class PerfMonModule(BaseModule):
                     f"Commit: {snap.commit_total_mb:,.0f} / {snap.commit_limit_mb:,.0f} MB"
                 )
             except Exception:
-                pass
+                logger.warning("_update_live_monitor: importfrom() failed", exc_info=True)
 
             # Disk I/O delta
             disk = psutil.disk_io_counters()

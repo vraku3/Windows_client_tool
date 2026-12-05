@@ -782,7 +782,7 @@ class RemoteToolsModule(BaseModule):
                 try:
                     child.cancel_all()
                 except Exception:
-                    pass
+                    logger.warning("_cancel_children: cancel_all() failed", exc_info=True)
 
     def on_deactivate(self) -> None:
         self.cancel_all_workers()

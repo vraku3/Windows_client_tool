@@ -468,7 +468,7 @@ def _emit(on_line: Optional[Callable[[str], None]], line: str, buf: List[str]) -
         try:
             on_line(line)
         except Exception:
-            pass
+            logger.warning("_emit: on_line() failed", exc_info=True)
 
 
 def _run_argv_commands(
@@ -534,7 +534,7 @@ def _broadcast_env_change() -> None:
             ctypes.byref(result),
         )
     except Exception:
-        pass
+        logger.warning("_broadcast_env_change: assign() failed", exc_info=True)
 
 
 def _clean_path_hive(

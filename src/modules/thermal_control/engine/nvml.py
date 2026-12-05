@@ -110,7 +110,7 @@ def read_gpus() -> List[NvmlGpu]:
         try:
             dll.nvmlShutdown()
         except Exception:
-            pass
+            logger.warning("read_gpus: nvmlShutdown() failed", exc_info=True)
     return out
 
 
@@ -152,7 +152,7 @@ def set_fan_speed(index: int, percent: int) -> bool:
         try:
             dll.nvmlShutdown()
         except Exception:
-            pass
+            logger.warning("set_fan_speed: nvmlShutdown() failed", exc_info=True)
 
 
 def reset_fan_auto(index: int) -> bool:
@@ -183,4 +183,4 @@ def reset_fan_auto(index: int) -> bool:
         try:
             dll.nvmlShutdown()
         except Exception:
-            pass
+            logger.warning("reset_fan_auto: nvmlShutdown() failed", exc_info=True)

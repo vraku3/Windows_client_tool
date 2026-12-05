@@ -838,7 +838,7 @@ class LanUtilitiesModule(BaseModule):
             try:
                 self._share_tab._server.stop()
             except Exception:
-                pass
+                logger.warning("_stop_share_and_workers: stop() failed", exc_info=True)
             self._share_tab._server = None
         retire(self._workers)
 

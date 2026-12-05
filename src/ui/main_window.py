@@ -1196,7 +1196,7 @@ class MainWindow(QMainWindow):
         try:
             self._app.event_bus.unsubscribe(RUN_ALL_STATE_CHANGED, self._on_run_all_state_changed)
         except Exception:
-            pass
+            logger.warning("closeEvent: unsubscribe() failed", exc_info=True)
         self._save_window_geometry()
         self._app.shutdown()
         event.accept()

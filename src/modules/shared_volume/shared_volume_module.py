@@ -89,7 +89,7 @@ def _load_settings() -> dict:
             if isinstance(data, dict):
                 defaults.update(data)
     except Exception:
-        pass
+        logger.warning("_load_settings: _config_path() failed", exc_info=True)
     return defaults
 
 
@@ -465,7 +465,7 @@ class SharedVolumeWidget(QWidget):
                     try:
                         set_output_volume(did, val / 100.0)
                     except Exception:
-                        pass
+                        logger.warning("_on_slide: set_output_volume() failed", exc_info=True)
 
             slider.valueChanged.connect(_on_slide)
             vl.addWidget(slider, 1)
@@ -748,7 +748,7 @@ class SharedVolumeModule(BaseModule):
                 }.get(action, "🔊 Shared Volume")
                 self._osd.show_levels(outs, header=hdr)
             except Exception:
-                pass
+                logger.warning("_on_bridge_adjusted: set() failed", exc_info=True)
         if self._widget is not None and widget_is_valid(self._widget):
             self._widget.notify_hotkey_adjusted(action, adj, fail)
 

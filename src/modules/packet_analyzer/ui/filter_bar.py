@@ -27,6 +27,9 @@ from PyQt6.QtWidgets import (
 from modules.packet_analyzer.filters.catalog import COMMON_TRACE_PRESETS
 from modules.packet_analyzer.filters.engine import CompletionItem, validate_filter
 from modules.packet_analyzer.store.packet_store import PacketStore
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 _QUICK_CHIPS: tuple[tuple[str, str, str], ...] = (
@@ -305,7 +308,7 @@ class SmartFilterBar(QWidget):
                 if isinstance(data, dict):
                     return {str(k): str(v) for k, v in data.items()}
         except Exception:
-            pass
+            logger.warning("_load_saved_filters: _saved_filters_path() failed", exc_info=True)
         return {}
 
     def _persist_saved_filters(self) -> None:
@@ -314,7 +317,7 @@ class SmartFilterBar(QWidget):
                 json.dumps(self._saved_filters, indent=2), encoding="utf-8"
             )
         except Exception:
-            pass
+            logger.warning("_persist_saved_filters: write_text() failed", exc_info=True)
 
     def _on_save_filter(self) -> None:
         expr = self._input.text().strip()

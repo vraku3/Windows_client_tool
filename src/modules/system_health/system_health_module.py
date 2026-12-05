@@ -1184,11 +1184,11 @@ class SystemHealthModule(BaseModule):
                             findings_count=len(self._findings_data),
                         )
                     except Exception:
-                        pass
+                        logger.warning("_done: importfrom() failed", exc_info=True)
             try:
                 self._refresh_servicing_history()
             except Exception:
-                pass
+                logger.warning("_done: _refresh_servicing_history() failed", exc_info=True)
             self._finding_detail.setPlainText("\n".join(lines))
             self._findings_status_lbl.setText(
                 f"Repairs finished: {ok_cnt} succeeded, {fail_cnt} failed — refreshing findings..."

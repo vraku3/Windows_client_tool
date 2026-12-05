@@ -339,7 +339,7 @@ def _get_system_exe(exe_name: str) -> str:
             if os.path.isfile(path):
                 return path
     except Exception:
-        pass
+        logger.warning("_get_system_exe: create_unicode_buffer() failed", exc_info=True)
     return exe_name
 
 
@@ -503,7 +503,7 @@ def sample_kernel_latency(
             try:
                 close_handle(timer_handle)
             except Exception:
-                pass
+                logger.warning("sample_kernel_latency: close_handle() failed", exc_info=True)
 
     avg_us = (total_jitter_us / samples) if samples > 0 else 0.0
     jitters.sort()

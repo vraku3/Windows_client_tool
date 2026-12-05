@@ -163,7 +163,7 @@ def _read_custom_rdp_port() -> int:
             if 1 <= port <= 65535:
                 return port
     except Exception:
-        pass
+        logger.warning("_read_custom_rdp_port: import() failed", exc_info=True)
     return 3389
 
 

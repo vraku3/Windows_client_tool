@@ -238,7 +238,7 @@ def enhance_splitter(splitter: QSplitter) -> None:
             try:
                 splitter.restoreState(QByteArray.fromBase64(raw.encode("ascii")))
             except Exception:
-                pass
+                logger.warning("enhance_splitter: restoreState() failed", exc_info=True)
 
     def _save() -> None:
         if not widget_is_valid(splitter):

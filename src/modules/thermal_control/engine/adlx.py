@@ -166,7 +166,7 @@ def _terminate_adlx() -> None:
         try:
             dll.ADLXTerminate()
         except Exception:
-            pass
+            logger.warning("_terminate_adlx: ADLXTerminate() failed", exc_info=True)
 
 
 @contextmanager

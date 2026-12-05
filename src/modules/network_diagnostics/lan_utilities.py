@@ -414,7 +414,7 @@ def render_simple_qr_ascii(text: str) -> str:
             lines.append("".join(row_chars))
         return "\n".join(lines)
     except Exception:
-        pass
+        logger.warning("render_simple_qr_ascii: import() failed", exc_info=True)
 
     # Deterministic, dependency-free visual payload block
     digest = hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()

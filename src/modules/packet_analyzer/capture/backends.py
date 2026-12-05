@@ -218,7 +218,7 @@ class TsharkBackend(CaptureBackend):
                 first_line = (res.stdout or "").splitlines()[0] if res.stdout else ""
                 version = first_line.strip()
             except Exception:
-                pass
+                logger.warning("probe: run() failed", exc_info=True)
         avail = bool((dumpcap or tshark) and npcap_ok)
         detail = (
             f"{version or 'tshark ready'} with Npcap (3,000+ protocols)"
@@ -308,7 +308,7 @@ class TsharkBackend(CaptureBackend):
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logger.warning("stop: kill() failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -376,7 +376,7 @@ class PktMonBackend(CaptureBackend):
                 self._run_pktmon(["stop"], timeout=10)
             self._run_pktmon(["filter", "remove"], timeout=5)
         except Exception:
-            pass
+            logger.warning("_cleanup_stale_session: _run_pktmon() failed", exc_info=True)
 
     def start(
         self,
@@ -580,7 +580,7 @@ class ScapyBackend(CaptureBackend):
             try:
                 sniffer.stop()
             except Exception:
-                pass
+                logger.warning("stop: stop() failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -694,11 +694,11 @@ class RawSocketBackend(CaptureBackend):
             try:
                 sock.ioctl(socket.SIO_RCVALL, socket.RCVALL_OFF)
             except Exception:
-                pass
+                logger.warning("start: ioctl() failed", exc_info=True)
             try:
                 sock.close()
             except Exception:
-                pass
+                logger.warning("start: close() failed", exc_info=True)
             self._sock = None
 
     def stop(self) -> None:
@@ -769,4 +769,4 @@ class CaptureManager:
             try:
                 backend.stop()
             except Exception:
-                pass
+                logger.warning("stop_active: stop() failed", exc_info=True)

@@ -29,6 +29,9 @@ from modules.packet_analyzer.store.models import (
     StreamData,
 )
 from modules.packet_analyzer.store.packet_store import PacketStore
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _iter_indices(store: PacketStore, indices: Optional[Iterable[int]]) -> list[int]:
@@ -432,7 +435,7 @@ def _local_windows_network_context() -> str:
                         if a.address not in ips:
                             ips.append(a.address)
         except Exception:
-            pass
+            logger.warning("_local_windows_network_context: import() failed", exc_info=True)
         ip_str = ", ".join(ips[:4]) if ips else "unknown"
         return f"Host `{host}` | Local IPv4(s): `{ip_str}`"
     except Exception:
@@ -614,14 +617,14 @@ def pretty_format_http_payload(payload: bytes) -> str:
         try:
             body = gzip.decompress(body)
         except Exception:
-            pass
+            logger.debug("pretty_format_http_payload: decompress() failed", exc_info=True)
     body_text = body.decode("utf-8", errors="replace")
     stripped = body_text.strip()
     if stripped.startswith(("{", "[")):
         try:
             body_text = json.dumps(json.loads(stripped), indent=2)
         except Exception:
-            pass
+            logger.debug("pretty_format_http_payload: dumps() failed", exc_info=True)
     return f"{hdr_text}\r\n\r\n{body_text}"
 
 

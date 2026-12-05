@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict, Optional
 
@@ -29,7 +29,7 @@ def _get_mp_pref_value(pref_name: str) -> Optional[int]:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def set_defender_behavior_monitoring(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableBehaviorMonitoring")
+    before_raw = _sr._get_mp_pref_value("DisableBehaviorMonitoring")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableBehaviorMonitoring", 0 if enabled else 1, "Behaviour monitoring")
     result["before_value"] = before_val
@@ -38,7 +38,7 @@ def set_defender_behavior_monitoring(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_script_scanning(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableScriptScanning")
+    before_raw = _sr._get_mp_pref_value("DisableScriptScanning")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableScriptScanning", 0 if enabled else 1, "Script scanning")
     result["before_value"] = before_val
@@ -47,7 +47,7 @@ def set_defender_script_scanning(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_email_scanning(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableEmailScanning")
+    before_raw = _sr._get_mp_pref_value("DisableEmailScanning")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableEmailScanning", 0 if enabled else 1, "Email scanning")
     result["before_value"] = before_val
@@ -56,7 +56,7 @@ def set_defender_email_scanning(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_archive_scanning(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableArchiveScanning")
+    before_raw = _sr._get_mp_pref_value("DisableArchiveScanning")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableArchiveScanning", 0 if enabled else 1, "Archive scanning")
     result["before_value"] = before_val
@@ -65,7 +65,7 @@ def set_defender_archive_scanning(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_ioav(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableIOAVProtection")
+    before_raw = _sr._get_mp_pref_value("DisableIOAVProtection")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableIOAVProtection", 0 if enabled else 1, "IOAV protection")
     result["before_value"] = before_val
@@ -74,7 +74,7 @@ def set_defender_ioav(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_removable_drive_scanning(enabled: bool) -> Dict[str, Any]:
-    before_raw = _get_mp_pref_value("DisableRemovableDriveScanning")
+    before_raw = _sr._get_mp_pref_value("DisableRemovableDriveScanning")
     before_val = None if before_raw is None else (before_raw == 0)
     result = _sr._set_mp_pref("DisableRemovableDriveScanning", 0 if enabled else 1, "Removable drive scanning")
     result["before_value"] = before_val
@@ -83,8 +83,8 @@ def set_defender_removable_drive_scanning(enabled: bool) -> Dict[str, Any]:
     return result
 
 def set_defender_catchup_scans(enabled: bool) -> Dict[str, Any]:
-    before_quick = _get_mp_pref_value("DisableCatchupQuickScan")
-    before_full = _get_mp_pref_value("DisableCatchupFullScan")
+    before_quick = _sr._get_mp_pref_value("DisableCatchupQuickScan")
+    before_full = _sr._get_mp_pref_value("DisableCatchupFullScan")
     before_val = {"quick": None if before_quick is None else (before_quick == 0),
                   "full": None if before_full is None else (before_full == 0)}
     new_val = 0 if enabled else 1
@@ -99,7 +99,7 @@ def set_defender_cloud_block_level(level: int) -> Dict[str, Any]:
     if level not in (0, 2, 4, 6):
         return {"success": False, "message": f"Invalid level: {level}. Use 0, 2, 4, or 6.",
                 "before_value": None, "after_value": None, "action": "set_cloud_block_level"}
-    before_val = _get_mp_pref_value("CloudBlockLevel")
+    before_val = _sr._get_mp_pref_value("CloudBlockLevel")
     result = _sr._set_mp_pref("CloudBlockLevel", level, f"Cloud block level ({level})")
     result["before_value"] = before_val
     result["after_value"] = level

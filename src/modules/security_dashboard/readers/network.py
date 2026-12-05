@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 import json
 import os
@@ -15,8 +15,6 @@ from .. import snapshots
 from ..security_reader import logger
 from ..security_reader import (  # noqa: F401
     RegistryReadError,
-    _reg_enum_subkeys,
-    _registry_unavailable,
 )
 
 
@@ -40,7 +38,7 @@ def check_llmnr() -> Dict[str, Any]:
                 "details": [("LLMNR", "Off" if disabled else "On (MitM risk)")],
                 "enabled": not disabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -63,7 +61,7 @@ def check_netbios_tcpip() -> Dict[str, Any]:
 
         # Audit per-adapter NetbiosOptions
         try:
-            ifaces = _reg_enum_subkeys(r"HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces")
+            ifaces = _sr._reg_enum_subkeys(r"HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces")
             if ifaces:
                 disabled_count = 0
                 for iface in ifaces:
@@ -87,7 +85,7 @@ def check_netbios_tcpip() -> Dict[str, Any]:
                 "details": details,
                 "enabled": not disabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -140,7 +138,7 @@ def check_wpad() -> Dict[str, Any]:
                             ("Connection flags", f"0x{raw[8]:02X}")],
                 "enabled": enabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -159,7 +157,7 @@ def check_mdns() -> Dict[str, Any]:
                 "details": [("mDNS", "Off" if disabled else "On")],
                 "enabled": not disabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -234,7 +232,7 @@ def check_telnet() -> Dict[str, Any]:
         # distinguishes Disabled from absent, where the binary cannot. Asking
         # for it here is what costs 8.10s.
         if not _sr._feature_list_in_hand():
-            cheap = _telnet_from_disk()
+            cheap = _sr._telnet_from_disk()
             if cheap is not None:
                 return cheap
 
@@ -268,7 +266,7 @@ def check_smb_signing() -> Dict[str, Any]:
                 "color": "green" if required else "red",
                 "details": [("SMB Client Signing Required", "Yes" if required else "No")], "enabled": required}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -283,7 +281,7 @@ def check_smb_server_signing() -> Dict[str, Any]:
                 "color": "green" if required else "red",
                 "details": [("SMB Server Signing Required", "Yes" if required else "No")], "enabled": required}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -317,7 +315,7 @@ def check_smb_guest_auth() -> Dict[str, Any]:
             ],
         }
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -337,7 +335,7 @@ def check_ntlm_level() -> Dict[str, Any]:
                 "status": f"Level {val} — {label}", "color": color,
                 "details": [("LM Compatibility Level", f"Level {val} — {label}")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -402,10 +400,10 @@ def check_firewall_stealth() -> Dict[str, Any]:
         details, allowed = [], []
         for prof in data:
             name = prof.get("Name", "?")
-            ib = _firewall_action(prof.get("DefaultInboundAction"))
-            ob = _firewall_action(prof.get("DefaultOutboundAction"))
-            details.append((f"{name} Inbound", _firewall_default_hint(ib, "block")))
-            details.append((f"{name} Outbound", _firewall_default_hint(ob, "allow")))
+            ib = _sr._firewall_action(prof.get("DefaultInboundAction"))
+            ob = _sr._firewall_action(prof.get("DefaultOutboundAction"))
+            details.append((f"{name} Inbound", _sr._firewall_default_hint(ib, "block")))
+            details.append((f"{name} Outbound", _sr._firewall_default_hint(ob, "allow")))
             if ib == "Allow":
                 allowed.append(name)
         stealth_ok = not allowed
@@ -440,9 +438,9 @@ def check_firewall_outbound() -> Dict[str, Any]:
         details, open_profiles = [], []
         for prof in data:
             name = prof.get("Name", "?")
-            action = _firewall_action(prof.get("DefaultOutboundAction"))
+            action = _sr._firewall_action(prof.get("DefaultOutboundAction"))
             blocked = action == "Block"
-            details.append((name, _firewall_default_hint(action, "allow")))
+            details.append((name, _sr._firewall_default_hint(action, "allow")))
             if not blocked:
                 open_profiles.append(name)
         all_blocked = bool(data) and not open_profiles
@@ -495,7 +493,7 @@ def check_firewall_logging() -> Dict[str, Any]:
                 "color": "green" if all_on else "amber",
                 "available": True, "enabled": all_on, "details": details}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -525,7 +523,7 @@ def check_rdp_nla() -> Dict[str, Any]:
                     "details": [("RDP NLA", "Off — MitM risk")], "enabled": False}
         return {"status": "Not Configured", "color": "amber", "details": [("RDP NLA", "Not set")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -543,7 +541,7 @@ def check_anonymous_restrict() -> Dict[str, Any]:
                 "color": "amber" if (ra == 1 or ras == 1) else "red",
                 "available": True, "enabled": False, "details": details}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -556,7 +554,7 @@ def check_admin_shares() -> Dict[str, Any]:
         return {"status": "Enabled", "color": "red",
                 "details": [("Admin Shares (C$, ADMIN$)", "On — lateral movement risk")], "enabled": True}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -582,7 +580,7 @@ def check_autorun() -> Dict[str, Any]:
                 "available": True, "enabled": True,
                 "details": [("AutoRun", "No policy set, so AutoRun can run")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "available": False,
                 "details": []}

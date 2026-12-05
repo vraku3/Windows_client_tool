@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 import json
 from typing import Any, Dict
@@ -14,7 +14,6 @@ from .. import snapshots
 from ..security_reader import logger
 from ..security_reader import (  # noqa: F401
     RegistryReadError,
-    _registry_unavailable,
 )
 
 
@@ -40,7 +39,7 @@ def check_autologon() -> Dict[str, Any]:
                 "details": [("Auto Logon", "On (security risk)" if active else "Off")],
                 "available": True, "enabled": active}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("AutoLogon", "Check failed")]}
 
@@ -51,7 +50,7 @@ def check_last_username_hidden() -> Dict[str, Any]:
         return {"status": "Hidden" if hidden else "Shown", "color": "green" if hidden else "amber",
                 "details": [("Last Username", "Hidden on logon" if hidden else "Shown (less secure)")], "enabled": hidden}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -64,7 +63,7 @@ def check_screensaver_secure() -> Dict[str, Any]:
                              "On" if secure else "Off (no lock on resume)")],
                 "available": True, "enabled": secure}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -79,7 +78,7 @@ def check_screensaver_active() -> Dict[str, Any]:
                 "available": True,
                 "details": [("Screen Saver", "None")], "enabled": False}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -157,7 +156,7 @@ def _event_log_size(log: str, label: str, green_at: int) -> Dict[str, Any]:
 
 
 def check_security_log_size() -> Dict[str, Any]:
-    return _event_log_size("Security", "Security Log Max Size", 128)
+    return _sr._event_log_size("Security", "Security Log Max Size", 128)
 
 def check_system_log_size() -> Dict[str, Any]:
-    return _event_log_size("System", "System Log Max Size", 64)
+    return _sr._event_log_size("System", "System Log Max Size", 64)

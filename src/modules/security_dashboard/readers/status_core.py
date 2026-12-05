@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 import json
 import logging
@@ -17,9 +17,6 @@ from ..security_reader import logger
 from ..security_reader import (  # noqa: F401
     NEEDS_ADMIN,
     RegistryReadError,
-    _registry_unavailable,
-    _wmi_failure_reason,
-    _wmi_namespace,
 )
 
 
@@ -27,7 +24,7 @@ from ..security_reader import (  # noqa: F401
 
 def check_defender() -> Dict[str, Any]:
     try:
-        c = _wmi_namespace(r"root\Microsoft\Windows\Defender")
+        c = _sr._wmi_namespace(r"root\Microsoft\Windows\Defender")
         status_obj = c.MSFT_MpComputerStatus()[0]
         av_enabled = bool(status_obj.AntivirusEnabled)
         rt_enabled = bool(status_obj.RealTimeProtectionEnabled)
@@ -73,7 +70,7 @@ def check_firewall() -> Dict[str, Any]:
 
 def check_bitlocker() -> Dict[str, Any]:
     try:
-        c = _wmi_namespace(r"root\cimv2\Security\MicrosoftVolumeEncryption")
+        c = _sr._wmi_namespace(r"root\cimv2\Security\MicrosoftVolumeEncryption")
         volumes = c.Win32_EncryptableVolume()
         details = []
         c_protected = None
@@ -94,7 +91,7 @@ def check_bitlocker() -> Dict[str, Any]:
         # read_value, whose `"Protected" in status` test answered False --
         # "your system drive is NOT encrypted" -- for a reading nobody was
         # allowed to take. It is the only control of the 149 that did this.
-        return {"status": _wmi_failure_reason(e), "color": "amber",
+        return {"status": _sr._wmi_failure_reason(e), "color": "amber",
                 "available": False, "details": []}
 
 
@@ -133,7 +130,7 @@ def check_secure_boot_tpm() -> Dict[str, Any]:
     # TPM
     tpm_ok: Optional[bool] = None
     try:
-        c = _wmi_namespace(r"root\cimv2\Security\MicrosoftTpm")
+        c = _sr._wmi_namespace(r"root\cimv2\Security\MicrosoftTpm")
         tpms = c.Win32_Tpm()
         if tpms:
             tpm = tpms[0]
@@ -151,7 +148,7 @@ def check_secure_boot_tpm() -> Dict[str, Any]:
             details.append(("TPM", "Not Found"))
             tpm_ok = False
     except Exception as e:
-        details.append(("TPM", _wmi_failure_reason(e)))
+        details.append(("TPM", _sr._wmi_failure_reason(e)))
 
     # A check that could not run is unknown, not failed. Scoring an
     # access-denied TPM query as "absent" put a red "Insecure" verdict on a
@@ -200,7 +197,7 @@ def check_uac() -> Dict[str, Any]:
             color, status = "amber", "Unknown"
         return {"status": status, "color": color, "details": details, "enabled": lua_on}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception as e:
         return {"status": f"Error: {e}", "color": "amber", "details": []}
 
@@ -220,7 +217,7 @@ def check_smartscreen() -> Dict[str, Any]:
                     "details": [("SmartScreen", val2)], "enabled": "off" not in str(val2).lower()}
         return {"status": "Not Configured", "color": "amber", "details": [("SmartScreen", "Not configured via policy")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception as e:
         return {"status": f"Error: {e}", "color": "amber", "details": []}
 
@@ -315,7 +312,7 @@ def check_credential_guard() -> Dict[str, Any]:
                     "available": True, "enabled": True,
                     "details": [("Credential Guard", "Active")]}
         elif cg_configured:
-            if not is_credential_guard_licensed():
+            if not _sr.is_credential_guard_licensed():
                 return {"status": "Configured (unlicensed)", "color": "amber",
                         "available": True, "enabled": False,
                         "details": [("Credential Guard", "Configured in policy/registry"),
@@ -352,14 +349,14 @@ def check_lsass_protection() -> Dict[str, Any]:
         return {"status": "Not Configured", "color": "amber",
                 "details": [("LSASS Protection", "Not set")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception as e:
         return {"status": f"Error: {e}", "color": "amber", "details": []}
 
 
 def check_tamper_protection() -> Dict[str, Any]:
     try:
-        c = _wmi_namespace(r"root\Microsoft\Windows\Defender")
+        c = _sr._wmi_namespace(r"root\Microsoft\Windows\Defender")
         status_obj = c.MSFT_MpComputerStatus()[0]
         try:
             tamper = bool(status_obj.IsTamperProtected)
@@ -519,7 +516,7 @@ def check_rdp() -> Dict[str, Any]:
                     "details": [("RDP", "On (allow connections)")], "enabled": True}
         return {"status": "Not Configured", "color": "amber", "details": [("RDP", "Unknown")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception as e:
         return {"status": f"Error: {e}", "color": "amber", "details": []}
 
@@ -584,8 +581,8 @@ def check_smbv1() -> Dict[str, Any]:
         # The feature list is the better answer -- it knows about the client
         # half too -- but only worth having if somebody has already paid for
         # it. Asking for it here is what BUILDS it.
-        if not _feature_list_in_hand():
-            cheap = _smbv1_from_server_config()
+        if not _sr._feature_list_in_hand():
+            cheap = _sr._smbv1_from_server_config()
             if cheap is not None:
                 return cheap
 

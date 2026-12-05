@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict, List, Optional
 
@@ -50,7 +50,7 @@ def _exclusion_items(raw) -> Optional[List[str]]:
 
 def _exclusion_count(raw) -> Optional[int]:
     """How many exclusions, or None if Defender redacted the list."""
-    items = _exclusion_items(raw)
+    items = _sr._exclusion_items(raw)
     return None if items is None else len(items)
 
 
@@ -67,7 +67,7 @@ def check_defender_exclusions() -> Dict[str, Any]:
         if reason is not None:
             return {"status": "Unknown", "color": "amber", "available": False,
                     "details": [("Exclusions", f"Could not read: {reason}")]}
-        listed = {label: _exclusion_items(prefs.get(field))
+        listed = {label: _sr._exclusion_items(prefs.get(field))
                   for label, field in _EXCLUSION_FIELDS}
         if any(items is None for items in listed.values()):
             return {"status": "Unknown", "color": "amber", "available": False,
@@ -82,7 +82,7 @@ def check_defender_exclusions() -> Dict[str, Any]:
         for label, _field in _EXCLUSION_FIELDS:
             if listed[label]:
                 details.append((f"{label} excluded",
-                                _exclusion_entries_text(listed[label])))
+                                _sr._exclusion_entries_text(listed[label])))
         return {"status": f"{total} exclusions", "color": color,
                 "available": True, "total": total, "details": details}
     except Exception:
@@ -129,7 +129,7 @@ def _threat_check(level_name: str, pref: str):
             return {"status": "Unknown", "color": "amber", "available": False,
                     "details": [(f"{level_name} Threat Action",
                                  "Defender did not return this preference")]}
-        lbl = _threat_label(v)
+        lbl = _sr._threat_label(v)
         protected = v not in _THREAT_ACTION_UNPROTECTED
         return {"status": lbl, "color": "green" if protected else "red",
                 "available": True, "value": v,
@@ -142,19 +142,19 @@ def _threat_check(level_name: str, pref: str):
 # `def`, not `check_x = lambda: ...`: a lambda's __name__ is '<lambda>', which
 # is useless in a traceback or a log line (Task 5, Ruling 18).
 def check_defender_threat_low() -> Dict[str, Any]:
-    return _threat_check("Low", "LowThreatDefaultAction")
+    return _sr._threat_check("Low", "LowThreatDefaultAction")
 
 
 def check_defender_threat_moderate() -> Dict[str, Any]:
-    return _threat_check("Moderate", "ModerateThreatDefaultAction")
+    return _sr._threat_check("Moderate", "ModerateThreatDefaultAction")
 
 
 def check_defender_threat_high() -> Dict[str, Any]:
-    return _threat_check("High", "HighThreatDefaultAction")
+    return _sr._threat_check("High", "HighThreatDefaultAction")
 
 
 def check_defender_threat_severe() -> Dict[str, Any]:
-    return _threat_check("Severe", "SevereThreatDefaultAction")
+    return _sr._threat_check("Severe", "SevereThreatDefaultAction")
 
 # Toggle: set threat actions
 def _toggle_threat(pref: str, level: int, label: str) -> Dict[str, Any]:
@@ -166,19 +166,19 @@ def _toggle_threat(pref: str, level: int, label: str) -> Dict[str, Any]:
     return result
 
 def set_defender_threat_low(level: int):
-    return _toggle_threat("LowThreatDefaultAction", level, "Low threat action")
+    return _sr._toggle_threat("LowThreatDefaultAction", level, "Low threat action")
 
 
 def set_defender_threat_moderate(level: int):
-    return _toggle_threat("ModerateThreatDefaultAction", level, "Moderate threat action")
+    return _sr._toggle_threat("ModerateThreatDefaultAction", level, "Moderate threat action")
 
 
 def set_defender_threat_high(level: int):
-    return _toggle_threat("HighThreatDefaultAction", level, "High threat action")
+    return _sr._toggle_threat("HighThreatDefaultAction", level, "High threat action")
 
 
 def set_defender_threat_severe(level: int):
-    return _toggle_threat("SevereThreatDefaultAction", level, "Severe threat action")
+    return _sr._toggle_threat("SevereThreatDefaultAction", level, "Severe threat action")
 
 # More Defender toggles
 def set_defender_scan_only_idle(enabled: bool) -> Dict[str, Any]:

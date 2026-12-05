@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict
 
@@ -45,8 +45,8 @@ def _service_start_label(raw) -> str:
 
 def _service_facts(info: Dict[str, Any]) -> Dict[str, Any]:
     """(status label, start-type label, running, disabled) for one service."""
-    status = _service_status_label(info.get("status"))
-    start = _service_start_label(info.get("start_type"))
+    status = _sr._service_status_label(info.get("status"))
+    start = _sr._service_start_label(info.get("start_type"))
     return {"status_label": status, "start_label": start,
             "running": status == "Running", "disabled": start == "Disabled"}
 
@@ -63,7 +63,7 @@ def _svc_check(name: str, label: str, running_bad: bool = True) -> Dict[str, Any
             return {"status": "Not Found", "color": "green", "available": True,
                     "details": [(label, "Not found")], "enabled": False,
                     "disabled": True}
-        facts = _service_facts(info)
+        facts = _sr._service_facts(info)
         running, auto = facts["running"], facts["start_label"] == "Automatic"
         if running_bad:
             color = "red" if running else ("amber" if auto else "green")
@@ -80,7 +80,7 @@ def _svc_check(name: str, label: str, running_bad: bool = True) -> Dict[str, Any
                 "details": [(label, "Check failed")]}
 
 def _svc_toggle(name: str, label: str, enabled: bool) -> Dict[str, Any]:
-    before = _svc_check(name, label, running_bad=True)
+    before = _sr._svc_check(name, label, running_bad=True)
     start_type = "Automatic" if enabled else "Disabled"
     try:
         rc, out, err = _sr._ps(f"Set-Service {name} -StartupType {start_type} -ErrorAction Stop 2>&1; if($?){{'SUCCESS'}}else{{$Error[0]}}", timeout=20)
@@ -92,31 +92,31 @@ def _svc_toggle(name: str, label: str, enabled: bool) -> Dict[str, Any]:
         return {"success": False, "message": str(ex), "before_value": before.get("enabled"),
                 "after_value": before.get("enabled"), "action": "enable" if enabled else "disable"}
 
-def check_service_print_spooler(): return _svc_check("Spooler", "Print Spooler", running_bad=True)
+def check_service_print_spooler(): return _sr._svc_check("Spooler", "Print Spooler", running_bad=True)
 # Dnscache (DNS Client) must be running -- stopping it breaks name resolution, so running is good.
-def check_service_dnscache(): return _svc_check("Dnscache", "DNS Client", running_bad=False)
+def check_service_dnscache(): return _sr._svc_check("Dnscache", "DNS Client", running_bad=False)
 # Dhcp (DHCP Client) must be running -- stopping it breaks IP lease renewal, so running is good.
-def check_service_dhcp(): return _svc_check("Dhcp", "DHCP Client", running_bad=False)
+def check_service_dhcp(): return _sr._svc_check("Dhcp", "DHCP Client", running_bad=False)
 # WSearch: polarity retained as-was (both original definitions agreed on running_bad=True) --
 # the security verdict is the catalog's to make, not this reader's; see task-1-report.md.
-def check_service_wsearch(): return _svc_check("WSearch", "Windows Search", running_bad=True)
+def check_service_wsearch(): return _sr._svc_check("WSearch", "Windows Search", running_bad=True)
 # SysMain: polarity retained as-was, same reasoning as WSearch above -- catalog decides desired=None.
-def check_service_sysmain(): return _svc_check("SysMain", "SysMain (Superfetch)", running_bad=True)
+def check_service_sysmain(): return _sr._svc_check("SysMain", "SysMain (Superfetch)", running_bad=True)
 # Fax should be stopped -- legacy service, unnecessary attack surface, so running is bad.
-def check_service_fax(): return _svc_check("Fax", "Fax Service", running_bad=True)
+def check_service_fax(): return _sr._svc_check("Fax", "Fax Service", running_bad=True)
 # XboxNetApiSvc should be stopped on a non-gaming/managed machine, so running is bad.
-def check_service_xbox_live(): return _svc_check("XboxNetApiSvc", "Xbox Networking", running_bad=True)
-def check_service_diagtrack(): return _svc_check("DiagTrack", "Diagnostics Tracking", running_bad=True)
+def check_service_xbox_live(): return _sr._svc_check("XboxNetApiSvc", "Xbox Networking", running_bad=True)
+def check_service_diagtrack(): return _sr._svc_check("DiagTrack", "Diagnostics Tracking", running_bad=True)
 # WpnService (push notifications) stopped is the hardened state, so running is bad.
-def check_service_wpn(): return _svc_check("WpnService", "Push Notifications", running_bad=True)
-def check_service_mapsbroker(): return _svc_check("MapsBroker", "Maps Broker", running_bad=True)
+def check_service_wpn(): return _sr._svc_check("WpnService", "Push Notifications", running_bad=True)
+def check_service_mapsbroker(): return _sr._svc_check("MapsBroker", "Maps Broker", running_bad=True)
 # fdPHost (function discovery) should be stopped on an untrusted network, so running is bad.
-def check_service_fdphost(): return _svc_check("fdPHost", "Function Discovery", running_bad=True)
+def check_service_fdphost(): return _sr._svc_check("fdPHost", "Function Discovery", running_bad=True)
 # WebClient (WebDAV) should be stopped -- a known lateral-movement path, so running is bad.
-def check_service_webclient(): return _svc_check("WebClient", "WebClient", running_bad=True)
-def check_service_bthserv(): return _svc_check("bthserv", "Bluetooth", running_bad=True)
-def check_service_snmp(): return _svc_check("SNMP", "SNMP Service", running_bad=True)
-def check_service_upnp(): return _svc_check("upnphost", "UPnP Device Host", running_bad=True)
+def check_service_webclient(): return _sr._svc_check("WebClient", "WebClient", running_bad=True)
+def check_service_bthserv(): return _sr._svc_check("bthserv", "Bluetooth", running_bad=True)
+def check_service_snmp(): return _sr._svc_check("SNMP", "SNMP Service", running_bad=True)
+def check_service_upnp(): return _sr._svc_check("upnphost", "UPnP Device Host", running_bad=True)
 
 def check_service_defender_status():
     try:

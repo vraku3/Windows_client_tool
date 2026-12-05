@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict
 
@@ -13,7 +13,6 @@ from .. import snapshots
 from ..security_reader import logger
 from ..security_reader import (  # noqa: F401
     RegistryReadError,
-    _registry_unavailable,
 )
 
 
@@ -51,37 +50,37 @@ def _check_service(service_name: str, display: str, good_running: bool = True) -
 
 
 def check_service_lanman_workstation() -> Dict[str, Any]:
-    return _check_service("LanmanWorkstation", "Lanman Workstation", good_running=True)
+    return _sr._check_service("LanmanWorkstation", "Lanman Workstation", good_running=True)
 
 def check_service_lanman_server() -> Dict[str, Any]:
-    return _check_service("LanmanServer", "Lanman Server", good_running=False)
+    return _sr._check_service("LanmanServer", "Lanman Server", good_running=False)
 
 def check_service_xbox_game_save() -> Dict[str, Any]:
-    return _check_service("XblGameSave", "Xbox Game Save", good_running=False)
+    return _sr._check_service("XblGameSave", "Xbox Game Save", good_running=False)
 
 def check_service_xbox_accessory() -> Dict[str, Any]:
-    return _check_service("XboxGipSvc", "Xbox Accessory Management", good_running=False)
+    return _sr._check_service("XboxGipSvc", "Xbox Accessory Management", good_running=False)
 
 def check_service_diag_track() -> Dict[str, Any]:
-    return _check_service("DiagTrack", "Connected User Experiences / Telemetry", good_running=False)
+    return _sr._check_service("DiagTrack", "Connected User Experiences / Telemetry", good_running=False)
 
 def check_service_maps_broker() -> Dict[str, Any]:
-    return _check_service("MapsBroker", "Maps Broker", good_running=False)
+    return _sr._check_service("MapsBroker", "Maps Broker", good_running=False)
 
 def check_service_walletsvc() -> Dict[str, Any]:
-    return _check_service("WalletService", "Wallet Service", good_running=False)
+    return _sr._check_service("WalletService", "Wallet Service", good_running=False)
 
 def check_service_fdrespub() -> Dict[str, Any]:
-    return _check_service("FDResPub", "Function Discovery Publication", good_running=False)
+    return _sr._check_service("FDResPub", "Function Discovery Publication", good_running=False)
 
 def check_service_net_tcp_port_sharing() -> Dict[str, Any]:
-    return _check_service("NetTcpPortSharing", "Net.Tcp Port Sharing", good_running=False)
+    return _sr._check_service("NetTcpPortSharing", "Net.Tcp Port Sharing", good_running=False)
 
 def check_service_remote_access_connection() -> Dict[str, Any]:
-    return _check_service("RasMan", "Remote Access Connection Manager", good_running=False)
+    return _sr._check_service("RasMan", "Remote Access Connection Manager", good_running=False)
 
 def check_service_telephony() -> Dict[str, Any]:
-    return _check_service("TapiSrv", "Telephony", good_running=False)
+    return _sr._check_service("TapiSrv", "Telephony", good_running=False)
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CATEGORY F — SERVICE TOGGLES (10)
@@ -106,31 +105,31 @@ def _set_service_startup(svc: str, label: str, enabled: bool) -> Dict[str, Any]:
 
 
 def set_service_wsearch(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("WSearch", "Windows Search", enabled)
+    return _sr._set_service_startup("WSearch", "Windows Search", enabled)
 
 def set_service_sysmain(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("SysMain", "SysMain / Superfetch", enabled)
+    return _sr._set_service_startup("SysMain", "SysMain / Superfetch", enabled)
 
 def set_service_fax(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("Fax", "Fax", enabled)
+    return _sr._set_service_startup("Fax", "Fax", enabled)
 
 def set_service_xbox_live(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("XboxNetApiSvc", "Xbox Live Networking", enabled)
+    return _sr._set_service_startup("XboxNetApiSvc", "Xbox Live Networking", enabled)
 
 def set_service_diag_track(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("DiagTrack", "Connected User Experiences", enabled)
+    return _sr._set_service_startup("DiagTrack", "Connected User Experiences", enabled)
 
 def set_service_wpn(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("WpnService", "Push Notifications", enabled)
+    return _sr._set_service_startup("WpnService", "Push Notifications", enabled)
 
 def set_service_maps_broker(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("MapsBroker", "Maps Broker", enabled)
+    return _sr._set_service_startup("MapsBroker", "Maps Broker", enabled)
 
 def set_service_fdphost(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("fdPHost", "Function Discovery Provider", enabled)
+    return _sr._set_service_startup("fdPHost", "Function Discovery Provider", enabled)
 
 def set_service_webclient(enabled: bool) -> Dict[str, Any]:
-    return _set_service_startup("WebClient", "WebClient", enabled)
+    return _sr._set_service_startup("WebClient", "WebClient", enabled)
 
 def set_service_remote_registry_disabled() -> Dict[str, Any]:
     try:
@@ -172,34 +171,34 @@ def _check_win_feature(feature: str, label: str, good_enabled: bool = True) -> D
 
 
 def check_feature_windows_media_player() -> Dict[str, Any]:
-    return _check_win_feature("MediaPlayback", "Windows Media Player", good_enabled=False)
+    return _sr._check_win_feature("MediaPlayback", "Windows Media Player", good_enabled=False)
 
 def check_feature_work_folders() -> Dict[str, Any]:
-    return _check_win_feature("WorkFolders-Client", "Work Folders Client", good_enabled=False)
+    return _sr._check_win_feature("WorkFolders-Client", "Work Folders Client", good_enabled=False)
 
 def check_feature_print_xps() -> Dict[str, Any]:
-    return _check_win_feature("Printing-XPSServices-Features", "XPS Document Services", good_enabled=False)
+    return _sr._check_win_feature("Printing-XPSServices-Features", "XPS Document Services", good_enabled=False)
 
 def check_feature_internet_explorer() -> Dict[str, Any]:
-    return _check_win_feature("Internet-Explorer-Optional-amd64", "Internet Explorer 11", good_enabled=False)
+    return _sr._check_win_feature("Internet-Explorer-Optional-amd64", "Internet Explorer 11", good_enabled=False)
 
 def check_feature_netfx3() -> Dict[str, Any]:
-    return _check_win_feature("NetFx3", ".NET Framework 3.5", good_enabled=True)
+    return _sr._check_win_feature("NetFx3", ".NET Framework 3.5", good_enabled=True)
 
 def check_feature_iis() -> Dict[str, Any]:
-    return _check_win_feature("IIS-WebServerRole", "IIS Web Server", good_enabled=False)
+    return _sr._check_win_feature("IIS-WebServerRole", "IIS Web Server", good_enabled=False)
 
 def check_feature_windows_fax_scan() -> Dict[str, Any]:
-    return _check_win_feature("Printing-Fax-Features", "Windows Fax & Scan", good_enabled=False)
+    return _sr._check_win_feature("Printing-Fax-Features", "Windows Fax & Scan", good_enabled=False)
 
 def check_feature_simple_tcpip() -> Dict[str, Any]:
-    return _check_win_feature("SimpleTCP", "Simple TCP/IP Services", good_enabled=False)
+    return _sr._check_win_feature("SimpleTCP", "Simple TCP/IP Services", good_enabled=False)
 
 def check_feature_legacy_components() -> Dict[str, Any]:
-    return _check_win_feature("LegacyComponents", "Legacy Components", good_enabled=False)
+    return _sr._check_win_feature("LegacyComponents", "Legacy Components", good_enabled=False)
 
 def check_feature_direct_play() -> Dict[str, Any]:
-    return _check_win_feature("DirectPlay", "DirectPlay", good_enabled=False)
+    return _sr._check_win_feature("DirectPlay", "DirectPlay", good_enabled=False)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -224,7 +223,7 @@ def check_disk_cleanup_state() -> Dict[str, Any]:
             return {"status": "Available", "color": "green", "details": details, "enabled": True}
         return {"status": "Limited", "color": "amber", "details": details, "enabled": False}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("Disk Cleanup", "Check failed")]}
 
@@ -285,7 +284,7 @@ def check_fast_startup() -> Dict[str, Any]:
                 "color": "green" if not enabled else "amber",
                 "details": [("Fast Startup", "On" if enabled else "Off")], "enabled": enabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("Fast Startup", "Check failed")]}
 
@@ -301,7 +300,7 @@ def check_core_isolation_summary() -> Dict[str, Any]:
                 "color": "green" if enabled else "red",
                 "details": [("Core Isolation / Memory Integrity", "On" if enabled else "Off")], "enabled": enabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("Core Isolation", "Check failed")]}
 
@@ -317,7 +316,7 @@ def check_memory_integrity_registry() -> Dict[str, Any]:
                 "color": "green" if enabled else "red",
                 "details": [("HypervisorEnforcedCodeIntegrity\\Enabled", str(val))], "enabled": enabled}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("Memory Integrity", "Check failed")]}
 
@@ -343,6 +342,6 @@ def check_vulnerable_driver_blocklist() -> Dict[str, Any]:
             "enabled": False,
         }
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": [("Vulnerable Driver Blocklist", "Check failed")]}

@@ -2,18 +2,15 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict, List
 
 from .. import security_reader as _sr
 from .. import snapshots
 from ..security_reader import logger
-from ..security_reader import (  # noqa: F401
-    _resolve_mpcmdrun,
-)
 
 
 # ── Toggle / Write Actions ─────────────────────────────────────────────────
@@ -45,9 +42,9 @@ def get_defender_realtime() -> Dict[str, Any]:
 
 def set_defender_realtime(enabled: bool) -> Dict[str, Any]:
     """Enable or disable Defender real-time protection."""
-    before = get_defender_realtime()
+    before = _sr.get_defender_realtime()
     before_val = before.get("enabled")
-    result = _set_mp_pref("DisableRealtimeMonitoring", 0 if enabled else 1,
+    result = _sr._set_mp_pref("DisableRealtimeMonitoring", 0 if enabled else 1,
                           "Real-time protection")
     result["before_value"] = before_val
     result["after_value"] = enabled
@@ -59,11 +56,11 @@ def set_defender_cloud(enabled: bool, map_level: int = 2) -> Dict[str, Any]:
     """Enable or disable cloud-delivered protection (MAPS)."""
     before = _sr.check_cloud_protection()
     before_val = before.get("maps_level")
-    result = _set_mp_pref("MAPSReporting", map_level if enabled else 0,
+    result = _sr._set_mp_pref("MAPSReporting", map_level if enabled else 0,
                           "Cloud protection")
     # Also set sample submission to auto-safe when enabling cloud
     if enabled:
-        _set_mp_pref("SubmitSamplesConsent", 1, "Auto sample submission")
+        _sr._set_mp_pref("SubmitSamplesConsent", 1, "Auto sample submission")
     result["before_value"] = before_val
     result["after_value"] = map_level if enabled else 0
     result["action"] = "enable" if enabled else "disable"
@@ -74,7 +71,7 @@ def set_defender_sample_submission(enabled: bool, level: int = 1) -> Dict[str, A
     """Enable or disable automatic sample submission."""
     before_data = _sr.check_cloud_protection()
     before_val = before_data.get("samples_level")
-    result = _set_mp_pref("SubmitSamplesConsent", level if enabled else 0,
+    result = _sr._set_mp_pref("SubmitSamplesConsent", level if enabled else 0,
                           "Sample submission")
     result["before_value"] = before_val
     result["after_value"] = level if enabled else 0
@@ -86,7 +83,7 @@ def set_pua_protection(enabled: bool, level: int = 1) -> Dict[str, Any]:
     """Enable or disable PUA protection."""
     before = _sr.check_pua_protection()
     before_val = before.get("level")
-    result = _set_mp_pref("PUAProtection", level if enabled else 0,
+    result = _sr._set_mp_pref("PUAProtection", level if enabled else 0,
                           "PUA protection")
     result["before_value"] = before_val
     result["after_value"] = level if enabled else 0
@@ -98,7 +95,7 @@ def set_controlled_folder_access(enabled: bool) -> Dict[str, Any]:
     """Enable or disable Controlled Folder Access."""
     before = _sr.check_controlled_folder_access()
     before_val = before.get("enabled")
-    result = _set_mp_pref("EnableControlledFolderAccess", 1 if enabled else 0,
+    result = _sr._set_mp_pref("EnableControlledFolderAccess", 1 if enabled else 0,
                           "Controlled Folder Access")
     result["before_value"] = before_val
     result["after_value"] = enabled
@@ -110,7 +107,7 @@ def set_network_protection_defender(enabled: bool, level: int = 1) -> Dict[str, 
     """Enable or disable network protection."""
     before = _sr.check_network_protection_defender()
     before_val = before.get("level")
-    result = _set_mp_pref("EnableNetworkProtection", level if enabled else 0,
+    result = _sr._set_mp_pref("EnableNetworkProtection", level if enabled else 0,
                           "Network protection")
     result["before_value"] = before_val
     result["after_value"] = level if enabled else 0
@@ -123,7 +120,7 @@ def set_tamper_protection(enabled: bool) -> Dict[str, Any]:
     before = _sr.check_tamper_protection()
     before_val = before.get("enabled")
     new_val = 0 if enabled else 1  # Inverted: DisableTamperProtection=0 means enabled
-    result = _set_mp_pref("DisableTamperProtection", new_val, "Tamper protection")
+    result = _sr._set_mp_pref("DisableTamperProtection", new_val, "Tamper protection")
     result["before_value"] = before_val
     result["after_value"] = enabled
     result["action"] = "enable" if enabled else "disable"
@@ -193,7 +190,7 @@ def set_uac_level(enable_lua: bool = True, consent_level: int = 2) -> Dict[str, 
 
 def run_quick_scan() -> Dict[str, Any]:
     """Run a Windows Defender quick scan."""
-    mp = _resolve_mpcmdrun()
+    mp = _sr._resolve_mpcmdrun()
     rc, out, err = _sr._cmd_run([mp, "-Scan", "-ScanType", "1"], timeout=600)
     return {
         "success": rc == 0,
@@ -205,7 +202,7 @@ def run_quick_scan() -> Dict[str, Any]:
 
 def run_update_definitions() -> Dict[str, Any]:
     """Update Windows Defender signature definitions."""
-    mp = _resolve_mpcmdrun()
+    mp = _sr._resolve_mpcmdrun()
     rc, out, err = _sr._cmd_run([mp, "-SignatureUpdate"], timeout=300)
     return {
         "success": rc == 0,

@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict
 
@@ -40,7 +40,7 @@ def _mp_pref_flag_check(field: str, label: str, invert: bool = True,
 
 
 def check_defender_behavior_monitoring() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableBehaviorMonitoring", "Behavior Monitoring")
+    return _sr._mp_pref_flag_check("DisableBehaviorMonitoring", "Behavior Monitoring")
 
 def check_defender_nis() -> Dict[str, Any]:
     try:
@@ -57,19 +57,19 @@ def check_defender_nis() -> Dict[str, Any]:
         return {"status": "Error", "color": "amber", "details": []}
 
 def check_defender_script_scanning() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableScriptScanning", "Script Scanning")
+    return _sr._mp_pref_flag_check("DisableScriptScanning", "Script Scanning")
 
 def check_defender_ioav() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableIOAVProtection", "Downloaded Files Scanning")
+    return _sr._mp_pref_flag_check("DisableIOAVProtection", "Downloaded Files Scanning")
 
 def check_defender_email_scanning() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableEmailScanning", "Email Scanning")
+    return _sr._mp_pref_flag_check("DisableEmailScanning", "Email Scanning")
 
 def check_defender_archive_scanning() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableArchiveScanning", "Archive Scanning")
+    return _sr._mp_pref_flag_check("DisableArchiveScanning", "Archive Scanning")
 
 def check_defender_removable_drive() -> Dict[str, Any]:
-    return _mp_pref_flag_check("DisableRemovableDriveScanning", "Removable Drive Scanning")
+    return _sr._mp_pref_flag_check("DisableRemovableDriveScanning", "Removable Drive Scanning")
 
 def check_defender_cloud_timeout() -> Dict[str, Any]:
     try:

@@ -2,15 +2,14 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 import json
 import os
 import winreg
 from typing import Any, Dict
-from core.admin_utils import is_admin
 
 from .. import security_reader as _sr
 from .. import snapshots
@@ -19,7 +18,6 @@ from ..security_reader import (  # noqa: F401
     NEEDS_ADMIN,
     RegistryReadError,
     _HIVES,
-    _registry_unavailable,
 )
 
 
@@ -143,7 +141,7 @@ def check_ps_script_block_logging() -> Dict[str, Any]:
         return {"status": "Disabled", "color": "red",
                 "details": [("Script Block Logging", "Off")], "enabled": False}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -156,7 +154,7 @@ def check_ps_transcription() -> Dict[str, Any]:
         return {"status": "Disabled", "color": "amber",
                 "details": [("PS Transcription", "Off (not configured)")], "enabled": False}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -178,7 +176,7 @@ def check_wdigest() -> Dict[str, Any]:
                 "available": True,
                 "details": [("WDigest Caching", "On — credentials cached")], "enabled": True}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -195,7 +193,7 @@ def check_cached_logons() -> Dict[str, Any]:
                 "available": True, "count": count,
                 "details": [("Cached Logon Count", str(count))]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -244,7 +242,7 @@ def check_pagefile_clear() -> Dict[str, Any]:
         return {"status": "Disabled", "color": "amber",
                 "details": [("Pagefile Clear", "Off — data may persist")], "enabled": False}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -263,7 +261,7 @@ def check_ctrl_alt_del() -> Dict[str, Any]:
                 "available": True, "enabled": False,
                 "details": [("Ctrl+Alt+Del", "Not configured")]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -491,7 +489,7 @@ def check_wu_auto_update() -> Dict[str, Any]:
         return {"status": label, "color": "green" if val in (3, 4) else "amber",
                 "details": [("Auto Update Policy", label)]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -505,7 +503,7 @@ def check_dump_encryption() -> Dict[str, Any]:
                 "color": "green" if val == 1 else "amber",
                 "details": [("Crash Dump Encryption", "On" if val == 1 else "Off")], "enabled": val == 1}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Error", "color": "amber", "details": []}
 
@@ -532,7 +530,7 @@ def _bitlocker_label(table: Dict[int, str], raw) -> str:
 
 
 def check_bitlocker_encryption() -> Dict[str, Any]:
-    if not is_admin():
+    if not _sr.is_admin():
         # Get-BitLockerVolume takes a measured 5.41s to refuse an ordinary
         # user — and refuses by exiting 0 with empty stdout, so the wait buys
         # nothing but the answer we already have.
@@ -553,9 +551,9 @@ def check_bitlocker_encryption() -> Dict[str, Any]:
         details, c_protected = [], False
         for vol in data:
             mp = vol.get("MountPoint", "?")
-            method = _bitlocker_label(_BITLOCKER_METHODS,
+            method = _sr._bitlocker_label(_BITLOCKER_METHODS,
                                       vol.get("EncryptionMethod"))
-            vstat = _bitlocker_label(_BITLOCKER_VOLUME_STATUS,
+            vstat = _sr._bitlocker_label(_BITLOCKER_VOLUME_STATUS,
                                      vol.get("VolumeStatus"))
             prot = vol.get("ProtectionStatus", 0)
             details.append((f"Drive {mp}", f"{vstat} ({method})"))

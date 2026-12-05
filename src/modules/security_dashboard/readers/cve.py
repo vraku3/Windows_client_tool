@@ -2,9 +2,9 @@
 
 Split out of security_reader.py (2026-12-05), which re-exports every name
 defined here, so callers and tests keep using `security_reader.<name>`.
-Helpers that tests monkeypatch on security_reader (`_ps`, `_reg_read`, ...)
-and names from sibling modules are reached through `_sr` at call time, so
-a patch on security_reader still reaches the code that moved here.
+Every function call (helpers, sibling readers, even readers in this same
+module) goes through `_sr` at call time, so a test that patches any
+function on security_reader reaches the code that moved here.
 """
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,7 +13,6 @@ from .. import snapshots
 from ..security_reader import logger
 from ..security_reader import (  # noqa: F401
     RegistryReadError,
-    _registry_unavailable,
 )
 
 
@@ -99,14 +98,14 @@ def _speculation_read(cve_label: str, required_field: str):
                        "details": [(cve_label,
                                      "SpeculationControl module not present -- "
                                      "the registry fallback cannot determine this")]
-                                  + _speculation_fallback_details(d)}
+                                  + _sr._speculation_fallback_details(d)}
     return d, None
 
 
 def check_spectre_v2() -> Dict[str, Any]:
     """Spectre v2 / BTI (CVE-2017-5715)."""
     try:
-        d, unavailable = _speculation_read("Spectre v2", "BTIHardwarePresent")
+        d, unavailable = _sr._speculation_read("Spectre v2", "BTIHardwarePresent")
         if unavailable is not None:
             return unavailable
         hw = d.get("BTIHardwarePresent", False)
@@ -125,7 +124,7 @@ def check_spectre_v2() -> Dict[str, Any]:
 def check_meltdown() -> Dict[str, Any]:
     """Meltdown (CVE-2017-5754)."""
     try:
-        d, unavailable = _speculation_read("Meltdown", "KVAShadowWindowsSupportPresent")
+        d, unavailable = _sr._speculation_read("Meltdown", "KVAShadowWindowsSupportPresent")
         if unavailable is not None:
             return unavailable
         hw_vuln = d.get("RdclHardwareProtectedReported") and not d.get("RdclHardwareProtected", True)
@@ -145,7 +144,7 @@ def check_meltdown() -> Dict[str, Any]:
 def check_l1tf() -> Dict[str, Any]:
     """L1TF/Foreshadow (CVE-2018-3615, -3620, -3646)."""
     try:
-        d, unavailable = _speculation_read("L1TF", "L1TFHardwareVulnerable")
+        d, unavailable = _sr._speculation_read("L1TF", "L1TFHardwareVulnerable")
         if unavailable is not None:
             return unavailable
         hw_vuln = d.get("L1TFHardwareVulnerable", True)
@@ -165,7 +164,7 @@ def check_l1tf() -> Dict[str, Any]:
 def check_mds() -> Dict[str, Any]:
     """MDS/Zombieload (CVE-2018-12126/127/130, CVE-2019-11091)."""
     try:
-        d, unavailable = _speculation_read("MDS", "MDSHardwareVulnerable")
+        d, unavailable = _sr._speculation_read("MDS", "MDSHardwareVulnerable")
         if unavailable is not None:
             return unavailable
         hw_vuln = d.get("MDSHardwareVulnerable", True)
@@ -182,7 +181,7 @@ def check_mds() -> Dict[str, Any]:
 def check_ssbd() -> Dict[str, Any]:
     """Spectre v4 / SSBD (CVE-2018-3639)."""
     try:
-        d, unavailable = _speculation_read("SSBD/Spectre v4", "SSBDHardwarePresent")
+        d, unavailable = _sr._speculation_read("SSBD/Spectre v4", "SSBDHardwarePresent")
         if unavailable is not None:
             return unavailable
         hw_present = d.get("SSBDHardwarePresent", False)
@@ -200,7 +199,7 @@ def check_ssbd() -> Dict[str, Any]:
 def check_swapgs() -> Dict[str, Any]:
     """SWAPGS (CVE-2019-1125)."""
     try:
-        d, unavailable = _speculation_read("SWAPGS", "BhbEnabled")
+        d, unavailable = _sr._speculation_read("SWAPGS", "BhbEnabled")
         if unavailable is not None:
             return unavailable
         # `BhbEnabled or BhbDisabledSystemPolicy is False` used to be the test,
@@ -234,7 +233,7 @@ def check_swapgs() -> Dict[str, Any]:
 def check_tsx_async_abort() -> Dict[str, Any]:
     """TSX Async Abort / TAA (CVE-2019-11135) — checked via MDS/SBDR/FBSDP."""
     try:
-        d, unavailable = _speculation_read("TAA", "SBDRSSDPHardwareVulnerable")
+        d, unavailable = _sr._speculation_read("TAA", "SBDRSSDPHardwareVulnerable")
         if unavailable is not None:
             return unavailable
         ok = not d.get("SBDRSSDPHardwareVulnerable", True) and not d.get("FBSDPHardwareVulnerable", True)
@@ -248,7 +247,7 @@ def check_tsx_async_abort() -> Dict[str, Any]:
 def check_srbds() -> Dict[str, Any]:
     """SRBDS/CrossTalk (CVE-2020-0543) — checked via SBDR."""
     try:
-        d, unavailable = _speculation_read("SRBDS", "SBDRSSDPHardwareVulnerable")
+        d, unavailable = _sr._speculation_read("SRBDS", "SBDRSSDPHardwareVulnerable")
         if unavailable is not None:
             return unavailable
         ok = not d.get("SBDRSSDPHardwareVulnerable", True)
@@ -260,7 +259,7 @@ def check_srbds() -> Dict[str, Any]:
 def check_retbleed() -> Dict[str, Any]:
     """Retbleed (CVE-2022-29900/29901)."""
     try:
-        d, unavailable = _speculation_read("Retbleed", "BranchConfusionStatus")
+        d, unavailable = _sr._speculation_read("Retbleed", "BranchConfusionStatus")
         if unavailable is not None:
             return unavailable
         branch_ok = d.get("BranchConfusionStatus", "").upper() == "SYSTEM_SPECULATION_CONTROL_BRANCH_CONFUSION_HARDWARE_IMMUNE"
@@ -276,7 +275,7 @@ def check_retbleed() -> Dict[str, Any]:
 def check_mmio_stale_data() -> Dict[str, Any]:
     """MMIO Stale Data (CVE-2022-21123/125/127/166) — checked via FBClear."""
     try:
-        d, unavailable = _speculation_read("MMIO", "FBClearWindowsSupportPresent")
+        d, unavailable = _sr._speculation_read("MMIO", "FBClearWindowsSupportPresent")
         if unavailable is not None:
             return unavailable
         # Support being PRESENT is the mitigation shipping, not the mitigation
@@ -312,7 +311,7 @@ def check_mmio_stale_data() -> Dict[str, Any]:
 def check_downfall_gds() -> Dict[str, Any]:
     """Downfall / GDS (CVE-2022-40982)."""
     try:
-        d, unavailable = _speculation_read("Downfall", "GdsStatus")
+        d, unavailable = _sr._speculation_read("Downfall", "GdsStatus")
         if unavailable is not None:
             return unavailable
         status = d.get("GdsStatus", "")
@@ -326,7 +325,7 @@ def check_downfall_gds() -> Dict[str, Any]:
 def check_zenbleed() -> Dict[str, Any]:
     """Zenbleed (CVE-2023-20593) — AMD Zen 2."""
     try:
-        d, unavailable = _speculation_read("Zenbleed", "DivideByZeroStatus")
+        d, unavailable = _sr._speculation_read("Zenbleed", "DivideByZeroStatus")
         if unavailable is not None:
             return unavailable
         div_by_zero = str(d.get("DivideByZeroStatus", "")).upper()
@@ -340,7 +339,7 @@ def check_zenbleed() -> Dict[str, Any]:
 def check_inception() -> Dict[str, Any]:
     """Inception (CVE-2023-20569) — AMD Zen 3/4, checked via SRSO."""
     try:
-        d, unavailable = _speculation_read("Inception", "SrsoStatus")
+        d, unavailable = _sr._speculation_read("Inception", "SrsoStatus")
         if unavailable is not None:
             return unavailable
         # `"MITIGATION" in srso` matched SRSO_MITIGATION_DISABLED, so a status
@@ -351,7 +350,7 @@ def check_inception() -> Dict[str, Any]:
                   "mitigated": ("Mitigated", "green", True),
                   "disabled": ("Mitigation disabled", "red", False),
                   "unknown": (f"Unknown ({raw})", "amber", False)}
-        status, color, ok = labels[_speculation_status(raw)]
+        status, color, ok = labels[_sr._speculation_status(raw)]
         return {"status": status, "color": color, "available": True,
                 "details": [("SRSO Status", str(raw or "N/A"))], "enabled": ok}
     except Exception:
@@ -361,7 +360,7 @@ def check_inception() -> Dict[str, Any]:
 def check_rfds() -> Dict[str, Any]:
     """RFDS (CVE-2023-28746) — Register File Data Sampling (Atom)."""
     try:
-        d, unavailable = _speculation_read("RFDS", "RfdsStatus")
+        d, unavailable = _sr._speculation_read("RFDS", "RfdsStatus")
         if unavailable is not None:
             return unavailable
         status = str(d.get("RfdsStatus", "")).upper()
@@ -394,7 +393,7 @@ def check_printnightmare() -> Dict[str, Any]:
                 "color": "green" if protected else "red",
                 "details": details, "enabled": protected}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_zerologon() -> Dict[str, Any]:
     """Zerologon (CVE-2020-1472) — Netlogon secure channel."""
@@ -413,7 +412,7 @@ def check_zerologon() -> Dict[str, Any]:
                 "color": "green" if protected else "red",
                 "details": details, "enabled": protected}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_petitpotam() -> Dict[str, Any]:
     """PetitPotam (CVE-2021-36942) — NTLM relay via EPA."""
@@ -431,7 +430,7 @@ def check_petitpotam() -> Dict[str, Any]:
                 "color": "green" if protected else "red",
                 "details": details, "enabled": protected}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_follina() -> Dict[str, Any]:
     """Follina (CVE-2022-30190) — MSDT URL protocol."""
@@ -444,7 +443,7 @@ def check_follina() -> Dict[str, Any]:
                 "details": [("MSDT Remote Query", "Disabled" if disabled == 1 else "Enabled" if disabled == 0 else "Not set")],
                 "enabled": protected}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_blacklotus() -> Dict[str, Any]:
     """BlackLotus (CVE-2023-24932) — Secure Boot bypass."""
@@ -459,7 +458,7 @@ def check_blacklotus() -> Dict[str, Any]:
                 "color": "green" if ok else "amber",
                 "details": details, "enabled": ok}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_kerberos_armoring() -> Dict[str, Any]:
     """Kerberos PAC armoring (CVE-2022-33679, CVE-2022-33647)."""
@@ -471,7 +470,7 @@ def check_kerberos_armoring() -> Dict[str, Any]:
                 "color": "green" if pac == 1 else "amber",
                 "details": details, "enabled": pac == 1}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 def check_credential_guard_vbs() -> Dict[str, Any]:
     """VBS-based Credential Guard (CVE-2022-22047, CVE-2021-36934)."""
@@ -485,7 +484,7 @@ def check_credential_guard_vbs() -> Dict[str, Any]:
                 "color": "green" if vbs == 1 else "red",
                 "details": details, "enabled": vbs == 1}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 #: Windows 10 1903 and 1909. No other build shipped SMBv3.1.1 compression.
 _SMBGHOST_AFFECTED_BUILDS = (18362, 18363)
@@ -515,7 +514,7 @@ def check_smb_ghost() -> Dict[str, Any]:
                              "Disabled" if mitigated else "Enabled"),
                             ("Windows build", str(build))]}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
     except Exception:
         return {"status": "Unknown", "color": "amber", "available": False,
                 "details": [("SMBGhost", "Check failed")]}
@@ -582,7 +581,7 @@ def check_ntlm_relay_protection() -> Dict[str, Any]:
                 "color": "green" if ok else "amber",
                 "details": details, "enabled": ok}
     except RegistryReadError as exc:
-        return _registry_unavailable(exc)
+        return _sr._registry_unavailable(exc)
 
 #: id (the reader's own function name) -> (display label, reader function).
 #: The id is what a caller's `readings` mapping keys on -- see

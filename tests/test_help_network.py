@@ -13,7 +13,8 @@ def test_network_group_has_no_explanation_gaps(tmp_path, monkeypatch, capture_re
     expected = {"Network Diagnostics"} | {
         "Network Diagnostics > " + name for name in (
             "Health", "Network Diagnostics", "Shared Resources", "Wi-Fi Analyzer",
-            "Remote Tools", "Network Extras", "Hosts Editor",
+            "Remote Tools", "Network Extras", "Hosts Editor", "DNS & Privacy",
+            "Gaming & Latency", "LAN Utilities", "NIC & Stack Pro", "Socket Forensics",
         )
     }
     assert {row["module"] for row in rows} == expected

@@ -49,6 +49,27 @@ PS_DEFAULT_TIMEOUT = 120.0
 TIMED_OUT = -1
 
 
+def trusted_program(program: str) -> str:
+    """A bare Windows tool name ("netsh", "ipconfig.exe") as its System32 path.
+
+    CreateProcess searches the launching program's own folder and the current
+    directory before System32. The portable exe runs elevated from a
+    user-writable folder, so a planted netsh.exe beside it would run as
+    administrator. A name with a path, or one System32 does not have, is
+    returned unchanged.
+    """
+    import os
+    if not program or os.path.basename(program) != program:
+        return program
+    name = program if os.path.splitext(program)[1] else program + ".exe"
+    try:
+        from core.system_paths import system_file
+        path = system_file(name)
+    except (OSError, AttributeError):  # AttributeError: no ctypes.windll off Windows
+        return program
+    return path if os.path.isfile(path) else program
+
+
 def run(
     argv: Sequence[str],
     *,
@@ -68,6 +89,8 @@ def run(
         raise TypeError("run() takes a list of arguments, not a command string")
 
     args = list(argv)
+    if args:
+        args[0] = trusted_program(args[0])
     logger.debug("run: %s (timeout=%ss)", subprocess.list2cmdline(args), timeout)
     proc = subprocess.Popen(
         args,

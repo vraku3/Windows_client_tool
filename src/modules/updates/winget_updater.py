@@ -72,11 +72,14 @@ def _run_winget(
                     logger.error("winget %s still running after %ss -- ending it",
                                  " ".join(args[:3]), timeout_s)
                 if is_cancelled() or timed_out:
-                    subprocess.run(
-                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                        capture_output=True, timeout=10,
-                        creationflags=subprocess.CREATE_NO_WINDOW,
-                    )
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                            capture_output=True, timeout=10,
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                        )
+                    except Exception:
+                        logger.warning("Failed to terminate winget PID %s via taskkill", proc.pid, exc_info=True)
                     return
 
         watcher = threading.Thread(target=_watch_for_cancel, daemon=True)
@@ -110,6 +113,9 @@ def _run_winget(
         return msg
 
 
+_WINGET_NO_UPDATES_CODES = {0x8A150014}
+
+
 def fetch_updates(patterns: Optional[List[str]] = None) -> List[AppUpdate]:
     """Run winget upgrade --include-unknown, parse and return list of updates.
 
@@ -119,11 +125,30 @@ def fetch_updates(patterns: Optional[List[str]] = None) -> List[AppUpdate]:
     rc: List[Optional[int]] = []
     output = _run_winget(["upgrade", "--include-unknown", "--accept-source-agreements"],
                          returncode_out=rc)
-    if not rc or rc[0] != 0:
+    code = rc[0] if rc else None
+    if code is not None and (code & 0xFFFFFFFF) in _WINGET_NO_UPDATES_CODES:
+        return []
+    if code != 0:
+        # If msstore source agreements/certs broke the combined scan, fall back to
+        # the winget community source so app updates still succeed.
+        low = (output or "").casefold()
+        if "msstore" in low or "certificate" in low or "source" in low:
+            fb_rc: List[Optional[int]] = []
+            fb_out = _run_winget(
+                ["upgrade", "--source", "winget", "--include-unknown", "--accept-source-agreements"],
+                returncode_out=fb_rc,
+            )
+            fb_code = fb_rc[0] if fb_rc else None
+            if fb_code == 0:
+                output = fb_out
+                code = 0
+            elif fb_code is not None and (fb_code & 0xFFFFFFFF) in _WINGET_NO_UPDATES_CODES:
+                return []
+    if code != 0:
         # winget missing, failed to start, or refused: a failed scan, never
         # "everything is up to date" (measured: a working listing exits 0).
         tail = " ".join(output.strip().splitlines()[-2:])[:300]
-        raise RuntimeError(f"winget could not list upgrades (exit {rc[0] if rc else 'n/a'}): {tail}")
+        raise RuntimeError(f"winget could not list upgrades (exit {code if rc else 'n/a'}): {tail}")
     updates = _parse_upgrade_output(output)
     if patterns:
         updates = [u for u in updates if not is_blocked(u.name, u.winget_id, patterns)]
@@ -481,11 +506,13 @@ def install_all_updates(
     output_cb: Callable[[str], None],
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> None:
-    """Run winget upgrade --all."""
+    """Run winget upgrade --all without mid-install taskkill."""
+    if is_cancelled():
+        return
     _run_winget(
         ["upgrade", "--all", "--silent", "--accept-source-agreements",
          "--accept-package-agreements", "--include-unknown"],
-        output_cb=output_cb, is_cancelled=is_cancelled,
+        output_cb=output_cb, is_cancelled=None,
     )
 
 

@@ -13,12 +13,14 @@ from modules.quick_fix.quick_fix_playbooks import (
 
 
 def test_playbook_catalog():
-    assert len(PLAYBOOKS) == 4
+    assert len(PLAYBOOKS) >= 6
     keys = [p.key for p in PLAYBOOKS]
     assert "network_repair" in keys
     assert "wu_reset_full" in keys
     assert "ui_cache_refresh" in keys
     assert "system_vss_refresh" in keys
+    assert "gaming_stutter_reset" in keys
+    assert "start_menu_rescue" in keys
 
     pb = get_playbook("network_repair")
     assert pb is not None
@@ -27,7 +29,9 @@ def test_playbook_catalog():
     assert len(pb.action_keys) == 5
 
 
-def test_run_playbook_success():
+def test_run_playbook_success(monkeypatch):
+    from modules.quick_fix import fix_actions
+    monkeypatch.setattr(fix_actions, "_run_cmd", lambda cmd, cb, **kw: (cb(f"mocked: {cmd}"), 0)[1])
     logs = []
     steps = []
 

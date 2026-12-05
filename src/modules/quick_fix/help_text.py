@@ -46,16 +46,17 @@ ACTIONS = {'cleanmgr': 'Open Windows Disk Cleanup for C:. Windows presents its o
  'compact_winsxs': 'Run DISM /StartComponentCleanup to remove superseded Windows component data. '
                    'This can take 10-30 minutes, requires elevation and has no app undo; it does '
                    'not run Reset Base.',
- 'wu_deep_clean': 'Run DISM /StartComponentCleanup /SuppressDefaultActions on the Windows '
-                  'component store. Superseded component data is removed with no app undo; it can '
-                  'take 10-20 minutes and does not run Reset Base.',
+ 'wu_deep_clean': 'Run DISM /StartComponentCleanup on the Windows component store. Superseded '
+                  'component data is removed with no app undo; it can take 10-20 minutes and '
+                  'does not run Reset Base.',
  'clear_clipboard': 'Replace the current Windows clipboard with empty content using clip. This '
                     'action provides no undo and does not promise to clear clipboard history or '
                     'synced copies.',
  'reset_search': 'Stop and restart the Windows Search service. Search may be briefly unavailable; '
                  'this implementation does not delete or rebuild the search database.',
- 'clear_font_cache': 'Stop and restart the FontCache service. Applications may briefly redraw '
-                     'text; this implementation does not delete font files or cache files.',
+ 'clear_font_cache': 'Stop the Windows Font Cache service, delete cached font data files in '
+                     'LocalService\\AppData\\Local\\FontCache, and restart the service. '
+                     'Windows rebuilds the font cache automatically.',
  'resize_hibernation': 'Ask powercfg to resize the hibernation file to 50% of RAM. Requires '
                        'elevation and an existing hibernation file; there is no app restore of the '
                        'previous size.',
@@ -76,7 +77,25 @@ ACTIONS = {'cleanmgr': 'Open Windows Disk Cleanup for C:. Windows presents its o
  'reset_do_branchcache': 'Stop Delivery Optimization service, clear local peer download cache files, restart service, and reset BranchCache.',
  'purge_bits_jobs': 'Cancel and purge all queued background BITS transfer jobs across all users and restart the BITS service.',
  'wsreset': 'Run wsreset.exe to clear the Windows Store cache without altering installed apps.',
- 'clear_wer_queue': 'Purge pending crash reports and minidumps from Windows Error Reporting queue folders.'}
+ 'clear_wer_queue': 'Purge pending crash reports and minidumps from Windows Error Reporting queue folders.',
+ 'purge_standby_ram': 'Ask Windows via NtSetSystemInformation to release cached standby memory pages. '
+                      'Running apps are unaffected; cached files reload from disk as needed.',
+ 'clear_dx_cache': 'Delete DirectX, NVIDIA, and AMD shader cache files under LocalAppData. Games and '
+                   'apps will recompile shaders on next launch; deleted cache files have no undo.',
+ 'ssd_trim': 'Run defrag /L on the system drive to issue SSD TRIM / retrim optimization without '
+             'performing mechanical defragmentation.',
+ 'restart_start_menu': 'Stop the Windows Start Menu experience process so Windows Shell immediately '
+                       'relaunches a fresh Start Menu.',
+ 'restart_search_ui': 'Restart SearchHost and SearchApp processes to recover a frozen or blank '
+                      'taskbar search box.',
+ 'restart_bluetooth': 'Restart the Bluetooth Support Service (bthserv) to recover stuck pairings '
+                      'or audio disconnects. Active Bluetooth links briefly drop.',
+ 'restart_gaming_services': 'Restart Xbox Live Auth Manager, Xbox Game Save, and Gaming Services '
+                            'to fix stuck Xbox/Game Pass launches.',
+ 'reset_winhttp_proxy': 'Run netsh winhttp reset proxy to clear stale WinHTTP proxy settings that '
+                        'can block Windows Update, Store, or Winget.',
+ 'winget_source_reset': 'Run winget source reset --force and winget source update to repair broken '
+                        'or corrupted Winget package sources.'}
 
 CONTROLS = {'View History': "Open this app's recorded repair outcomes without running a repair or changing "
                  'Windows settings.',

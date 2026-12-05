@@ -6,6 +6,7 @@ from PyQt6.QtCore import QThreadPool, pyqtSlot
 from PyQt6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox
 
 from core.long_op_pool import get_long_op_pool
+from core.widget_life import widget_is_valid
 from core.worker import Worker, retire
 from modules.quick_fix import browser_links as engine
 from modules.quick_fix.fix_actions import FixAction
@@ -29,6 +30,7 @@ class BrowserLinksCard(QFrame):
         self._generation = 0
         self._state = None
         self._phase = ''
+        self.setObjectName("card")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         root = QVBoxLayout(self)
         title = QLabel(self.ACTION.title)
@@ -197,6 +199,8 @@ class BrowserLinksCard(QFrame):
             self._render(state)
             self._status.setText('Settings checked.')
             if self._confirm(text):
+                if not widget_is_valid(self) or generation != self._generation:
+                    return
                 if phase == 'prepare':
                     self._apply(state, name)
                 else:

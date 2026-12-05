@@ -91,13 +91,22 @@ def _pending_restart_ids(searcher) -> set:
         state = check()
         if not state.needed:
             return set()
+        from datetime import timezone
         history = searcher.QueryHistory(0, min(100, searcher.GetTotalHistoryCount()))
         boot = boot_time()
         for i in range(history.Count):
             try:
                 entry = history.Item(i)
-                if (int(entry.Operation) == 1 and int(entry.ResultCode) == 2
-                        and entry.Date.timestamp() >= boot):
+                dt = entry.Date
+                if dt is None:
+                    continue
+                # WUA IUpdateHistoryEntry.Date is UTC; naive pywintypes.datetime.timestamp()
+                # would interpret it as local time on non-UTC machines.
+                if getattr(dt, "tzinfo", None) is None:
+                    entry_ts = dt.replace(tzinfo=timezone.utc).timestamp()
+                else:
+                    entry_ts = dt.timestamp()
+                if int(entry.Operation) == 1 and int(entry.ResultCode) == 2 and entry_ts >= boot:
                     update_id = _com_str(entry.UpdateIdentity, "UpdateID")
                     if update_id:
                         identities.add(update_id.casefold())
@@ -526,7 +535,11 @@ def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,
     False, or the uninstaller itself reports failure); nothing here retries or
     forces it. The caller is responsible for the restore point and confirmation.
     """
-    import win32com.client
+    try:
+        import win32com.client
+    except (ImportError, OSError) as e:
+        return InstallResult(kb or "", kb or "", False, None,
+                             f"Windows Update COM is unavailable (pywin32/SAC): {e}")
 
     emit = output_cb or (lambda line: None)
     cancel = is_cancelled or (lambda: False)
@@ -538,12 +551,19 @@ def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,
     session = win32com.client.Dispatch("Microsoft.Update.Session")
     searcher = session.CreateUpdateSearcher()
     try:
-        found = searcher.Search(
-            f"IsInstalled=1 AND Type='Software' AND KBArticleIDs='{number}'")
-        candidates = [found.Updates.Item(i) for i in range(found.Updates.Count)]
+        # WUA criteria grammar does not support `KBArticleIDs='...'` (throws 0x80240032);
+        # query installed software updates and filter KBArticleIDs in Python.
+        found = searcher.Search("IsInstalled=1 and Type='Software'")
+        candidates = []
+        for i in range(found.Updates.Count):
+            item = found.Updates.Item(i)
+            item_kbs = _kb_ids(item)
+            title_u = str(getattr(item, "Title", "") or "").upper()
+            if number in item_kbs or kb in title_u:
+                candidates.append(item)
     except Exception as e:
         return InstallResult(kb, kb, False, None,
-                             f"Could not list installed updates: {e}")
+                             f"Could not list installed updates: {_explain(e)}")
     if not candidates:
         return InstallResult(kb, kb, False, None,
                              "Not found among installed software updates "
@@ -568,7 +588,7 @@ def uninstall_update(kb: str, output_cb: Optional[Callable[[str], None]] = None,
         installer.Updates = collection
         outcome = installer.Uninstall()
     except Exception as e:
-        return InstallResult(kb, title, False, None, f"Uninstall failed: {e}")
+        return InstallResult(kb, title, False, None, f"Uninstall failed: {_explain(e)}")
     code = int(outcome.ResultCode)
     message = {2: "Uninstalled", 3: "Uninstalled (with warnings)",
                4: "Uninstall failed", 5: "Uninstall cancelled"}.get(code, f"Result code {code}")
@@ -625,19 +645,42 @@ def _install_single_update(u: WindowsUpdate, downloader, installer, _log: Callab
             dl_code = int(dl_result.ResultCode)
             _log(f"  download: {_RESULT_TEXT.get(dl_code, dl_code)}")
             if dl_code != 2:
-                msg = f"download {_RESULT_TEXT.get(dl_code, dl_code)} — {decode_wu_error(dl_result.HResult)}"
-                _result(InstallResult(u.kb, u.title, False, dl_result.HResult, msg))
+                dl_hr = dl_result.HResult
+                try:
+                    item_hr = int(dl_result.GetUpdateResult(0).HResult or 0)
+                    if item_hr:
+                        dl_hr = item_hr
+                except Exception:
+                    logger.debug("Per-update download HRESULT unreadable", exc_info=True)
+                msg = f"download {_RESULT_TEXT.get(dl_code, dl_code)} — {decode_wu_error(dl_hr)}"
+                _result(InstallResult(u.kb, u.title, False, dl_hr, msg))
                 return
         else:
             _log("  already downloaded")
+
+        if _com_bool(installer, "IsBusy") is True:
+            msg = "Windows Update Agent is busy with another install — try again in a moment"
+            _log(f"  install: {msg}")
+            _result(InstallResult(u.kb, u.title, False, 0x80240016, msg))
+            return
+        if _com_bool(installer, "RebootRequiredBeforeInstallation") is True:
+            msg = "a Windows restart is required before installing this update"
+            _log(f"  install: {msg}")
+            _result(InstallResult(u.kb, u.title, False, None, msg, True))
+            return
 
         installer.Updates = coll
         install_result = installer.Install()
         code = int(install_result.ResultCode)
         reboot_required = _com_bool(install_result, "RebootRequired") is True
+        eff_hr = install_result.HResult
         try:
-            reboot_required = (_com_bool(install_result.GetUpdateResult(0), "RebootRequired") is True
+            item_res = install_result.GetUpdateResult(0)
+            reboot_required = (_com_bool(item_res, "RebootRequired") is True
                                or reboot_required)
+            item_hr = int(getattr(item_res, "HResult", 0) or 0)
+            if item_hr:
+                eff_hr = item_hr
         except Exception:
             logger.debug("Per-update install result unreadable", exc_info=True)
         success = code == 2 and not reboot_required
@@ -645,11 +688,11 @@ def _install_single_update(u: WindowsUpdate, downloader, installer, _log: Callab
                3: "installed with errors" + (" -- restart to finish" if reboot_required else ""),
                4: "failed", 5: "aborted"}.get(code, _RESULT_TEXT.get(code, str(code)))
         if code != 2:
-            msg += " — " + decode_wu_error(install_result.HResult)
+            msg += " — " + decode_wu_error(eff_hr)
             if reboot_required and code != 3:
                 msg += "; a restart is also required"
         _log(f"  install: {msg}")
-        _result(InstallResult(u.kb, u.title, success, install_result.HResult, msg,
+        _result(InstallResult(u.kb, u.title, success, eff_hr, msg,
                               reboot_required, code))
     except Exception as e:
         detail = _explain(e)
@@ -730,10 +773,6 @@ def install_updates_iter(
             continue
 
         _install_single_update(u, downloader, installer, _log, _result)
-
-    if progress_cb:
-        progress_cb(total, total, "")
-    return results
 
     if progress_cb:
         progress_cb(total, total, "")

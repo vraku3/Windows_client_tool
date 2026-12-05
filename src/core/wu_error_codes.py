@@ -9,8 +9,12 @@ from typing import Optional
 
 WU_ERROR_MAP = {
     0x80240017: "the update is not applicable to this system (WU_E_NOT_APPLICABLE)",
+    0x80240016: "Windows Update Agent is busy with another install (WU_E_INSTALL_NOT_ALLOWED)",
     0x80240020: "automatic updates cannot proceed without user interaction (WU_E_NO_INTERACTIVE_USER)",
+    0x80240025: "Windows Update Agent is busy — retry after background servicing finishes (WU_E_USER_ACCESS_DISABLED / busy)",
+    0x80240032: "invalid Windows Update search criteria (WU_E_INVALID_CRITERIA)",
     0x80240037: "unsupported operation (WU_E_NOT_SUPPORTED)",
+    0x8024200B: "one or more updates failed to install in the update handler (WU_E_UH_INSTALLERFAILURE)",
     0x8024000B: "the operation was cancelled (WU_E_CALL_CANCELLED)",
     0x8024000E: "invalid XML received from server (WU_E_XML_INVALID)",
     0x80240022: "all updates failed to install (WU_E_ALL_UPDATES_FAILED)",
@@ -27,6 +31,9 @@ WU_ERROR_MAP = {
     0x80D02002: "Delivery Optimization download timed out",
     0x800F0906: "the source files could not be downloaded (CBS_E_DOWNLOAD_FAILURE)",
     0x800F0922: "installation failed in CBS — often a full System Reserved partition",
+    0x800F0923: "a driver or app on this PC is incompatible with this update (CBS_E_INSTALLERS_FAILED)",
+    0x80070422: "the Windows Update service (wuauserv) is disabled",
+    0x80070652: "another installation is already in progress (ERROR_INSTALL_ALREADY_RUNNING)",
     0x800F081F: "source files could not be found (CBS_E_SOURCE_MISSING)",
     0x800F0820: "a servicing operation is pending; restart needed (CBS_E_PENDING)",
     0x800F0988: "delta compression mismatch (PSFX_E_INVALID_DELTA_COMBINATION)",

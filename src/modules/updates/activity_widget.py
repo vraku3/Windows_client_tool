@@ -20,11 +20,13 @@ class ActivityWidget(QGroupBox):
         self._package = package
         self._package_id = None
         self._entries = []
+        self._show_all = False
         layout = QVBoxLayout(self)
         if not package:
             filters = QHBoxLayout()
             self._search = QLineEdit()
             self._search.setPlaceholderText("Search package name or ID…")
+            self._search.setClearButtonEnabled(True)
             self._outcome = QComboBox()
             self._outcome.addItems(["All outcomes", "Success", "Failure", "Needs attention"])
             refresh = QPushButton("Refresh activity")
@@ -40,6 +42,9 @@ class ActivityWidget(QGroupBox):
             headers = ["Date", "Package", "Source", "Version change", "Outcome", "Context"]
         self._table = QTableWidget(0, len(headers))
         self._table.setHorizontalHeaderLabels(headers)
+        self._table.setAlternatingRowColors(True)
+        from core.table_ui import center_header
+        center_header(self._table)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.horizontalHeader().setStretchLastSection(False)
@@ -51,12 +56,20 @@ class ActivityWidget(QGroupBox):
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
         actions = QHBoxLayout()
+        self._show_all_btn = QPushButton("Show all")
+        self._show_all_btn.setVisible(False)
+        self._show_all_btn.clicked.connect(self._toggle_show_all)
         self._export_btn = QPushButton("Export CSV")
         self._export_btn.setToolTip("Write the activity rows currently shown to a CSV file.")
+        actions.addWidget(self._show_all_btn)
         actions.addStretch()
         actions.addWidget(self._export_btn)
         layout.addLayout(actions)
         self._export_btn.clicked.connect(self._export)
+
+    def _toggle_show_all(self) -> None:
+        self._show_all = not self._show_all
+        self._render()
 
     def set_app(self, app):
         self.app = app
@@ -109,7 +122,9 @@ class ActivityWidget(QGroupBox):
             self._status.setText(f"Exported {len(entries)} activity row(s) to {path}")
 
     def _render(self, *_args):
-        entries = self._filtered_entries()[:20]
+        all_entries = self._filtered_entries()
+        total = len(all_entries)
+        entries = all_entries if self._show_all else all_entries[:20]
         self._table.setRowCount(len(entries))
         for row, entry in enumerate(entries):
             outcome = str(entry.get("outcome", ""))
@@ -125,8 +140,15 @@ class ActivityWidget(QGroupBox):
                 if column == (2 if self._package else 4):
                     item.setForeground(QColor(semantic(meaning)))
                 self._table.setItem(row, column, item)
+        if hasattr(self, "_show_all_btn"):
+            self._show_all_btn.setVisible(total > 20)
+            self._show_all_btn.setText("Show latest 20" if self._show_all else f"Show all ({total})")
         if self._package and not self._package_id:
             text = "Select a package to view activity."
+        elif not entries:
+            text = "No matching package activity recorded."
+        elif total > len(entries):
+            text = f"Showing {len(entries)} of {total} activities."
         else:
-            text = f"Latest {len(entries)} activities." if entries else "No matching package activity recorded."
+            text = f"Showing {len(entries)} activities."
         self._status.setText(text)

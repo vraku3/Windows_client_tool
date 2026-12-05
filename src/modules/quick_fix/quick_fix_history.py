@@ -8,10 +8,13 @@ one "runs things" module in this app without any history of its own.
 import json
 import logging
 import os
+import tempfile
+import threading
 from datetime import datetime, timedelta
 from typing import Dict, List
 
 logger = logging.getLogger(__name__)
+_history_lock = threading.RLock()
 
 
 def _history_path() -> str:
@@ -21,27 +24,46 @@ def _history_path() -> str:
     return os.path.join(folder, "quick_fix_history.json")
 
 
+def _load_entries(path: str) -> List[dict]:
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Could not read quick fix history from %s: %s", path, exc)
+        return []
+    if not isinstance(raw, list):
+        logger.warning("Corrupt quick fix history root type (%s) in %s; resetting", type(raw).__name__, path)
+        return []
+    return [e for e in raw if isinstance(e, dict)]
+
+
 def record(action: str, outcome: str) -> dict:
-    """Append a run and return the entry just written, so a caller that
-    already has the file open (`_FixCard._on_done`/`_on_error`/`cancel`)
-    can update its own "Last run" display without a second read of the
-    same file it just wrote."""
+    """Append a run atomically and return the entry just written."""
     path = _history_path()
-    entries = []
-    if os.path.exists(path):
-        try:
-            with open(path, encoding="utf-8") as f:
-                entries = json.load(f)
-        except (OSError, json.JSONDecodeError):
-            entries = []
     entry = {"at": datetime.now().isoformat(timespec="seconds"),
              "action": action, "outcome": outcome}
-    entries.append(entry)
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries[-200:], f, indent=2)
-    except OSError as exc:
-        logger.warning("Could not write quick fix history to %s: %s", path, exc)
+    with _history_lock:
+        entries = _load_entries(path)
+        entries.append(entry)
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".qf_hist_", suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(entries[-200:], f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+            tmp_path = None
+        except OSError as exc:
+            logger.warning("Could not write quick fix history to %s: %s", path, exc)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
     try:
         from core.timeline import record as timeline_record
         timeline_record(os.path.dirname(path), "quick_fix", "fix_run", f"{action}: {outcome}", {"outcome": outcome}, "error" if outcome == "error" else "warning" if outcome == "cancelled" else "info")
@@ -52,13 +74,8 @@ def record(action: str, outcome: str) -> dict:
 
 def recent(limit: int = 20) -> List[dict]:
     path = _history_path()
-    if not os.path.exists(path):
-        return []
-    try:
-        with open(path, encoding="utf-8") as f:
-            entries = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return []
+    with _history_lock:
+        entries = _load_entries(path)
     return list(reversed(entries))[:limit]
 
 

@@ -136,3 +136,26 @@ def test_every_file_relative_data_directory_is_shipped():
 ])
 def test_the_known_data_directories_are_all_declared(relative):
     assert _is_shipped((ROOT / relative).resolve(), _declared_data_dirs())
+
+
+def test_normalize_pywin32_binaries_moves_without_duplicating():
+    """Duplicating pywintypesXX.dll into root AND pywin32_system32 splits
+    PyWinExc_ApiError into two exception classes in frozen builds, breaking
+    `except pywintypes.error:` on win32service.OpenService (error 1060).
+    """
+    import sys
+    import types
+
+    sys.path.insert(0, str(ROOT))
+    from pyinstaller_common import normalize_pywin32_binaries
+
+    analysis = types.SimpleNamespace(
+        binaries=[
+            ("pywin32_system32\\pywintypes312.dll", "C:\\venv\\pywintypes312.dll", "BINARY"),
+            ("pywin32_system32\\pythoncom312.dll", "C:\\venv\\pythoncom312.dll", "BINARY"),
+            ("win32service.pyd", "C:\\venv\\win32service.pyd", "EXTENSION"),
+        ]
+    )
+    normalize_pywin32_binaries(analysis)
+    dests = [entry[0] for entry in analysis.binaries]
+    assert dests == ["pywintypes312.dll", "pythoncom312.dll", "win32service.pyd"]

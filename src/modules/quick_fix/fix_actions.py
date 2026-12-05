@@ -373,14 +373,15 @@ def _ensure_disk_cleanup_flags() -> None:
 
 
 def run_disk_cleanup(output_cb: Callable[[str], None]) -> None:
-    """Run cleanmgr /d C: /sagerun:1 with predefined cleanup."""
+    """Run cleanmgr /d <SystemDrive> /sagerun:1 with predefined cleanup."""
+    drive = os.environ.get("SystemDrive", "C:")
     output_cb("Configuring safe cleanup targets for cleanmgr...")
     _ensure_disk_cleanup_flags()
-    output_cb("Starting Disk Cleanup on C: ...")
+    output_cb(f"Starting Disk Cleanup on {drive} ...")
     try:
-        # Use predefined SAGERUN value to auto-select recommended cleanup
+        # /sagerun:1 and /lowdisk are mutually exclusive in cleanmgr; use /sagerun:1 only.
         rc = _run_cmd(
-            ["cleanmgr", "/d", "C:", "/sagerun:1", "/lowdisk"],
+            ["cleanmgr", "/d", drive, "/sagerun:1"],
             output_cb
         )
         if rc == 0:
@@ -494,16 +495,26 @@ def compact_winsxs(output_cb: Callable[[str], None]) -> None:
     /StartComponentCleanup only, deliberately NOT /ResetBase (that flag
     lives solely in System Health's gated Reset Base, per the Sub-project
     4 safety fix -- do not reintroduce it here)."""
-    _run_cmd(["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"], output_cb)
+    from modules.updates.wake_lock import execution_state_awake
+    with execution_state_awake():
+        rc = _run_cmd(["Dism.exe", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
+                      output_cb, tolerate_failure=True)
+        if rc == 3010:
+            output_cb("Component cleanup succeeded — restart required to finish.")
+        elif rc != 0:
+            _note_failure(f"DISM /StartComponentCleanup exited {rc}")
 
 
 def wu_deep_clean(output_cb: Callable[[str], None]) -> None:
-    """Ported from Quick Cleanup's _wu_deep_clean. Distinct from
-    System Health's plain Component Cleanup: this adds
-    /SuppressDefaultActions, and distinct from wu_reset above (that
-    clears the WU cache/services; this reclaims WinSxS space)."""
-    _run_cmd(["dism", "/Online", "/Cleanup-Image", "/StartComponentCleanup",
-              "/SuppressDefaultActions"], output_cb)
+    """Deep Windows Update component-store cleanup without invalid DISM flags."""
+    from modules.updates.wake_lock import execution_state_awake
+    with execution_state_awake():
+        rc = _run_cmd(["dism", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
+                      output_cb, tolerate_failure=True)
+        if rc == 3010:
+            output_cb("WU deep clean succeeded — restart required to finish.")
+        elif rc != 0:
+            _note_failure(f"DISM WU deep clean exited {rc}")
 
 
 def clear_clipboard(output_cb: Callable[[str], None]) -> None:
@@ -532,27 +543,34 @@ def clear_font_cache(output_cb: Callable[[str], None]) -> None:
     """Flush the Windows Font Cache service and purge cached font files."""
     output_cb("Stopping Windows Font Cache service...")
     _stop_service("FontCache", output_cb)
-    local = os.environ.get("LOCALAPPDATA", "")
-    font_cache_dir = os.path.join(local, "FontCache")
-    purged = 0
-    if os.path.isdir(font_cache_dir):
-        for f in _glob.glob(os.path.join(font_cache_dir, "*")):
-            try:
-                if os.path.isfile(f):
-                    os.remove(f)
-                    purged += 1
-            except OSError as exc:
-                logger.debug("Could not purge font cache file %s: %s", f, exc)
     windir = os.environ.get("SystemRoot", r"C:\Windows")
-    fntcache_dat = os.path.join(windir, "System32", "FNTCACHE.DAT")
-    if os.path.exists(fntcache_dat):
-        try:
-            os.remove(fntcache_dat)
-            purged += 1
-        except OSError as exc:
-            logger.debug("Could not purge %s: %s", fntcache_dat, exc)
-    output_cb("Starting Windows Font Cache service...")
-    _start_service("FontCache", output_cb)
+    local = os.environ.get("LOCALAPPDATA", "")
+    cache_dirs = [
+        os.path.join(windir, "ServiceProfiles", "LocalService", "AppData", "Local", "FontCache"),
+    ]
+    if local:
+        cache_dirs.append(os.path.join(local, "FontCache"))
+    purged = 0
+    try:
+        for font_cache_dir in cache_dirs:
+            if os.path.isdir(font_cache_dir):
+                for f in _glob.glob(os.path.join(font_cache_dir, "*")):
+                    try:
+                        if os.path.isfile(f):
+                            os.remove(f)
+                            purged += 1
+                    except OSError as exc:
+                        logger.debug("Could not purge font cache file %s: %s", f, exc)
+        fntcache_dat = os.path.join(windir, "System32", "FNTCACHE.DAT")
+        if os.path.exists(fntcache_dat):
+            try:
+                os.remove(fntcache_dat)
+                purged += 1
+            except OSError as exc:
+                logger.debug("Could not purge %s: %s", fntcache_dat, exc)
+    finally:
+        output_cb("Starting Windows Font Cache service...")
+        _start_service("FontCache", output_cb)
     output_cb(f"Font cache cleared ({purged} cache file(s) purged).")
 
 
@@ -631,15 +649,17 @@ def _hibernation_precondition() -> Optional[str]:
 
 
 def restart_audio_service(output_cb: Callable[[str], None]) -> None:
-    """Restart Windows Audio and Audio Endpoint Builder to resolve glitches and stuck sound endpoints."""
-    output_cb("Stopping Windows Audio Endpoint Builder (AudioEndpointBuilder)...")
-    _stop_service("AudioEndpointBuilder", output_cb)
-    output_cb("Stopping Windows Audio (Audiosrv)...")
-    _stop_service("Audiosrv", output_cb)
-    output_cb("Starting Windows Audio Endpoint Builder...")
-    _start_service("AudioEndpointBuilder", output_cb)
-    output_cb("Starting Windows Audio...")
-    _start_service("Audiosrv", output_cb)
+    """Restart Windows Audio and Audio Endpoint Builder in proper dependency order."""
+    try:
+        output_cb("Stopping Windows Audio (Audiosrv)...")
+        _stop_service("Audiosrv", output_cb)
+        output_cb("Stopping Windows Audio Endpoint Builder (AudioEndpointBuilder)...")
+        _stop_service("AudioEndpointBuilder", output_cb)
+    finally:
+        output_cb("Starting Windows Audio Endpoint Builder...")
+        _start_service("AudioEndpointBuilder", output_cb)
+        output_cb("Starting Windows Audio...")
+        _start_service("Audiosrv", output_cb)
     output_cb("Windows Audio engine restarted.")
 
 
@@ -692,22 +712,9 @@ def reset_vss_writers(output_cb: Callable[[str], None]) -> None:
 def enable_tcp_autotuning(output_cb: Callable[[str], None]) -> None:
     """Enable TCP Window Auto-Tuning to normal via netsh."""
     output_cb("Enabling TCP Window Auto-Tuning...")
-    cmd = ["netsh", "int", "tcp", "set", "global", "autotuninglevel=normal"]
-    try:
-        res = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if res.returncode == 0:
-            output_cb("TCP Window Auto-Tuning set to 'normal'. Full network throughput restored.")
-        else:
-            output_cb(f"netsh failed (exit {res.returncode}): {res.stderr or res.stdout}")
-    except Exception as exc:
-        logger.debug("enable_tcp_autotuning failed: %s", exc)
-        output_cb(f"Error configuring TCP Auto-Tuning: {exc}")
+    rc = _run_cmd(["netsh", "int", "tcp", "set", "global", "autotuninglevel=normal"], output_cb)
+    if rc == 0:
+        output_cb("TCP Window Auto-Tuning set to 'normal'. Full network throughput restored.")
 
 
 def fix_unquoted_service_paths(output_cb: Callable[[str], None]) -> None:
@@ -912,6 +919,104 @@ def purge_standby_ram(output_cb: Callable[[str], None]) -> None:
         _note_failure(msg)
 
 
+def restart_start_menu(output_cb: Callable[[str], None]) -> None:
+    """Restart StartMenuExperienceHost and ShellExperienceHost so frozen Start/Action Center respawns."""
+    output_cb("Restarting Start Menu & Shell Experience hosts...")
+    for exe in ("StartMenuExperienceHost.exe", "ShellExperienceHost.exe"):
+        _run_cmd(["taskkill", "/F", "/IM", exe], output_cb, tolerate_failure=True)
+    output_cb("Start Menu host restarted — Windows respawns it automatically.")
+
+
+def restart_search_ui(output_cb: Callable[[str], None]) -> None:
+    """Restart SearchHost.exe / SearchApp.exe to fix blank or unresponsive taskbar search."""
+    output_cb("Restarting Windows Search UI host...")
+    for exe in ("SearchHost.exe", "SearchApp.exe"):
+        _run_cmd(["taskkill", "/F", "/IM", exe], output_cb, tolerate_failure=True)
+    output_cb("Windows Search UI restarted.")
+
+
+def clear_directx_shader_cache(output_cb: Callable[[str], None]) -> None:
+    """Purge DirectX shader cache (%LOCALAPPDATA%\\D3DSCache) to fix post-driver game stutters."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        _note_failure("LOCALAPPDATA environment variable is empty")
+        output_cb("Error: LOCALAPPDATA is not set.")
+        return
+    target = os.path.join(local, "D3DSCache")
+    if not os.path.isdir(target):
+        output_cb("DirectX shader cache folder is already empty.")
+        return
+    removed = 0
+    for root, dirs, files in os.walk(target, topdown=False):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                os.remove(p)
+                removed += 1
+            except OSError:
+                pass
+        for dn in dirs:
+            try:
+                os.rmdir(os.path.join(root, dn))
+            except OSError:
+                pass
+    output_cb(f"DirectX shader cache cleared ({removed} file(s) removed).")
+
+
+def restart_bluetooth_stack(output_cb: Callable[[str], None]) -> None:
+    """Restart Windows Bluetooth services (BTAGService + bthserv) to recover stuck audio/controllers."""
+    try:
+        output_cb("Stopping Bluetooth Audio Gateway (BTAGService)...")
+        _stop_service("BTAGService", output_cb)
+        output_cb("Stopping Bluetooth Support Service (bthserv)...")
+        _stop_service("bthserv", output_cb)
+    finally:
+        output_cb("Starting Bluetooth Support Service...")
+        _start_service("bthserv", output_cb)
+        output_cb("Starting Bluetooth Audio Gateway...")
+        _start_service("BTAGService", output_cb)
+    output_cb("Bluetooth stack restarted.")
+
+
+def reset_winhttp_proxy(output_cb: Callable[[str], None]) -> None:
+    """Reset system WinHTTP proxy to direct access (fixes broken WU/Store/winget proxies)."""
+    output_cb("Resetting WinHTTP proxy to direct...")
+    rc = _run_cmd(["netsh", "winhttp", "reset", "proxy"], output_cb)
+    if rc == 0:
+        output_cb("WinHTTP proxy reset to direct access.")
+
+
+def restart_gaming_services(output_cb: Callable[[str], None]) -> None:
+    """Restart Xbox Gaming Services to unblock stuck Game Pass / Xbox App launches."""
+    try:
+        for svc in ("GamingServicesNet", "GamingServices"):
+            output_cb(f"Stopping {svc}...")
+            _stop_service(svc, output_cb)
+    finally:
+        for svc in ("GamingServices", "GamingServicesNet"):
+            output_cb(f"Starting {svc}...")
+            _start_service(svc, output_cb)
+    output_cb("Xbox Gaming Services restarted.")
+
+
+def run_ssd_trim(output_cb: Callable[[str], None]) -> None:
+    """Run SSD TRIM (/L retrim only — never defrags) on the system drive."""
+    drive = os.environ.get("SystemDrive", "C:")
+    output_cb(f"Running SSD TRIM (retrim) on {drive} ...")
+    rc = _run_cmd(["defrag.exe", drive, "/L"], output_cb)
+    if rc == 0:
+        output_cb(f"SSD TRIM completed on {drive}.")
+
+
+def repair_winget_sources(output_cb: Callable[[str], None]) -> None:
+    """Reset and refresh winget package sources to fix broken App Updates / Store scans."""
+    output_cb("Resetting winget sources...")
+    _run_cmd(["winget", "source", "reset", "--force"], output_cb)
+    output_cb("Updating winget sources...")
+    _run_cmd(["winget", "source", "update", "--disable-interactivity"], output_cb)
+    output_cb("Winget sources repaired.")
+
+
 ALL_ACTIONS: List[FixAction] = [
     # System Repairs
     FixAction("cleanmgr", "Disk Cleanup", "Run Windows Disk Cleanup on C: drive",
@@ -1084,4 +1189,28 @@ ALL_ACTIONS: List[FixAction] = [
     FixAction("purge_standby_ram", "Purge Standby Memory List",
               "Flush cached Standby RAM pages (useful before gaming or benchmarking)",
               "Performance", fn=purge_standby_ram),
+    FixAction("clear_dx_cache", "Clear DirectX Shader Cache",
+              "Purge DirectX shader cache (D3DSCache) to fix post-driver game stuttering",
+              "Performance", fn=clear_directx_shader_cache),
+    FixAction("ssd_trim", "Run SSD TRIM (ReTrim)",
+              "Send TRIM command to the system SSD to restore write performance",
+              "Performance", fn=run_ssd_trim),
+    FixAction("restart_start_menu", "Restart Start Menu",
+              "Restart StartMenuExperienceHost to recover a frozen Start Menu or Action Center",
+              "Cache & UI", fn=restart_start_menu),
+    FixAction("restart_search_ui", "Restart Taskbar Search UI",
+              "Restart SearchHost to fix a blank or non-typing Windows Search box",
+              "Cache & UI", fn=restart_search_ui),
+    FixAction("restart_bluetooth", "Restart Bluetooth Stack",
+              "Restart Bluetooth support & audio gateway services for stuck headsets or controllers",
+              "System Repairs", fn=restart_bluetooth_stack),
+    FixAction("restart_gaming_services", "Restart Xbox Gaming Services",
+              "Restart GamingServices to fix Xbox App / Game Pass games refusing to launch",
+              "System Repairs", fn=restart_gaming_services),
+    FixAction("reset_winhttp_proxy", "Reset WinHTTP Proxy",
+              "Clear stale WinHTTP proxy settings that block Windows Update, Store, or winget",
+              "Network", fn=reset_winhttp_proxy),
+    FixAction("winget_source_reset", "Repair Winget Sources",
+              "Reset and refresh winget package sources to fix broken app/Store update scans",
+              "Windows Update", fn=repair_winget_sources),
 ]

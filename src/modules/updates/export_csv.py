@@ -13,6 +13,12 @@ WU_HEADERS = ["KB", "Title", "Classification", "Category", "Severity", "Restart"
               "SecurityBulletins", "CveIds", "SupportURL"]
 
 
+def _safe_csv_cell(value) -> object:
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
 def app_offers_to_csv(updates: Iterable) -> str:
     """Every app offer with its installed and available version."""
     output = io.StringIO()
@@ -20,11 +26,11 @@ def app_offers_to_csv(updates: Iterable) -> str:
     writer.writerow(APP_HEADERS)
     for update in updates:
         writer.writerow([
-            getattr(update, "name", ""),
-            getattr(update, "winget_id", ""),
-            getattr(update, "installed_version", ""),
-            getattr(update, "available_version", ""),
-            getattr(update, "source", ""),
+            _safe_csv_cell(getattr(update, "name", "")),
+            _safe_csv_cell(getattr(update, "winget_id", "")),
+            _safe_csv_cell(getattr(update, "installed_version", "")),
+            _safe_csv_cell(getattr(update, "available_version", "")),
+            _safe_csv_cell(getattr(update, "source", "")),
         ])
     return output.getvalue()
 
@@ -38,20 +44,20 @@ def wu_offers_to_csv(updates: Iterable) -> str:
         driver = bool(getattr(update, "driver", False)
                       or wu_categories.category_of(update) == wu_categories.DRIVER)
         writer.writerow([
-            getattr(update, "kb", ""),
-            getattr(update, "title", ""),
-            getattr(update, "classification", ""),
-            wu_categories.category_of(update),
-            getattr(update, "severity", ""),
-            getattr(update, "reboot", ""),
-            getattr(update, "release_date", ""),
+            _safe_csv_cell(getattr(update, "kb", "")),
+            _safe_csv_cell(getattr(update, "title", "")),
+            _safe_csv_cell(getattr(update, "classification", "")),
+            _safe_csv_cell(wu_categories.category_of(update)),
+            _safe_csv_cell(getattr(update, "severity", "")),
+            _safe_csv_cell(getattr(update, "reboot", "")),
+            _safe_csv_cell(getattr(update, "release_date", "")),
             _number(getattr(update, "size_mb", 0)),
             _number(getattr(update, "min_size_mb", 0)),
             bool(getattr(update, "downloaded", False)),
             driver,
-            "; ".join(str(v) for v in (getattr(update, "security_bulletins", None) or [])),
-            "; ".join(str(v) for v in (getattr(update, "cve_ids", None) or [])),
-            getattr(update, "support_url", ""),
+            _safe_csv_cell("; ".join(str(v) for v in (getattr(update, "security_bulletins", None) or []))),
+            _safe_csv_cell("; ".join(str(v) for v in (getattr(update, "cve_ids", None) or []))),
+            _safe_csv_cell(getattr(update, "support_url", "")),
         ])
     return output.getvalue()
 

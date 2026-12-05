@@ -149,7 +149,7 @@ def test_scan_system_health_aggregate():
 
 
 def test_playbooks_catalog():
-    assert len(PLAYBOOKS) == 4
+    assert len(PLAYBOOKS) >= 6
     keys = [p.key for p in PLAYBOOKS]
     assert "network_repair" in keys
     assert "wu_reset_full" in keys

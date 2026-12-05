@@ -23,19 +23,38 @@ from core import shell_launch
 logger = logging.getLogger(__name__)
 
 
-try:
-    import win32crypt
-except ImportError as error:
-    logger.warning('Browser links: win32crypt unavailable: %s', error)
+class _UnavailableDPAPI:
+    def CryptUnprotectData(self, *args):
+        raise RuntimeError('Windows DPAPI (win32crypt) is unavailable; repair pywin32')
 
-    class _UnavailableDPAPI:
-        def CryptUnprotectData(self, *args):
-            raise RuntimeError('Windows DPAPI (win32crypt) is unavailable; repair pywin32')
+    def CryptProtectData(self, *args):
+        raise RuntimeError('Windows DPAPI (win32crypt) is unavailable; repair pywin32')
 
-        def CryptProtectData(self, *args):
-            raise RuntimeError('Windows DPAPI (win32crypt) is unavailable; repair pywin32')
 
-    win32crypt = _UnavailableDPAPI()
+class _LazyWin32Crypt:
+    """Delay-loads win32crypt so Smart App Control DLL blocks never crash import."""
+
+    def __init__(self):
+        self._mod = None
+
+    def _load(self):
+        if self._mod is None:
+            try:
+                import win32crypt as _wc
+                self._mod = _wc
+            except (ImportError, OSError) as error:
+                logger.warning('Browser links: win32crypt unavailable: %s', error)
+                self._mod = _UnavailableDPAPI()
+        return self._mod
+
+    def CryptUnprotectData(self, *args):
+        return self._load().CryptUnprotectData(*args)
+
+    def CryptProtectData(self, *args):
+        return self._load().CryptProtectData(*args)
+
+
+win32crypt = _LazyWin32Crypt()
 
 
 OFFICE = r'Software\Microsoft\Office\16.0\Common\Links'

@@ -112,8 +112,18 @@ class UpdateHistoryDialog(QDialog):
                 result_label(getattr(entry, "result_code", 0)),
                 detail_text(entry) or "—",
             ]
+            from PyQt6.QtGui import QColor
+            from core.semantic_colors import semantic
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
+                if col == 3:
+                    low = value.casefold()
+                    if "succeed" in low or low == "ok":
+                        item.setForeground(QColor(semantic("success")))
+                    elif "fail" in low or "abort" in low or "error" in low:
+                        item.setForeground(QColor(semantic("error")))
+                    elif "progress" in low or "pending" in low or "warn" in low:
+                        item.setForeground(QColor(semantic("warning")))
                 if col == 4:
                     item.setToolTip(value)
                 self._table.setItem(row, col, item)

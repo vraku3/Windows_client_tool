@@ -550,12 +550,22 @@ QLabel#moduleIntro {
    per-monitor active/inactive markers. Roles rather than inline sheets: an
    inline sheet beats this one and never changes again, so a dark-theme
    colour written into the widget survives a switch to the light theme. */
-QLabel#noticeBanner {
+QLabel#noticeBanner, QFrame#noticeBanner {
     color: #e3b341;
+    background-color: #161b22;
     border: 1px solid #4d3e22;
     border-radius: 4px;
     padding: 6px 10px;
 }
+QFrame#bgTaskBanner {
+    background-color: #161b22;
+    border-bottom: 1px solid #30363d;
+    border-left: 3px solid #2f81f7;
+    padding: 4px 10px;
+}
+QFrame#bgTaskBanner[state="warning"] { border-left-color: #e3b341; }
+QFrame#bgTaskBanner[state="success"] { border-left-color: #3fb950; }
+QFrame#bgTaskBanner[state="error"]   { border-left-color: #f85149; }
 QWidget#adminBanner {
     background-color: #805500;
     padding: 4px;

@@ -944,7 +944,7 @@ class WindowsSystem:
             if state not in (svc.SERVICE_RUNNING, svc.SERVICE_STOPPED):
                 raise OSError(f"{name} is transitioning or paused; retry when stable")
             return {"exists": True, "start_type": start, "delayed": delayed, "running": state == svc.SERVICE_RUNNING}
-        except pywintypes.error as error:
+        except (pywintypes.error, svc.error) as error:
             if error.winerror == 1060:
                 return {"exists": False}
             raise OSError(f"{name} read refused: {error}") from error
@@ -990,7 +990,7 @@ class WindowsSystem:
             if temporary != start:
                 svc.ChangeServiceConfig(handle, svc.SERVICE_NO_CHANGE, start, svc.SERVICE_NO_CHANGE,
                                         None, None, 0, None, None, None, None)
-        except pywintypes.error as error:
+        except (pywintypes.error, svc.error) as error:
             raise OSError(f"{name} change refused: {error}") from error
         finally:
             if handle is not None:

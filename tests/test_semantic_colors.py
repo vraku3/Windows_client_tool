@@ -17,11 +17,11 @@ from core.semantic_colors import (
 # App-wide restyles must not repolish windows earlier modules left (conftest).
 pytestmark = pytest.mark.usefixtures("fresh_widgets")
 
-#: dark, light, 5 curated themes, and the 4 phosphor themes.
+#: dark, light, 5 curated themes, and monochrome.
 ALL_THEMES = {
     "dark", "light",
     "nord", "dracula", "catppuccin", "tokyo_night", "solarized_light",
-    "green", "amber", "blue", "mono",
+    "mono",
 }
 
 

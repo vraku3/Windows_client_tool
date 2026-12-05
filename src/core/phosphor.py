@@ -1,13 +1,13 @@
-"""Phosphor-style themes, derived from the dark theme. No Qt.
+"""Monochrome / phosphor-style theme, derived from the dark theme. No Qt.
 
-Green, amber and blue phosphor and a plain monochrome: one hue on a near-black
-screen, like a terminal. Rather than four more 470-line stylesheets to keep in
-step with `dark.qss` forever, each theme is `dark.qss` recoloured on load: every
-colour in it is mapped onto a ramp from the theme's background to its
-foreground by brightness, so a rule added to `dark.qss` tomorrow is themed for
-free. The handful of colours that carry meaning (accent, selection, status) are
-mapped explicitly instead of by brightness, because brightness would make a
-blue accent and a dark selection nearly invisible.
+Plain high-contrast monochrome on a black screen, like a terminal. Rather than
+another 470-line stylesheet to keep in step with `dark.qss` forever, the theme
+is `dark.qss` recoloured on load: every colour in it is mapped onto a ramp from
+the theme's background to its foreground by brightness, so a rule added to
+`dark.qss` tomorrow is themed for free. The handful of colours that carry
+meaning (accent, selection, status) are mapped explicitly instead of by
+brightness, because brightness would make a blue accent and a dark selection
+nearly invisible.
 
 `palettes()` builds the matching semantic and chrome palettes for Python-drawn
 colours; `tests/test_semantic_colors.py` and `test_chrome_colors.py` hold every
@@ -16,11 +16,8 @@ one of them to the same contrast rules as dark and light.
 import re
 from typing import Dict, Tuple
 
-#: name -> (foreground, background). Foregrounds are the classic phosphor hues.
+#: name -> (foreground, background).
 PHOSPHOR_THEMES: Dict[str, Tuple[str, str]] = {
-    "green": ("#4dff88", "#031003"),
-    "amber": ("#ffb000", "#140a00"),
-    "blue": ("#5cc8ff", "#00101c"),
     "mono": ("#e6e6e6", "#000000"),
 }
 
@@ -32,9 +29,6 @@ LABELS = {
     "catppuccin": "Catppuccin Cozy Plush",
     "tokyo_night": "Tokyo Cyber Instrument",
     "solarized_light": "Warm Parchment Editorial",
-    "green": "Green phosphor",
-    "amber": "Amber phosphor",
-    "blue": "Blue phosphor",
     "mono": "Monochrome",
 }
 
@@ -200,7 +194,8 @@ QSplitter::handle:hover {{ background-color: {fg}; }}
 QFrame#card, QFrame#kpiTile, QFrame#chartCard, QFrame#glanceTile, QFrame#controlPanelCard,
 QFrame#secKpiTile, QFrame#secStatusCard, QFrame#secControlCard, QFrame#secPanelCard,
 QFrame#secFilterBar, QFrame#secCategoryBar, QFrame#secHeroHeader, QFrame#paSampleCard,
-QFrame#paFindingCard, QFrame#paSummaryBanner, QFrame#recoCard, QFrame#tweakRow {{
+QFrame#paFindingCard, QFrame#paSummaryBanner, QFrame#recoCard, QFrame#tweakRow,
+QFrame#bgTaskBanner, QFrame#noticeBanner {{
     background-color: {surface}; border: 1px solid {border}; border-radius: 2px;
 }}
 QFrame#controlPanelCard:hover, QFrame#secStatusCard:hover, QFrame#secControlCard:hover,

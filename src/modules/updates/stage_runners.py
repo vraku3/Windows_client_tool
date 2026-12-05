@@ -429,6 +429,9 @@ def run_dism_stage(app, log: LogFn, is_cancelled: CancelFn) -> dict:
         log(f"DISM: {restart_message}")
         return {"status": "SKIPPED", "reboot_required": True, "returncode": proc.returncode,
                 "output": restart_message + "\n" + output}
+    if proc.returncode == 3010:
+        log("DISM: component cleanup succeeded — restart required to finish.")
+        return {"output": output, "returncode": proc.returncode, "reboot_required": True}
     if proc.returncode != 0:
         log(f"DISM: FAILED (exit {proc.returncode}).")
     return {"output": output, "returncode": proc.returncode,

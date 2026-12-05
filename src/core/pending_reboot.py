@@ -116,15 +116,40 @@ def parse_operations(values) -> List[PendingOp]:
 def read_operations() -> Optional[List[PendingOp]]:
     """The queued boot-time file operations; [] for none, None if unreadable."""
     import winreg
+    ops: List[PendingOp] = []
+    any_key = False
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, SESSION_MANAGER) as k:
-            values, _kind = winreg.QueryValueEx(k, "PendingFileRenameOperations")
+            for val_name in ("PendingFileRenameOperations", "PendingFileRenameOperations2"):
+                try:
+                    values, _kind = winreg.QueryValueEx(k, val_name)
+                    any_key = True
+                    ops.extend(parse_operations(values))
+                except FileNotFoundError:
+                    continue
     except FileNotFoundError:
         return []
     except OSError as e:
         logger.warning("PendingFileRenameOperations unreadable: %s", e)
         return None
-    return parse_operations(values)
+    return ops if any_key else []
+
+
+def cancel_restart() -> tuple[bool, str]:
+    """Cancel a pending scheduled Windows restart via ``shutdown /a``."""
+    try:
+        proc = subprocess.run(
+            ["shutdown", "/a"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode == 0:
+            return True, "Scheduled restart cancelled."
+        detail = ((proc.stdout or "") + " " + (proc.stderr or "")).strip()
+        return False, detail or f"shutdown /a exited {proc.returncode}"
+    except Exception as exc:
+        logger.warning("Failed to cancel scheduled restart", exc_info=True)
+        return False, str(exc)
 
 
 def key_present(path: str) -> Optional[bool]:

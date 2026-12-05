@@ -75,6 +75,7 @@ class _StoreUpdatesTab(QWidget):
         toolbar = QHBoxLayout()
         self._trigger_btn = QPushButton("Verify Store Updates")
         self._update_btn = QPushButton("Update Selected")
+        self._update_btn.setObjectName("accentButton")
         self._update_btn.setEnabled(False)
         self._update_btn.setToolTip(
             "Upgrade the selected Store offers through winget by exact id. "
@@ -105,8 +106,21 @@ class _StoreUpdatesTab(QWidget):
         toolbar.addWidget(self._status_lbl)
         layout.addLayout(toolbar)
 
+        from PyQt6.QtWidgets import QLineEdit
+        filter_row = QHBoxLayout()
+        self._filter_edit = QLineEdit()
+        self._filter_edit.setPlaceholderText("Filter Store apps by name or ID…")
+        self._filter_edit.setClearButtonEnabled(True)
+        self._filter_edit.textChanged.connect(self._apply_filter)
+        self._filter_count_lbl = QLabel("")
+        filter_row.addWidget(self._filter_edit, 1)
+        filter_row.addWidget(self._filter_count_lbl)
+        layout.addLayout(filter_row)
+
         self._table = QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels(["Name", "Id", "Installed", "Available"])
+        self._table.setAlternatingRowColors(True)
+        from core.table_ui import set_role
         for c in range(4):
             self._table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         self._table.setColumnWidth(0, 260)
@@ -120,7 +134,8 @@ class _StoreUpdatesTab(QWidget):
 
         self._log = QPlainTextEdit()
         self._log.setReadOnly(True)
-        self._log.setFont(QFont("Consolas", 8))
+        self._log.setMaximumBlockCount(5000)
+        set_role(self._log, "mono")
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self._table)
@@ -151,7 +166,22 @@ class _StoreUpdatesTab(QWidget):
             f"{len(self._updates)} Store app(s) with updates."
             if self._updates else "All Store apps are up to date (scanned via winget)."
         )
+        self._apply_filter()
         self._sync_buttons()
+
+    def _apply_filter(self, *_args) -> None:
+        if not _widget_valid(self._table):
+            return
+        query = self._filter_edit.text().casefold().strip() if hasattr(self, "_filter_edit") else ""
+        shown = 0
+        total = len(self._updates)
+        for row, u in enumerate(self._updates):
+            match = not query or query in f"{u.name} {u.winget_id}".casefold()
+            self._table.setRowHidden(row, not match)
+            if match:
+                shown += 1
+        if hasattr(self, "_filter_count_lbl"):
+            self._filter_count_lbl.setText(f"Showing {shown} of {total}" if query and total else "")
 
     def _selected_updates(self) -> List[AppUpdate]:
         rows = sorted({index.row() for index in self._table.selectedIndexes()})
@@ -221,8 +251,15 @@ class _StoreUpdatesTab(QWidget):
         w.signals.result.connect(self._on_update_done)
         w.signals.cancelled.connect(self._on_cancelled)
         w.signals.error.connect(self._on_error)
+        w.signals.finished.connect(lambda _w=w: self._prune_worker(_w))
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
+
+    def _prune_worker(self, w) -> None:
+        try:
+            self._workers.remove(w)
+        except ValueError:
+            pass
 
     def _on_cancelled(self) -> None:
         self._updating = False
@@ -233,9 +270,9 @@ class _StoreUpdatesTab(QWidget):
 
     def _on_update_done(self, results) -> None:
         self._updating = False
-        self._sync_buttons()
         if not _widget_valid(self._status_lbl):
             return
+        self._sync_buttons()
         confirmed = sum(1 for _update, outcome in results if outcome)
         self._status_lbl.setText(
             f"{confirmed}/{len(results)} Store app(s) confirmed updated.")
@@ -274,6 +311,7 @@ class _StoreUpdatesTab(QWidget):
         w.signals.result.connect(self._on_trigger_done)
         w.signals.cancelled.connect(self._on_cancelled)
         w.signals.error.connect(self._on_error)
+        w.signals.finished.connect(lambda _w=w: self._prune_worker(_w))
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
 
@@ -300,6 +338,8 @@ class _StoreUpdatesTab(QWidget):
             self._error_banner.set_error(f"Could not open Microsoft Store: {e}")
 
     def _do_reset(self):
+        if self._updating:
+            return
         reply = QMessageBox.question(
             self, "Reset Store Cache",
             "This runs wsreset.exe, which clears the Microsoft Store cache and "
@@ -308,6 +348,8 @@ class _StoreUpdatesTab(QWidget):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        self._updating = True
+        self._sync_buttons()
         self._reset_btn.setEnabled(False)
         self._log.appendPlainText("Resetting Store cache (wsreset.exe)...")
 
@@ -325,12 +367,15 @@ class _StoreUpdatesTab(QWidget):
         w = Worker(_run)
         w.signals.result.connect(self._on_reset_done)
         w.signals.error.connect(self._on_error)
+        w.signals.finished.connect(lambda _w=w: self._prune_worker(_w))
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
 
     def _on_reset_done(self, _result) -> None:
+        self._updating = False
         if not _widget_valid(self._reset_btn):
             return
+        self._sync_buttons()
         self._reset_btn.setEnabled(True)
         self._log.appendPlainText("Store cache reset.")
 

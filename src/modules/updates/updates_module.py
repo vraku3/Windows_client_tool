@@ -280,6 +280,7 @@ class _AppUpdatesTab(QWidget):
         filter_row.addWidget(QLabel("Filter:"))
         self._filter_edit = QLineEdit()
         self._filter_edit.setPlaceholderText("Filter by name, id, or source…")
+        self._filter_edit.setClearButtonEnabled(True)
         filter_row.addWidget(self._filter_edit, 1)
         self._source_filter = QComboBox()
         self._source_filter.addItem("All sources", None)
@@ -315,13 +316,15 @@ class _AppUpdatesTab(QWidget):
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
+        self._table.cellDoubleClicked.connect(lambda _r, _c: self._do_details())
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._show_row_menu)
 
         # Log output
         self._log = QPlainTextEdit()
         self._log.setReadOnly(True)
-        self._log.setFont(QFont("Consolas", 8))
+        self._log.setMaximumBlockCount(5000)
+        set_role(self._log, "mono")
 
         # A drag handle between table and log, not a fixed 120px cap on the
         # log -- a user watching a long winget run had no way to see more
@@ -557,6 +560,8 @@ class _AppUpdatesTab(QWidget):
         from core.timeline import record
         record(getattr(self.app, "app_data_dir", None), "updates", "install_failed" if getattr(self, "_installing", False) else "scan_failed", "Update operation failed", {"error": err_str[:500]}, "error")
         self._installing = False
+        if not _widget_valid(self):
+            return
         self._empty_state.action_button.setEnabled(True)
         self._empty_state.title_label.setText("Could not check updates")
         self._empty_state.set_variant("error", reason=err_str)
@@ -772,7 +777,11 @@ class _AppUpdatesTab(QWidget):
 
         w = Worker(_run)
         w.signals.log_line.connect(self._log.appendPlainText)
-        w.signals.error.connect(self._on_error)
+        def _details_error(err: str):
+            if _widget_valid(self._log):
+                self._log.appendPlainText(f"Details error: {err}")
+        w.signals.error.connect(_details_error)
+        w.signals.finished.connect(lambda _w=w: self._workers.remove(_w) if _w in self._workers else None)
         self._workers.append(w)
         QThreadPool.globalInstance().start(w)
 
@@ -1104,12 +1113,14 @@ class _WinUpdatesTab(QWidget):
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
+        self._table.cellDoubleClicked.connect(lambda _r, _c: self._do_details())
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._show_row_menu)
 
         self._log = QPlainTextEdit()
         self._log.setReadOnly(True)
-        self._log.setFont(QFont("Consolas", 8))
+        self._log.setMaximumBlockCount(5000)
+        set_role(self._log, "mono")
 
         self._empty_state = EmptyState('check', "All up to date", "No offers were returned by the latest successful scan.", "Check again")
         self._empty_state.action_triggered.connect(self._do_refresh)
@@ -1259,8 +1270,11 @@ class _WinUpdatesTab(QWidget):
             key = u.kb or u.title
             result_text = (results or {}).get(key, "") or update_status_text(u)
             result_item = centered_item(result_text)
+            low_res = result_text.casefold()
             if result_text.startswith("OK"):
                 result_item.setForeground(QColor(semantic("success")))
+            elif any(tok in low_res for tok in ("restart", "unchanged", "skipped", "pending")):
+                result_item.setForeground(QColor(semantic("warning")))
             elif result_text:
                 result_item.setForeground(QColor(semantic("error")))
             self._table.setItem(row, 7, result_item)
@@ -2327,17 +2341,18 @@ class _UpdateSettingsTab(QWidget):
         self._stale_hours.blockSignals(True)
         self._stale_hours.setValue(self.app.config.get("updates.stale_hours", 4))
         self._stale_hours.blockSignals(False)
-        self._chk_verify.setChecked(self.app.config.get("updates.verify_after_update", True))
-        self._chk_restore.setChecked(self.app.config.get("updates.restore_point_before_install", True))
-        self._chk_restore_apps.setChecked(
-            self.app.config.get("updates.restore_point_before_app_updates", False))
-        self._chk_drivers.setChecked(self.app.config.get("updates.wu_include_drivers", False))
-        self._chk_allow_feature.setChecked(
-            self.app.config.get("updates.allow_feature_updates", False))
-        self._chk_allow_optional.setChecked(
-            self.app.config.get("updates.allow_optional_updates", False))
-        self._chk_allow_drivers.setChecked(
-            self.app.config.get("updates.allow_auto_drivers", False))
+        for chk, key, default in (
+            (self._chk_verify, "updates.verify_after_update", True),
+            (self._chk_restore, "updates.restore_point_before_install", True),
+            (self._chk_restore_apps, "updates.restore_point_before_app_updates", False),
+            (self._chk_drivers, "updates.wu_include_drivers", False),
+            (self._chk_allow_feature, "updates.allow_feature_updates", False),
+            (self._chk_allow_optional, "updates.allow_optional_updates", False),
+            (self._chk_allow_drivers, "updates.allow_auto_drivers", False),
+        ):
+            chk.blockSignals(True)
+            chk.setChecked(self.app.config.get(key, default))
+            chk.blockSignals(False)
 
         self._exclusions_editor.load(self.app)
 
@@ -2478,8 +2493,26 @@ class _UpdateSettingsTab(QWidget):
         w = Worker(_run)
         w.signals.result.connect(_done)
         w.signals.error.connect(_err)
+        def _cleanup(_w=w):
+            if getattr(self, "_repair_worker", None) is _w:
+                self._repair_worker = None
+            if hasattr(self, "_workers") and _w in self._workers:
+                self._workers.remove(_w)
+        w.signals.finished.connect(_cleanup)
+        if not hasattr(self, "_workers"):
+            self._workers = []
+        self._workers.append(w)
         self._repair_worker = w
         QThreadPool.globalInstance().start(w)
+
+    def _cancel_all(self) -> None:
+        from core.worker import retire
+        workers = getattr(self, "_workers", None)
+        if workers is not None:
+            retire(workers)
+        if getattr(self, "_repair_worker", None) is not None:
+            self._repair_worker.cancel()
+            self._repair_worker = None
 
     def _do_pause(self) -> None:
         if not is_admin():
@@ -2801,6 +2834,20 @@ class UpdatesModule(BaseModule):
         self._runall_tab: Optional[_RunAllTab] = None
         self._settings_tab: Optional[_UpdateSettingsTab] = None
         self._tabs: Optional[QTabWidget] = None
+        self._runall_controller = None
+
+    def _ensure_runall_controller(self):
+        if self._runall_controller is None:
+            from modules.updates.run_all_controller import RunAllController
+            self._runall_controller = RunAllController(self.app)
+            self._runall_controller.snapshot_changed.connect(self._on_runall_snapshot)
+        elif self.app is not None:
+            self._runall_controller.set_app(self.app)
+        return self._runall_controller
+
+    def _on_runall_snapshot(self, snap) -> None:
+        if _widget_valid(self._tabs):
+            self._tabs.setTabText(3, "Run All ●" if snap.is_active else "Run All")
 
     def create_widget(self) -> QWidget:
         root = QWidget()
@@ -2834,7 +2881,8 @@ class UpdatesModule(BaseModule):
         self._store_scan_status.set_app(self.app)
         self._store_tab.layout().addWidget(self._store_scan_status)
 
-        self._runall_tab = _RunAllTab()
+        controller = self._ensure_runall_controller()
+        self._runall_tab = _RunAllTab(controller=controller)
         self._runall_tab.set_app(self.app)
 
         self._settings_tab = _UpdateSettingsTab()
@@ -2849,7 +2897,7 @@ class UpdatesModule(BaseModule):
         self._tabs.addTab(self._runall_tab, "Run All")
         self._tabs.addTab(self._settings_tab, "Settings")
         self._tabs.currentChanged.connect(self._on_tab_changed)
-        for key, index in (("apps", 0), ("windows", 1), ("held", 1), ("restart", 1), ("last", 4), ("task", 4)):
+        for key, index in (("apps", 0), ("windows", 1), ("held", 1), ("restart", 1), ("patch", 1), ("last", 4), ("task", 4)):
             self._overview.tiles_by_key[key].clicked.connect(lambda i=index: self._tabs.setCurrentIndex(i))
         from modules.cleanup.help_ui import explain_panes
         from .help_text import CONTROLS, HEADERS, FIELDS, PANES
@@ -2909,9 +2957,15 @@ class UpdatesModule(BaseModule):
         self._app_tab._do_refresh()
 
     def _on_app_updates(self, updates: List[AppUpdate]) -> None:
+        if _widget_valid(self._tabs):
+            n_apps = len(getattr(self._app_tab, "_updates", None) or [])
+            self._tabs.setTabText(0, f"App Updates ({n_apps})" if n_apps else "App Updates")
         if widget_is_valid(self._store_tab):
             self._store_tab.set_updates(updates)
-            self._store_scan_status.record(len(self._store_tab._updates))
+            n_store = len(self._store_tab._updates)
+            self._store_scan_status.record(n_store)
+            if _widget_valid(self._tabs):
+                self._tabs.setTabText(2, f"Microsoft Store ({n_store})" if n_store else "Microsoft Store")
 
     def _refresh_scan_status(self):
         for tab in (self._app_tab, self._win_tab):
@@ -2922,10 +2976,45 @@ class UpdatesModule(BaseModule):
             label.refresh()
 
     def on_activate(self) -> None:
+        if _widget_valid(self._runall_tab):
+            self._runall_tab.set_module_active(True)
+            self._runall_tab.sync_from_controller()
         self._refresh_overview_health()
         self._reconcile_after_restart()
         self._start_busy_poll()
         self._on_tab_changed(self._tabs.currentIndex() if self._tabs else 0)
+
+    def receive_navigation(self, payload: Optional[dict]) -> None:
+        if not payload or not _widget_valid(self._tabs):
+            return
+        tab_key = str(payload.get("tab") or "").strip().casefold()
+        tab_map = {"apps": 0, "wu": 1, "windows": 1, "store": 2, "run_all": 3, "runall": 3, "settings": 4}
+        if tab_key in tab_map:
+            self._tabs.setCurrentIndex(tab_map[tab_key])
+            if tab_key in ("run_all", "runall") and _widget_valid(self._runall_tab):
+                self._runall_tab.sync_from_controller()
+
+    def has_active_operation(self) -> Optional[str]:
+        ctrl = self._runall_controller
+        if ctrl is not None and ctrl.is_active:
+            snap = ctrl.snapshot
+            stage = snap.current_stage_label or snap.current_stage or "maintenance"
+            return f"Updates Run All ({stage})"
+        if getattr(self._app_tab, "_installing", False):
+            return "App Updates install"
+        if getattr(self._win_tab, "_installing", False):
+            return "Windows Update install"
+        if getattr(self._store_tab, "_updating", False):
+            return "Microsoft Store update"
+        return None
+
+    def get_status_info(self) -> str:
+        ctrl = self._runall_controller
+        if ctrl is not None and ctrl.is_active:
+            snap = ctrl.snapshot
+            mins, secs = divmod(int(snap.elapsed_s), 60)
+            return f"Run All ({snap.stage_index}/{snap.total_stages}): {snap.current_stage_label or snap.phase} · {mins}m {secs:02d}s"
+        return ""
 
     def _start_busy_poll(self) -> None:
         if getattr(self, "_busy_timer", None) is None:
@@ -2937,6 +3026,8 @@ class UpdatesModule(BaseModule):
 
     def _refresh_busy(self) -> None:
         """Show and gate on the machine-wide operation owner (#17)."""
+        if not _widget_valid(self._busy_lbl):
+            return
         try:
             from core.operation_lock import active_owner
             owner = active_owner()
@@ -2997,7 +3088,7 @@ class UpdatesModule(BaseModule):
 
         def _received(res_tuple):
             results, reconciled_run = res_tuple
-            if hasattr(self, "_runall_tab"):
+            if _widget_valid(self._runall_tab):
                 try:
                     self._runall_tab.refresh_checkpoint_note()
                 except Exception as exc:
@@ -3059,14 +3150,21 @@ class UpdatesModule(BaseModule):
 
     def _on_tab_changed(self, index: int) -> None:
         self._refresh_scan_status()
+        if self._runall_controller is not None and self._runall_controller.snapshot.state != "idle":
+            self._runall_controller._publish_state(self._runall_controller.snapshot)
+        runall_active = bool(self._runall_controller and self._runall_controller.is_active)
         if index == 0:
-            self._app_tab.auto_scan()
+            if not runall_active:
+                self._app_tab.auto_scan()
         elif index == 1:
-            self._win_tab.auto_scan()
+            if not runall_active:
+                self._win_tab.auto_scan()
         elif index == 2:
             # Store tab piggybacks on the shared winget scan — no separate call.
-            self._app_tab.auto_scan()
+            if not runall_active:
+                self._app_tab.auto_scan()
         elif index == 3:
+            self._runall_tab.sync_from_controller()
             self._runall_tab._activity.refresh()
             self._runall_tab.refresh_checkpoint_note()
         elif index == 4:
@@ -3090,16 +3188,22 @@ class UpdatesModule(BaseModule):
         # `taskkill /T /F` in the middle of an install. Scans and installs run
         # on until they finish; Run All has Stop (before the next package), and
         # app exit (on_stop) stops the rest between packages.
+        if _widget_valid(self._runall_tab):
+            self._runall_tab.set_module_active(False)
         if getattr(self, "_busy_timer", None) is not None:
             self._busy_timer.stop()
 
     def on_start(self, app) -> None:
         self.app = app
+        if self._runall_controller is not None:
+            self._runall_controller.set_app(app)
 
     def on_stop(self) -> None:
         if getattr(self, "_busy_timer", None) is not None:
             self._busy_timer.stop()
         self.cancel_all_workers()
-        for tab in (self._app_tab, self._win_tab, self._store_tab, self._runall_tab):
-            if tab is not None:
+        if self._runall_controller is not None:
+            self._runall_controller.shutdown()
+        for tab in (self._app_tab, self._win_tab, self._store_tab, self._runall_tab, self._settings_tab):
+            if tab is not None and hasattr(tab, "_cancel_all"):
                 tab._cancel_all()

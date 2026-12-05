@@ -478,7 +478,15 @@ class OptimiseTab(QWidget):
                     self._start(*action)
         elif kind == "space":
             from core.timeline import record
-            record(self._engine.path.parent.parent, "optimise", "space_freed", f"Optimise OS freed {format_size(payload.freed)}", {"freed_bytes": payload.freed, "failed": bool(payload.failed)}, "warning" if payload.failed else "info")
+            try:
+                record(self._engine.path.parent.parent, "optimise", "space_freed",
+                       f"Optimise OS freed {format_size(payload.freed)}",
+                       {"freed_bytes": payload.freed, "failed": bool(payload.failed)},
+                       "warning" if payload.failed else "info")
+            except Exception:
+                # The timeline is a record; failing to write it must not hide
+                # the result the person is waiting for.
+                logger.warning("Optimise OS: timeline entry not written", exc_info=True)
             text = payload.text()
             self._space_failed = payload.failed
             self._space_result.setPlainText(text)

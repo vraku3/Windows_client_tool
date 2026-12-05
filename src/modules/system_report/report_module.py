@@ -104,6 +104,7 @@ def _collect_report_data(_worker) -> dict:
         data["antivirus"] = ", ".join(av_list) if av_list else "None detected"
         data["firewall"] = ", ".join(fw_list) if fw_list else "None detected"
     except Exception:
+        logger.warning("_collect_report_data: falling back after an error", exc_info=True)
         data["antivirus"] = "N/A"
         data["firewall"] = "N/A"
 

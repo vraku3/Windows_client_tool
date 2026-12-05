@@ -314,8 +314,20 @@ class KpiStrip(QWidget):
         self._available_width = width
         self._reflow(width)
 
+    def _tile_width(self) -> int:
+        """The narrowest a tile can be HERE: fonts differ by machine, and a
+        Segoe UI tile needs more than the 190px tuned elsewhere."""
+        widest = max((max(t.minimumSizeHint().width(), t.minimumWidth()) for t in self.tiles), default=0)
+        return max(self.MIN_TILE_WIDTH, widest)
+
+    def minimumSizeHint(self) -> QSize:
+        # The strip reflows to fewer columns, so its minimum is ONE column.
+        # Reporting the current grid's minimum pinned the page at five tiles
+        # wide (1137px in a 900px pane on Windows) and the reflow never ran.
+        return QSize(self._tile_width(), super().minimumSizeHint().height())
+
     def _reflow(self, width: int) -> None:
-        fit = max(1, (width + 10) // (self.MIN_TILE_WIDTH + 10))
+        fit = max(1, (width + 10) // (self._tile_width() + 10))
         n = len(self.tiles)
         # Prefer balanced rows (5 -> 3+2, never 4+1).
         if fit < n:

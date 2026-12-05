@@ -10,6 +10,9 @@ from typing import Optional
 import psutil
 
 from modules.packet_analyzer.capture.base import CaptureInterface
+import logging
+
+logger = logging.getLogger(__name__)
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -62,7 +65,7 @@ def _probe_pktmon_components() -> dict[str, str]:
                 if mmac:
                     mac_to_id[mmac.group(1).replace("-", ":").lower()] = cur_id
     except Exception:
-        pass
+        logger.warning("_probe_pktmon_components: run() failed", exc_info=True)
     return mac_to_id
 
 
@@ -94,7 +97,7 @@ def _probe_tshark_interfaces(tshark_path: Optional[str]) -> dict[str, str]:
                 if "npf_loopback" in dev.lower() or "loopback" in friendly.lower():
                     name_to_id["__loopback__"] = idx
     except Exception:
-        pass
+        logger.warning("_probe_tshark_interfaces: run() failed", exc_info=True)
     return name_to_id
 
 

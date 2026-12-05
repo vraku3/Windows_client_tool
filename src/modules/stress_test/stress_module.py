@@ -35,6 +35,36 @@ class StressModule(BaseModule):
 
     def create_widget(self):
         self._widget = StressTab(self)
+        from ui.module_intro import add_module_intro
+        add_module_intro(self._widget, "Loads the CPU and memory to check stability, with live "
+                         "temperatures. A test stops by itself when a safety limit is reached; "
+                         "save your work before starting one.")
+        w = self._widget
+        tips = (
+            (w.cpu_mode, "Load every chosen CPU thread to 100%."),
+            (w.ram_mode, "Fill and verify the chosen amount of memory, to find unstable RAM."),
+            (w.threads, "How many CPU threads to load."),
+            (w.ram_size, "How much memory the RAM test fills and checks."),
+            (w.duration, "How long the test runs before it stops by itself."),
+            (w.cpu_limit, "Stop the test at once if the CPU reaches this temperature."),
+            (w.gpu_limit, "Stop the test at once if the GPU edge reaches this temperature."),
+            (w.hotspot_limit, "Stop the test at once if the GPU hotspot reaches this temperature."),
+            (w.ack, "Needed only when no CPU temperature can be read: the test then has no "
+                    "temperature cut-off and is limited to 10 minutes."),
+            (w.start_button, "Start the stress test with the settings above."),
+            (w.stop_button, "Stop the test now."),
+            (w.sensor_button, "Read the temperature and power sensors again."),
+        )
+        for widget, tip in tips:
+            widget.setToolTip(tip)
+        from ui.help import pane_help
+        pane_help.apply(w, headers={
+            "Sensor": "Temperature or power reading.",
+            "Value / availability": "Current reading, or why it cannot be read.",
+            "Min": "Lowest reading during this test.",
+            "Max": "Highest reading during this test.",
+            "Cut-off": "Reading at which the test stops by itself.",
+        })
         return self._widget
 
     def make_sensors(self):

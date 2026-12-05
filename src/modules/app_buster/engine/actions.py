@@ -166,6 +166,7 @@ def _alive(proc) -> bool:
     try:
         return proc.is_running() and proc.status() != "zombie"
     except Exception:              # psutil.NoSuchProcess / AccessDenied: gone or not ours to watch
+        logger.debug("_alive: falling back after an error", exc_info=True)
         return False
 
 

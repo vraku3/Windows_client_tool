@@ -1,4 +1,4 @@
-"""Interactive Theme Studio Dialog — live preview for all 11 themes + Designer Customizer.
+"""Interactive Theme Studio Dialog — live preview for all themes + Designer Customizer.
 
 Supports: Accent Override, Font Family, Font Scale, Corner Radius, UI Density,
 Crisp High-Contrast Borders, and Export / Import Theme Preset (.json).
@@ -68,7 +68,7 @@ class _ThemeSwatchStrip(QWidget):
 
 
 class ThemeStudioDialog(QDialog):
-    """Visual Theme Picker & Live Designer Customizer for all 11 WinClientTool themes."""
+    """Visual Theme Picker & Live Designer Customizer for all WinClientTool themes."""
 
     def __init__(self, app_instance, parent=None) -> None:
         super().__init__(parent)
@@ -83,14 +83,15 @@ class ThemeStudioDialog(QDialog):
         self._selected_theme = self._orig_theme
         self._card_buttons: dict[str, QPushButton] = {}
 
-        self.setWindowTitle("Theme Studio — 11 Themes & Designer Customizer")
+        n_themes = len(self._app.theme.THEMES)
+        self.setWindowTitle(f"Theme Studio — {n_themes} Themes & Designer Customizer")
         self.resize(820, 620)
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
 
         intro = QLabel(
-            "Pick any of the 11 WCAG-verified themes below for an instant live preview, "
+            f"Pick any of the {n_themes} WCAG-verified themes below for an instant live preview, "
             "or fine-tune Accent Color, Typography, Density, Corner Style, and Border Contrast."
         )
         intro.setObjectName("controlDescription")
@@ -199,9 +200,6 @@ class ThemeStudioDialog(QDialog):
         taglines = {
             "dark": "Classic GitHub-inspired slate dark",
             "light": "Clean Windows 11 Fluent Slate light",
-            "green": "Retro green CRT terminal phosphor",
-            "amber": "Warm amber CRT terminal phosphor",
-            "blue": "Ice-blue CRT terminal phosphor",
             "mono": "High-contrast monochrome terminal",
         }
 

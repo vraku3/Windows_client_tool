@@ -23,3 +23,6 @@ class SecurityHubModule(CompositeModule):
             GPResultModule(),
             LocalUsersModule(),
         ]
+
+    def wrap(self, tabs):
+        return self.described_wrap(tabs)

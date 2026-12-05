@@ -329,6 +329,7 @@ def test_the_tab_offers_a_gpu_panel(tab):
     assert "GPU" in labels
 
 
+@pytest.mark.real_machine
 def test_a_graph_appears_for_every_hardware_adapter(tab):
     assert tab._gpu_rows, "no GPU graph was built"
 

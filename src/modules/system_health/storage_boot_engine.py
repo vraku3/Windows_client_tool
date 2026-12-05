@@ -102,6 +102,7 @@ def get_fast_startup_info() -> Dict[str, Any]:
                     hibernate_enabled = bool(val)
                     break
                 except OSError:
+                    logger.debug("get_fast_startup_info: OSError ignored", exc_info=True)
                     continue
     except Exception as e:
         logger.debug("Could not read HibernateEnabled: %s", e)
@@ -286,6 +287,7 @@ def query_volumes_integrity() -> List[VolumeIntegrity]:
     try:
         partitions = psutil.disk_partitions(all=False)
     except Exception:
+        logger.warning("query_volumes_integrity: falling back after an error", exc_info=True)
         partitions = []
 
     for part in partitions:
@@ -368,7 +370,7 @@ def query_system_partitions() -> List[SystemPartitionInfo]:
     )
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            [powershell_exe(), "-NoProfile", "-NonInteractive", "-Command", ps_script],
             capture_output=True,
             text=True,
             errors="replace",

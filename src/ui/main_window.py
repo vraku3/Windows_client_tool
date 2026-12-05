@@ -9,12 +9,21 @@ from PyQt6.QtCore import QAbstractNativeEventFilter, QByteArray, Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from core.admin_utils import is_admin, restart_as_admin
 from core.base_module import BaseModule
-from core.events import CONFIG_SAVE_FAILED, NOTIFY_BALLOON, NAV_REQUEST_MODULE
+from core.events import (
+    CONFIG_SAVE_FAILED,
+    NAV_REQUEST_MODULE,
+    NOTIFY_BALLOON,
+    RUN_ALL_DISMISSED,
+    RUN_ALL_STATE_CHANGED,
+    RUN_ALL_STOP_REQUESTED,
+    NavRequestData,
+)
 from ui.sidebar_nav import SidebarNav
 from ui.status_bar import AppStatusBar
 from ui.toolbar import DynamicToolbar
@@ -157,7 +166,8 @@ class MainWindow(QMainWindow):
         self._themes_btn = QToolButton(self)
         self._themes_btn.setText("🎨 Themes ▾")
         self._themes_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._themes_btn.setToolTip("Switch between all 11 built-in themes or open Theme Studio (Ctrl+Shift+T)")
+        n_themes = len(theme_mgr.THEMES) if theme_mgr is not None else 8
+        self._themes_btn.setToolTip(f"Switch between all {n_themes} built-in themes or open Theme Studio (Ctrl+Shift+T)")
         t_menu = QMenu(self._themes_btn)
         from core.phosphor import LABELS as _THEME_LABELS
         if theme_mgr is not None:
@@ -167,7 +177,7 @@ class MainWindow(QMainWindow):
                 act.triggered.connect(lambda _c=False, t=tid: self._apply_named_theme(t))
         t_menu.addSeparator()
         studio_act = t_menu.addAction("🎨 Theme Studio... (Ctrl+Shift+T)")
-        studio_act.setToolTip("Open Theme Studio to preview all 11 themes and customize Accent, Font Scale, and Corners")
+        studio_act.setToolTip(f"Open Theme Studio to preview all {n_themes} themes and customize Accent, Font Scale, and Corners")
         studio_act.triggered.connect(self._open_theme_studio)
         self._themes_btn.setMenu(t_menu)
         self._toolbar.addWidget(self._themes_btn)
@@ -178,6 +188,11 @@ class MainWindow(QMainWindow):
         self._setup_filter_search_debounce()
         self._setup_status_info_refresh()
         root_layout.insertWidget(root_layout.indexOf(splitter), self._filter_panel)
+
+        self._run_all_snapshot = None
+        self._restart_scheduled = False
+        self._bg_task_banner = self._build_bg_task_banner()
+        root_layout.insertWidget(root_layout.indexOf(splitter), self._bg_task_banner, 0)
 
         self._status_bar = AppStatusBar(self)
         self.setStatusBar(self._status_bar)
@@ -194,6 +209,7 @@ class MainWindow(QMainWindow):
         self._app.event_bus.subscribe(NOTIFY_BALLOON, self._on_notify_balloon)
         self._app.event_bus.subscribe(NAV_REQUEST_MODULE, self._on_nav_request)
         self._app.event_bus.subscribe(CONFIG_SAVE_FAILED, self._on_config_save_failed)
+        self._app.event_bus.subscribe(RUN_ALL_STATE_CHANGED, self._on_run_all_state_changed)
         self._schedule_update_check()
         self._show_module_warnings()
 
@@ -241,6 +257,218 @@ class MainWindow(QMainWindow):
     def _on_nav_request(self, data) -> None:
         self._navigate_to_module(data.module_name, getattr(data, "path", None),
                                  getattr(data, "payload", None))
+
+    def _build_bg_task_banner(self) -> QFrame:
+        banner = QFrame(self)
+        banner.setObjectName("bgTaskBanner")
+        banner.setAccessibleName("Background maintenance status")
+        banner.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        lay = QHBoxLayout(banner)
+        lay.setContentsMargins(10, 4, 10, 4)
+        lay.setSpacing(8)
+
+        self._bg_task_progress = QProgressBar(banner)
+        self._bg_task_progress.setFixedWidth(90)
+        self._bg_task_progress.setFixedHeight(10)
+        self._bg_task_progress.setTextVisible(False)
+        lay.addWidget(self._bg_task_progress)
+
+        self._bg_task_lbl = QLabel("", banner)
+        self._bg_task_lbl.setWordWrap(False)
+        lay.addWidget(self._bg_task_lbl, 1)
+
+        self._bg_task_view_btn = QPushButton("View Run All", banner)
+        self._bg_task_view_btn.clicked.connect(self._on_bg_task_view)
+        lay.addWidget(self._bg_task_view_btn)
+
+        self._bg_task_report_btn = QPushButton("Open Report", banner)
+        self._bg_task_report_btn.clicked.connect(self._on_bg_task_open_report)
+        self._bg_task_report_btn.setVisible(False)
+        lay.addWidget(self._bg_task_report_btn)
+
+        self._bg_task_restart_btn = QPushButton("Restart in 60s…", banner)
+        self._bg_task_restart_btn.clicked.connect(self._on_bg_task_restart)
+        self._bg_task_restart_btn.setVisible(False)
+        lay.addWidget(self._bg_task_restart_btn)
+
+        self._bg_task_stop_btn = QPushButton("Stop After Current", banner)
+        self._bg_task_stop_btn.setObjectName("dangerButton")
+        self._bg_task_stop_btn.setToolTip("Lets the current package finish, then stops remaining stages")
+        self._bg_task_stop_btn.clicked.connect(self._on_bg_task_stop)
+        lay.addWidget(self._bg_task_stop_btn)
+
+        self._bg_task_dismiss_btn = QPushButton("✕", banner)
+        self._bg_task_dismiss_btn.setFixedWidth(28)
+        self._bg_task_dismiss_btn.setToolTip("Dismiss banner")
+        self._bg_task_dismiss_btn.clicked.connect(self._on_bg_task_dismiss)
+        self._bg_task_dismiss_btn.setVisible(False)
+        lay.addWidget(self._bg_task_dismiss_btn)
+
+        banner.setVisible(False)
+        return banner
+
+    def _is_viewing_run_all(self) -> bool:
+        mod = self._active_module
+        if mod is None or mod.name != "Updates":
+            return False
+        tabs = getattr(mod, "_tabs", None)
+        if tabs is None:
+            return False
+        return tabs.currentIndex() == 3
+
+    def _on_run_all_state_changed(self, snap) -> None:
+        self._run_all_snapshot = snap
+        if snap is None or snap.state == "idle":
+            self._restart_scheduled = False
+            self.setWindowTitle("Windows 11 Tweaker & Optimizer")
+            self._sidebar.set_module_badge("Updates", "", "")
+            self._bg_task_banner.setVisible(False)
+            return
+
+        if snap.is_active:
+            stage_tag = f"{snap.stage_index}/{snap.total_stages}" if snap.total_stages else ""
+            stage_name = snap.current_stage_label or snap.phase or "Updates"
+            self.setWindowTitle(f"[{stage_tag} · {stage_name}] Windows 11 Tweaker & Optimizer")
+            tip = f"Updates — Run All in progress ({stage_tag}: {stage_name})"
+            self._sidebar.set_module_badge("Updates", "●", tip)
+        else:
+            self.setWindowTitle("Windows 11 Tweaker & Optimizer")
+            self._sidebar.set_module_badge("Updates", "", "")
+
+        self._render_bg_task_banner(snap)
+
+    def _render_bg_task_banner(self, snap) -> None:
+        if snap is None or snap.state == "idle":
+            self._bg_task_banner.setVisible(False)
+            return
+
+        if snap.is_active:
+            if self._is_viewing_run_all():
+                self._bg_task_banner.setVisible(False)
+                return
+            mins, secs = divmod(int(snap.elapsed_s), 60)
+            stage_part = f"{snap.stage_index}/{snap.total_stages}" if snap.total_stages else ""
+            label = snap.current_stage_label or snap.phase or "Working"
+            text = f"Run All ({stage_part}): {label} · {mins:02d}:{secs:02d}"
+            if snap.stalled:
+                text += f" — no output for {int(snap.idle_s) // 60}m"
+            self._bg_task_lbl.setText(text)
+            if snap.total_stages > 0:
+                self._bg_task_progress.setRange(0, snap.total_stages)
+                self._bg_task_progress.setValue(max(0, snap.stage_index - 1))
+            else:
+                self._bg_task_progress.setRange(0, 0)
+            self._bg_task_progress.setVisible(True)
+            self._bg_task_stop_btn.setVisible(True)
+            if snap.state == "cancelling":
+                self._bg_task_stop_btn.setEnabled(False)
+                self._bg_task_stop_btn.setText("Stopping…")
+            else:
+                self._bg_task_stop_btn.setEnabled(True)
+                self._bg_task_stop_btn.setText("Stop After Current")
+            self._bg_task_report_btn.setVisible(False)
+            self._bg_task_restart_btn.setVisible(False)
+            self._bg_task_dismiss_btn.setVisible(False)
+            banner_state = "warning" if snap.stalled else "running"
+        else:
+            # Completed, cancelled, or failed — hide if already looking at Run All
+            if self._is_viewing_run_all():
+                self._bg_task_banner.setVisible(False)
+                return
+            self._bg_task_progress.setVisible(False)
+            self._bg_task_stop_btn.setVisible(False)
+            self._bg_task_dismiss_btn.setVisible(True)
+            self._bg_task_report_btn.setVisible(bool(snap.report_path))
+            self._bg_task_restart_btn.setVisible(bool(snap.reboot_required))
+            if self._restart_scheduled:
+                self._bg_task_restart_btn.setText("Cancel Restart")
+            else:
+                self._bg_task_restart_btn.setText("Restart in 60s…")
+            mins, secs = divmod(int(snap.elapsed_s), 60)
+            dur = f" ({mins}m {secs:02d}s)" if snap.elapsed_s >= 1 else ""
+            if snap.state == "failed":
+                self._bg_task_lbl.setText(f"⚠ Maintenance run failed: {snap.error or snap.summary}")
+                banner_state = "error"
+            elif snap.reboot_required:
+                self._bg_task_lbl.setText(f"↻ Maintenance complete{dur} — Windows restart required to finish updates.")
+                banner_state = "warning"
+            elif snap.failures_count:
+                self._bg_task_lbl.setText(f"⚠ Maintenance finished with {snap.failures_count} problem(s){dur}.")
+                banner_state = "error"
+            elif snap.state == "cancelled":
+                self._bg_task_lbl.setText(f"Maintenance stopped{dur} — completed stages were logged.")
+                banner_state = "warning"
+            else:
+                self._bg_task_lbl.setText(f"✓ Maintenance run complete{dur}.")
+                banner_state = "success"
+
+        self._bg_task_banner.setProperty("state", banner_state)
+        style = self._bg_task_banner.style()
+        if style is not None:
+            style.unpolish(self._bg_task_banner)
+            style.polish(self._bg_task_banner)
+        self._bg_task_banner.setVisible(True)
+
+    def _on_bg_task_view(self) -> None:
+        self._app.event_bus.publish(
+            NAV_REQUEST_MODULE,
+            NavRequestData(module_name="Updates", payload={"tab": "run_all"}),
+        )
+
+    def _on_bg_task_stop(self) -> None:
+        self._bg_task_stop_btn.setEnabled(False)
+        self._bg_task_stop_btn.setText("Stopping…")
+        self._app.event_bus.publish(RUN_ALL_STOP_REQUESTED, None)
+
+    def _on_bg_task_dismiss(self) -> None:
+        self._bg_task_banner.setVisible(False)
+        self._app.event_bus.publish(RUN_ALL_DISMISSED, None)
+
+    def _on_bg_task_open_report(self) -> None:
+        snap = self._run_all_snapshot
+        if snap and snap.report_path:
+            import os
+            try:
+                os.startfile(snap.report_path)  # noqa: S606
+            except Exception:
+                logger.warning("Could not open report %s", snap.report_path, exc_info=True)
+
+    def _on_bg_task_restart(self) -> None:
+        import subprocess
+        if self._restart_scheduled:
+            try:
+                subprocess.run(
+                    ["shutdown", "/a"],
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    timeout=10,
+                )
+            except Exception:
+                logger.warning("Could not cancel scheduled restart", exc_info=True)
+            self._restart_scheduled = False
+            self._bg_task_restart_btn.setText("Restart in 60s…")
+            return
+        reply = QMessageBox.question(
+            self,
+            "Restart Windows",
+            "Schedule a Windows restart in 60 seconds?\n\n"
+            "Open apps with unsaved work will be prompted to save (no force-kill). "
+            "You can cancel at any time before the countdown finishes.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            subprocess.run(
+                ["shutdown", "/r", "/t", "60", "/d", "p:4:1", "/c",
+                 "WinClientTool: restarting to finish installed updates."],
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=10,
+            )
+            self._restart_scheduled = True
+            self._bg_task_restart_btn.setText("Cancel Restart")
+        except Exception:
+            logger.warning("Could not schedule Windows restart", exc_info=True)
 
     def _restore_window_geometry(self) -> None:
         """Put the window back where it was, on the screen it was on.
@@ -465,6 +693,8 @@ class MainWindow(QMainWindow):
             "Requires administrator" if disabled else module.get_status_info())
         self._status_bar.set_last_updated(
             datetime.datetime.now().strftime("%H:%M:%S"))
+        if self._run_all_snapshot is not None:
+            self._render_bg_task_banner(self._run_all_snapshot)
 
     def _start_module_refresh_timer(self, module: BaseModule, interval: int) -> None:
         """Start an auto-refresh QTimer for a module."""
@@ -918,6 +1148,35 @@ class MainWindow(QMainWindow):
             )
             return
 
+        active_ops = self._active_module_operations()
+        if active_ops:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Maintenance In Progress")
+            box.setText("A background update operation is still running:")
+            box.setInformativeText(
+                "\n".join(f"• {desc}" for desc in active_ops)
+                + "\n\nClosing now may interrupt remaining stages. You can minimize to tray to let it finish."
+            )
+            tray_btn = box.addButton("Minimize to Tray (Keep Running)", QMessageBox.ButtonRole.AcceptRole)
+            stop_btn = box.addButton("Stop After Current & Close", QMessageBox.ButtonRole.DestructiveRole)
+            stay_btn = box.addButton("Stay Open", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(tray_btn)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is tray_btn:
+                event.ignore()
+                self.hide()
+                self._tray_manager.show_balloon(
+                    "Updates Still Running",
+                    "WinClientTool is minimized to the tray while maintenance finishes.",
+                )
+                return
+            if clicked is stay_btn or clicked is not stop_btn:
+                event.ignore()
+                return
+            self._app.event_bus.publish(RUN_ALL_STOP_REQUESTED, None)
+
         for timer in self._module_refresh_timers.values():
             timer.stop()
         self._module_refresh_timers.clear()
@@ -934,7 +1193,24 @@ class MainWindow(QMainWindow):
                 QApplication.instance().removeNativeEventFilter(self._hotkey_filter)
         except Exception:
             logger.warning("global Game Mode hotkey cleanup failed", exc_info=True)
+        try:
+            self._app.event_bus.unsubscribe(RUN_ALL_STATE_CHANGED, self._on_run_all_state_changed)
+        except Exception:
+            logger.warning("closeEvent: unsubscribe() failed", exc_info=True)
         self._save_window_geometry()
         self._app.shutdown()
         event.accept()
         super().closeEvent(event)
+
+    def _active_module_operations(self) -> list[str]:
+        ops: list[str] = []
+        for mod in self._module_map.values():
+            fn = getattr(mod, "has_active_operation", None)
+            if callable(fn):
+                try:
+                    desc = fn()
+                    if desc:
+                        ops.append(str(desc))
+                except Exception:
+                    logger.debug("has_active_operation failed for %s", getattr(mod, "name", "?"), exc_info=True)
+        return ops

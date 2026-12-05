@@ -176,6 +176,7 @@ def get_score_trend(path: Optional[str] = None, limit: int = 5) -> List[int]:
         try:
             scores.append(int(val))
         except (TypeError, ValueError):
+            logger.debug("get_score_trend: (TypeError, ValueError) ignored", exc_info=True)
             continue
     return scores[-limit:]
 

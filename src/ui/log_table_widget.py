@@ -13,7 +13,7 @@ from typing import Callable, List, Optional, Set
 
 from core.widget_life import widget_is_valid as _widget_is_valid
 
-from PyQt6.QtCore import QEvent, QTimer, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QThread, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QBrush, QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
     QApplication,
@@ -44,6 +44,7 @@ from core.casebook import (
     TAG_FOLLOW_UP,
     TAG_BENIGN,
 )
+from core.system_paths import system_file
 
 logger = logging.getLogger(__name__)
 
@@ -367,6 +368,18 @@ class LogTableWidget(QWidget):
         self._scroll_timer = QTimer(self)
         self._scroll_timer.setSingleShot(True)
         self._scroll_timer.timeout.connect(self._do_auto_scroll)
+
+        # The casebook is the one record of bookmarks, notes and tags, and the
+        # Casebook dialog (or another log pane) can change it while this table
+        # shows the same events. Re-read it after any change, coalesced.
+        self._casebook_timer = QTimer(self)
+        self._casebook_timer.setSingleShot(True)
+        self._casebook_timer.setInterval(0)
+        self._casebook_timer.timeout.connect(self._resync_casebook)
+        # No `destroyed` hook to unregister: that signal fires during C++
+        # teardown, and a Python slot there is a known way to crash. A table
+        # that is gone unregisters itself at the next notification instead.
+        self._casebook_mgr.add_listener(self._on_casebook_changed)
 
         # In-table Find state
         self._find_matches: List[int] = []
@@ -892,6 +905,10 @@ class LogTableWidget(QWidget):
         prev_count = len(self._entries)
         prev_scroll = self._table.verticalScrollBar().value()
         self._entries = list(entries)
+        # Bookmarks are keyed by id(entry): the replaced entries' ids are dead
+        # and Python reuses them, so a stale one can mark a NEW event.
+        self._bookmarked_entry_ids.clear()
+        self._bookmarked_indices.clear()
         self._sync_with_casebook(self._entries)
         self._fill(self._entries)
         self._update_status_text()
@@ -951,6 +968,62 @@ class LogTableWidget(QWidget):
                     entry.raw["_user_tags"] = list(cb.tags)
                 if entry.raw is not None:
                     entry.raw["_casebook_id"] = cb.id
+
+    def _on_casebook_changed(self) -> None:
+        # Listeners run on the caller's thread; only start the (GUI) timer when
+        # this widget still exists. A QTimer can only be started from its own
+        # thread, so a write from a worker is picked up at the next change.
+        try:
+            alive = _widget_is_valid(self) and _widget_is_valid(self._status)
+        except RuntimeError:
+            alive = False
+        if not alive:
+            self._casebook_mgr.remove_listener(self._on_casebook_changed)
+            return
+        if QThread.currentThread() is not self.thread():
+            return
+        self._casebook_timer.start()
+
+    @staticmethod
+    def _casebook_state(entry: LogEntry, bookmarked: bool) -> tuple:
+        raw = entry.raw or {}
+        return (bookmarked, raw.get("_user_note") or "", tuple(raw.get("_user_tags") or ()),
+                raw.get("_casebook_id"))
+
+    def _resync_casebook(self) -> None:
+        """Make every shown event agree with the casebook as it is NOW.
+
+        `_sync_with_casebook` only ever ADDED what it found, so a bookmark, note
+        or tag removed in the Casebook dialog stayed on the row until the log
+        was reloaded. Each entry is reset and re-read; the table is redrawn only
+        when some entry actually changed (the table's own edits already match).
+        """
+        if not _widget_is_valid(self._status) or not self._entries:
+            return
+        before = {id(e): self._casebook_state(e, id(e) in self._bookmarked_entry_ids)
+                  for e in self._entries}
+        for entry in self._entries:
+            self._bookmarked_entry_ids.discard(id(entry))
+            if entry.raw:
+                for key in ("_user_note", "_user_tags", "_casebook_id"):
+                    entry.raw.pop(key, None)
+        self._sync_with_casebook(self._entries)
+        if all(self._casebook_state(e, id(e) in self._bookmarked_entry_ids) == before[id(e)]
+               for e in self._entries):
+            return
+        keep = self.selected_entry()
+        scroll = self._table.verticalScrollBar().value()
+        self._bookmarked_indices.clear()
+        self._fill(self._entries)
+        if keep is not None:
+            for row in range(self._model.rowCount()):
+                item = self._model.item(row, 0)
+                if item is not None and item.data(Qt.ItemDataRole.UserRole) is keep:
+                    self._select_table_row(row)
+                    break
+        self._table.verticalScrollBar().setValue(scroll)
+        self._update_status_text()
+        self.bookmarks_changed.emit()
 
     def scroll_to_top(self) -> None:
         """Scroll to the first row in the table."""
@@ -1080,8 +1153,7 @@ class LogTableWidget(QWidget):
             if item is not None:
                 entry = item.data(Qt.ItemDataRole.UserRole)
                 if entry is not None and getattr(entry, "timestamp", None):
-                    prefix = "★ " if id(entry) in self._bookmarked_entry_ids else ""
-                    item.setText(prefix + self._format_time(entry.timestamp))
+                    item.setText(self._markers(entry) + self._format_time(entry.timestamp))
 
     def _format_time(self, dt: datetime) -> str:
         if self._utc_time and dt.tzinfo:
@@ -1097,6 +1169,16 @@ class LogTableWidget(QWidget):
                 return f"{int(secs // 3600)}h ago"
             return f"{int(secs // 86400)}d ago"
         return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _markers(self, entry: LogEntry) -> str:
+        """The tag / note / bookmark prefix the Time cell carries."""
+        raw = getattr(entry, "raw", {}) or {}
+        tags = raw.get("_user_tags", [])
+        tag_prefix = ("🎯 " if TAG_ROOT_CAUSE in tags else "📌 " if TAG_FOLLOW_UP in tags
+                      else "🟢 " if TAG_BENIGN in tags else "")
+        note_text = str(raw.get("_user_note") or getattr(entry, "note", "") or "")
+        return (tag_prefix + ("📝 " if note_text else "")
+                + ("★ " if id(entry) in self._bookmarked_entry_ids else ""))
 
     def _make_row(self, entry: LogEntry, diff_seconds: Optional[float] = None) -> list:
         raw = getattr(entry, "raw", {}) or {}
@@ -1244,18 +1326,6 @@ class LogTableWidget(QWidget):
 
     def _extra_text(self, entry: LogEntry) -> list:
         return [str(v) for v in (self._extra_values(entry) if self._extra_values else [])]
-
-    def _open_casebook_dialog(self) -> None:
-        """Open or show the casebook management dialog."""
-        from ui.investigation_casebook_dialog import InvestigationCasebookDialog
-        mgr = getattr(self, "_casebook_mgr", None) or get_casebook_manager()
-        dlg = InvestigationCasebookDialog(manager=mgr, parent=self)
-        dlg.exec()
-        if self._entries:
-            self._sync_with_casebook(self._entries)
-            self._fill(self._entries)
-            self._update_status_text()
-            self.bookmarks_changed.emit()
 
     def _toggle_bookmark_selected(self) -> None:
         rows = self._table.selectionModel().selectedRows()
@@ -1439,7 +1509,7 @@ class LogTableWidget(QWidget):
 
     def _open_in_eventvwr(self) -> None:
         try:
-            subprocess.Popen(["eventvwr.msc"], shell=True)
+            os.startfile(system_file("eventvwr.msc"))
         except Exception as exc:
             logger.warning("Could not launch eventvwr.msc: %s", exc)
 

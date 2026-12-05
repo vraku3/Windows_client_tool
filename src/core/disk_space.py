@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 # conservative floor, not a precise budget — it exists to catch the "almost
 # no free space" case, not to model WU's actual disk usage.
 WU_MIN_FREE_GB = 2.0
+WU_RECOMMENDED_FREE_GB = 5.0
+WINGET_MIN_FREE_GB = 2.0
 WU_SIZE_MULTIPLIER = 1.5
 
 # Reports/history are tiny HTML/JSON files; this just guards against trying
@@ -59,6 +61,21 @@ def check_wu_preflight(total_size_mb: float, target_dir: Optional[str] = None) -
         return (
             f"Only {free_gb:.1f} GB free on {drive} — need roughly {needed_gb:.1f} GB "
             f"to safely install {total_size_mb:.0f} MB of updates. Free up space and try again."
+        )
+    return None
+
+
+def check_winget_preflight(target_dir: Optional[str] = None) -> Optional[str]:
+    """Check free space before a winget batch upgrade."""
+    drive = target_dir or (os.environ.get("SystemDrive", "C:") + "\\")
+    free = get_free_bytes(drive)
+    if free is None:
+        return None
+    free_gb = free / (1024 ** 3)
+    if free_gb < WINGET_MIN_FREE_GB:
+        return (
+            f"Only {free_gb:.1f} GB free on {drive} — need at least {WINGET_MIN_FREE_GB:.1f} GB "
+            "to stage and install app updates safely."
         )
     return None
 

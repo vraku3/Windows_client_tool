@@ -76,15 +76,22 @@ def test_exclusion_read_error_refuses_but_missing_is_empty(tmp_path, monkeypatch
 # Move-journal tests moved to test_review5_dup_safety.py (the move is MoveFileExW now).
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Recycle Bin is Windows-only")
 def test_recycle_does_not_take_connected_html_files(tmp_path, monkeypatch):
-    import pythoncom
-    from win32com.shell import shell
-    op = Mock()
-    op.GetAnyOperationsAborted.return_value = False
-    monkeypatch.setattr(pythoncom, "CoCreateInstance", lambda *_args: op)
-    monkeypatch.setattr(shell, "SHCreateItemFromParsingName", lambda *_args: object())
-    actions.recycle_file(str(tmp_path / "report.html"))
-    assert op.SetOperationFlags.call_args.args[0] & 0x2000
+    import ctypes
+    seen = {}
+    class _Fn:
+        argtypes = None
+        restype = None
+        def __call__(self, ref):
+            seen["flags"] = ref._obj.fFlags
+            return 0
+    shell32 = type("Shell32", (), {"SHFileOperationW": _Fn()})()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: shell32, raising=False)
+    report = tmp_path / "report.html"
+    report.write_text("<html></html>")
+    actions.recycle_file(str(report))
+    assert seen["flags"] & 0x2000   # FOF_NO_CONNECTED_ELEMENTS: report_files stays
 
 
 @pytest.mark.parametrize("vendor", ["Bitdefender", "Defender", "Malwarebytes", "ESET", "Kaspersky", "Norton",

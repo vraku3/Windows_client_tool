@@ -222,6 +222,8 @@ def _run_game_mode(command: str, profile: str) -> int:
 
 def main():
     args = _parse_args()
+    from core.system_paths import drop_foreign_psmodulepath
+    drop_foreign_psmodulepath()
 
     if args.unattended:
         _s("=== unattended mode ===")
@@ -279,7 +281,7 @@ def main():
     try:
         app.theme._sync_windows_titlebars(app.theme.current_theme)
     except Exception:
-        pass
+        logger.warning("main: _sync_windows_titlebars() failed", exc_info=True)
     if getattr(args, "open_pcap", ""):
         pcap_arg = args.open_pcap
         try:

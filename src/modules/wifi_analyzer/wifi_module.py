@@ -1000,7 +1000,7 @@ class WifiAnalyzerModule(BaseModule):
 
     def _stop_bg_scan(self) -> None:
         if self._bg_scan_worker is not None:
-            self._bg_scan_worker.cancel()
+            retire([self._bg_scan_worker])  # keeps it alive until its own finished
             self._bg_scan_worker = None
         if widget_is_valid(self._pro_disable_bg_btn):
             self._pro_disable_bg_btn.setEnabled(True)

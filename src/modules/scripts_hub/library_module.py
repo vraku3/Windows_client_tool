@@ -103,7 +103,14 @@ class ScriptLibraryModule(BaseModule):
         self.app = app
         library.set_user_scripts_dir(self._config_get(_FOLDER_KEY, ""))
         global _console
-        _console = console_style.from_config(self._config_get(console_style.CONFIG_KEY, None))
+        saved = self._config_get(console_style.CONFIG_KEY, None)
+        _console = console_style.from_config(saved)
+        # Nobody chose a scheme yet: in the light theme start from the white
+        # PowerShell ISE console instead of a blue slab over half the pane.
+        # A scheme the person picked is kept whatever the theme.
+        theme = getattr(getattr(app, "theme", None), "current_theme", "")
+        if saved is None and theme == "light":
+            _console = console_style.ConsoleStyle(preset="PowerShell ISE")
 
     def _config_get(self, key: str, default):
         config = getattr(getattr(self, "app", None), "config", None)

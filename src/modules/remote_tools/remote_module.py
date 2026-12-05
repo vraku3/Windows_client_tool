@@ -215,6 +215,10 @@ class RemoteToolsModule(BaseModule):
         self._tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self._tabs, 1)
         explain_tabs(self._tabs, "remote")
+        from ui.help import pane_help
+        from modules.remote_tools import help_text as remote_help
+        pane_help.apply(root, None, remote_help.CONTROLS, remote_help.HEADERS,
+                        remote_help.FIELDS, remote_help.TABS)
 
         self._widget = root
         return root
@@ -782,7 +786,7 @@ class RemoteToolsModule(BaseModule):
                 try:
                     child.cancel_all()
                 except Exception:
-                    pass
+                    logger.warning("_cancel_children: cancel_all() failed", exc_info=True)
 
     def on_deactivate(self) -> None:
         self.cancel_all_workers()

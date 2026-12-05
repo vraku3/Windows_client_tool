@@ -58,6 +58,7 @@ def _app_version() -> str:
         from app import APP_VERSION
         return str(APP_VERSION)
     except Exception:
+        logger.warning("_app_version: falling back after an error", exc_info=True)
         return "unknown"
 
 

@@ -159,7 +159,7 @@ def _get_process_cache() -> Dict[int, Tuple[str, str, str]]:
                     user = info.get("username") or ""
                     cache[pid] = (name, exe, user)
             except Exception as exc:
-                logger.debug("Error reading proc info for %s: %s", getattr(proc, "pid", None), exc)
+                logger.debug("Error reading proc info for %s: %s", pid, exc)
                 continue
     except Exception as exc:
         logger.debug("psutil process_iter error: %s", exc)
@@ -264,6 +264,7 @@ def read_listening_ports() -> Tuple[List[ListeningPort], List[str]]:
                         puser = p.username()
                         proc_cache[pid] = (pname, ppath, puser)
                     except Exception:
+                        logger.debug("read_listening_ports: falling back after an error", exc_info=True)
                         pname = f"PID {pid}"
 
                 scope = classify_scope(ip)
@@ -285,7 +286,7 @@ def read_listening_ports() -> Tuple[List[ListeningPort], List[str]]:
                     )
                 )
             except Exception as exc:
-                logger.debug("Error reading proc info for %s: %s", getattr(proc, "pid", None), exc)
+                logger.debug("Error reading proc info for %s: %s", getattr(c, "pid", None), exc)
                 continue
 
         if ports:

@@ -58,6 +58,7 @@ def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("_is_admin: falling back after an error", exc_info=True)
         return False
 
 
@@ -339,7 +340,7 @@ def _get_system_exe(exe_name: str) -> str:
             if os.path.isfile(path):
                 return path
     except Exception:
-        pass
+        logger.warning("_get_system_exe: create_unicode_buffer() failed", exc_info=True)
     return exe_name
 
 
@@ -503,7 +504,7 @@ def sample_kernel_latency(
             try:
                 close_handle(timer_handle)
             except Exception:
-                pass
+                logger.warning("sample_kernel_latency: close_handle() failed", exc_info=True)
 
     avg_us = (total_jitter_us / samples) if samples > 0 else 0.0
     jitters.sort()
@@ -673,12 +674,14 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
             try:
                 dev_key_name = winreg.EnumKey(pci_root, dev_idx)
             except OSError:
+                logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                 break
             dev_idx += 1
 
             try:
                 dev_key = winreg.OpenKey(pci_root, dev_key_name, 0, winreg.KEY_READ)
             except OSError:
+                logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                 continue
 
             try:
@@ -687,12 +690,14 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
                     try:
                         inst_name = winreg.EnumKey(dev_key, inst_idx)
                     except OSError:
+                        logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                         break
                     inst_idx += 1
 
                     try:
                         inst_key = winreg.OpenKey(dev_key, inst_name, 0, winreg.KEY_READ)
                     except OSError:
+                        logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
                         continue
 
                     try:
@@ -730,7 +735,7 @@ def audit_msi_mode() -> List[MsiDeviceEntry]:
                             finally:
                                 winreg.CloseKey(msi_key)
                         except OSError:
-                            pass
+                            logger.debug("audit_msi_mode: OSError ignored", exc_info=True)
 
                         entries.append(
                             MsiDeviceEntry(
@@ -789,7 +794,7 @@ def set_pci_msi_mode(instance_path: str, enabled: bool) -> Tuple[bool, str]:
             try:
                 winreg.CloseKey(key)
             except OSError:
-                pass
+                logger.debug("set_pci_msi_mode: OSError ignored", exc_info=True)
 
     state_str = "enabled" if enabled else "disabled"
     return (
@@ -947,6 +952,7 @@ def _get_file_version(file_path: str) -> str:
         revision = fixed.dwFileVersionLS & 0xFFFF
         return f"{major}.{minor}.{build}.{revision}"
     except Exception:
+        logger.debug("_get_file_version: falling back after an error", exc_info=True)
         return ""
 
 
@@ -969,6 +975,7 @@ def audit_latency_sensitive_drivers() -> List[LatencyDriverInfo]:
             try:
                 key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path, 0, winreg.KEY_READ)
             except OSError:
+                logger.debug("audit_latency_sensitive_drivers: OSError ignored", exc_info=True)
                 continue
 
             try:

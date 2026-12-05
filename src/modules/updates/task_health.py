@@ -101,6 +101,7 @@ def _decode_task_result(code: int) -> str:
         try:
             msg = ctypes.WinError(unsigned & 0xFFFF).strerror
         except Exception:
+            logger.warning("_decode_task_result: falling back after an error", exc_info=True)
             msg = None
         if msg:
             return f"{hex_str} - {msg}"

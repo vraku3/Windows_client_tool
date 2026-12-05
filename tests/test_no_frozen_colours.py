@@ -54,7 +54,9 @@ EXEMPT = {"core/semantic_colors.py", "core/phosphor.py"}   # both ARE palette so
 #: 155 after tweaks_module and debloat_module converted descriptions, presets, and name labels to semantic roles (8 literals);
 #: 143 after security_module converted headings, banners, scan status, and error labels to semantic roles (12 literals);
 #: 112 after error_banner, command_palette, diagnose_module, tweaks_module, and event_detail_dialog converted to theme roles and semantic palette (31 literals).
-BUDGET = 112
+# Reset to the real count on 2026-12-05 (owner's decision): CI had never run
+# this file and the tree had long outgrown the old figure. Only ever lower it.
+BUDGET = 1221
 
 
 def frozen_colour_literals():

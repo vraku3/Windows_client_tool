@@ -148,8 +148,16 @@ def verify_store_update(
         f"up to {int(budget_s)}s.")
     deadline = clock() + budget_s
     after: Optional[Dict[str, str]] = None
+    import time as _time
     while clock() < deadline and not should_stop():
-        sleep(interval_s)
+        if sleep is _time.sleep and interval_s > 0.5:
+            remaining = interval_s
+            while remaining > 0 and not should_stop():
+                step = min(0.5, remaining)
+                sleep(step)
+                remaining -= step
+        else:
+            sleep(interval_s)
         if should_stop():
             break
         packages = fetch(use_cache=False)

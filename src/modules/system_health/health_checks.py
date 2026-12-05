@@ -1068,7 +1068,7 @@ def _is_domain_joined() -> bool:
             domain, _ = winreg.QueryValueEx(key, "Domain")
             return isinstance(domain, str) and bool(domain.strip())
     except OSError:
-        pass
+        logger.debug("_is_domain_joined: OSError ignored", exc_info=True)
     comp = (os.environ.get("COMPUTERNAME") or "").strip().lower()
     udom = (os.environ.get("USERDOMAIN") or "").strip().lower()
     return bool(comp and udom and comp != udom)

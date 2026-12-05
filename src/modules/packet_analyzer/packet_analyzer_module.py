@@ -99,6 +99,9 @@ class PacketAnalyzerModule(BaseModule):
         if self._app is not None and getattr(self._app, "thread_pool", None) is not None:
             self._shell.set_thread_pool(self._app.thread_pool)
         self._search_provider.attach(self._shell)
+        # Qt's own table corner and tab-scroll buttons get their generic tips.
+        from ui.help import pane_help
+        pane_help.apply(self._shell)
         return self._shell
 
     def on_activate(self) -> None:

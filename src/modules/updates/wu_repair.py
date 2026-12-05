@@ -18,7 +18,7 @@ from typing import Callable, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-WU_CACHE_SERVICES = ("wuauserv", "bits", "cryptsvc", "msiserver")
+WU_CACHE_SERVICES = ("UsoSvc", "dosvc", "wuauserv", "bits", "cryptsvc", "msiserver")
 
 
 @dataclass
@@ -39,17 +39,27 @@ def _run_sc(args: List[str], timeout: int = 20) -> Tuple[int, str]:
     return proc.returncode, out
 
 
+def _is_stopped_output(qout: str) -> bool:
+    if "STOPPED" in qout:
+        return True
+    # Locale-safe check: sc.exe query always prints `: 1 ` for SERVICE_STOPPED
+    import re
+    return bool(re.search(r":\s*1\b", qout))
+
+
 def _stop_service(name: str, sc_runner: Callable, wait_secs: float = 15.0) -> Tuple[bool, bool, str]:
     """Returns (stopped_ok, was_running, error_msg)."""
     rc, out = sc_runner(["stop", name])
-    if "1062" in out:  # ERROR_SERVICE_NOT_ACTIVE
+    if rc == 1062 or "1062" in out:  # ERROR_SERVICE_NOT_ACTIVE
+        return True, False, ""
+    if rc == 1060 or "1060" in out:  # ERROR_SERVICE_DOES_NOT_EXIST
         return True, False, ""
     if rc != 0:
         return False, False, f"sc stop {name} failed (exit {rc}): {out}"
     deadline = time.monotonic() + wait_secs
     while time.monotonic() < deadline:
         _qrc, qout = sc_runner(["query", name])
-        if "STOPPED" in qout:
+        if _is_stopped_output(qout):
             return True, True, ""
         time.sleep(0.4)
     return False, True, f"{name} did not reach STOPPED within {int(wait_secs)}s"
@@ -57,7 +67,7 @@ def _stop_service(name: str, sc_runner: Callable, wait_secs: float = 15.0) -> Tu
 
 def _start_service(name: str, sc_runner: Callable) -> Tuple[bool, str]:
     rc, out = sc_runner(["start", name])
-    if rc == 0 or "1056" in out:  # already running
+    if rc in (0, 1056) or "1056" in out:  # already running
         return True, ""
     return False, f"sc start {name} failed (exit {rc}): {out}"
 
@@ -77,39 +87,41 @@ def reset_wu_cache(
     result = RepairResult(ok=False)
     stopped_by_us: List[str] = []
 
-    emit("Stopping Windows Update services (wuauserv, bits, cryptsvc, msiserver)…")
-    for svc in WU_CACHE_SERVICES:
-        ok, was_running, err = _stop_service(svc, run_sc, wait_secs=wait_secs)
-        if was_running:
-            stopped_by_us.append(svc)
-        if not ok:
-            result.errors.append(err)
-            emit(f"Warning: {err}")
+    emit("Stopping Windows Update services (UsoSvc, dosvc, wuauserv, bits, cryptsvc, msiserver)…")
+    try:
+        for svc in WU_CACHE_SERVICES:
+            ok, was_running, err = _stop_service(svc, run_sc, wait_secs=wait_secs)
+            if was_running:
+                stopped_by_us.append(svc)
+            if not ok:
+                result.errors.append(err)
+                emit(f"Warning: {err}")
 
-    targets = [
-        os.path.join(root, "SoftwareDistribution"),
-        os.path.join(root, "System32", "catroot2"),
-    ]
-    for path in targets:
-        if not os.path.exists(path):
-            emit(f"Skipped (not present): {path}")
-            continue
-        backup = f"{path}.bak.{stamp}"
-        try:
-            os.rename(path, backup)
-            result.renamed.append((path, backup))
-            emit(f"Renamed {path} → {backup}")
-        except OSError as exc:
-            msg = f"Could not rename {path}: {exc}"
-            result.errors.append(msg)
-            emit(f"Error: {msg}")
-
-    emit("Restarting Windows Update services…")
-    for svc in reversed(stopped_by_us):
-        ok, err = _start_service(svc, run_sc)
-        if not ok:
-            result.errors.append(err)
-            emit(f"Warning: {err}")
+        targets = [
+            os.path.join(root, "SoftwareDistribution"),
+            os.path.join(root, "System32", "catroot2"),
+        ]
+        for path in targets:
+            if not os.path.exists(path):
+                emit(f"Skipped (not present): {path}")
+                continue
+            backup = f"{path}.bak.{stamp}"
+            try:
+                os.rename(path, backup)
+                result.renamed.append((path, backup))
+                emit(f"Renamed {path} → {backup}")
+            except OSError as exc:
+                msg = f"Could not rename {path}: {exc}"
+                result.errors.append(msg)
+                emit(f"Error: {msg}")
+    finally:
+        if stopped_by_us:
+            emit("Restarting Windows Update services…")
+            for svc in reversed(stopped_by_us):
+                ok, err = _start_service(svc, run_sc)
+                if not ok:
+                    result.errors.append(err)
+                    emit(f"Warning: {err}")
 
     result.ok = not result.errors
     if result.ok:

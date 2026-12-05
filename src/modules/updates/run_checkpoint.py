@@ -179,12 +179,14 @@ def get_installed_hotfixes() -> set[str]:
         logger.debug("Win32_QuickFixEngineering query failed: %s", exc)
     try:
         import subprocess
+        from core.system_paths import powershell_exe
         out = subprocess.check_output(
-            ["powershell", "-NoProfile", "-Command", "Get-HotFix | Select-Object -ExpandProperty HotFixID"],
+            [powershell_exe(), "-NoProfile", "-Command", "Get-HotFix | Select-Object -ExpandProperty HotFixID"],
             text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
         return {kb.strip().upper() for kb in out.split() if kb.strip()}
     except Exception:
+        logger.debug("Get-HotFix PowerShell fallback failed", exc_info=True)
         return set()
 
 

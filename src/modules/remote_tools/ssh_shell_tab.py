@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
@@ -37,7 +38,7 @@ from PyQt6.QtWidgets import (
 from core.semantic_colors import semantic
 from core.table_ui import centered_item, fit_last, fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import ssh_manager as sm
 from ui.table_style import apply_table_style
 
@@ -641,7 +642,7 @@ class SshShellTab(QWidget):
 
     def _cancel_ssh_command(self) -> None:
         if self._ssh_cmd_worker is not None:
-            self._ssh_cmd_worker.cancel()
+            retire([self._ssh_cmd_worker])  # keeps it alive until its own finished
             self._ssh_cmd_worker = None
         self._ssh_run_btn.setEnabled(True)
         self._ssh_cancel_btn.setEnabled(False)
@@ -807,6 +808,12 @@ class SshShellTab(QWidget):
         if not (0 <= row < len(self._config_cache)):
             return
         host = self._config_cache[row].host
+        if QMessageBox.question(
+                self, "Delete SSH host",
+                f"Remove the Host '{host}' block from {self._config_path}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         if sm.delete_ssh_config_entry(host, self._config_path):
             self._refresh_ssh_config()
             self._cfg_status.setText(f"Deleted Host '{host}'.")
@@ -849,6 +856,16 @@ class SshShellTab(QWidget):
         if row < 0:
             return
         admin_file = self._ak_admin_radio.isChecked()
+        item = self._ak_list.item(row)
+        line = item.text() if item is not None else ""
+        shown = line if len(line) <= 90 else line[:60] + " … " + line[-25:]
+        if QMessageBox.question(
+                self, "Remove authorized key",
+                f"Remove this key from {'administrators_authorized_keys' if admin_file else 'authorized_keys'}?\n\n"
+                f"{shown}\n\nWhoever holds the matching private key can no longer sign in over SSH.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         ok, msg = sm.remove_authorized_key(row, admin_file=admin_file)
         self._ak_status.setText(msg)
         set_role(self._ak_status, "statusSuccess" if ok else "statusError")
@@ -986,7 +1003,7 @@ class SshShellTab(QWidget):
 
     def _cancel_winrs(self) -> None:
         if self._winrs_worker is not None:
-            self._winrs_worker.cancel()
+            retire([self._winrs_worker])  # keeps it alive until its own finished
             self._winrs_worker = None
         self._winrs_run_btn.setEnabled(True)
         self._winrs_cancel_btn.setEnabled(False)

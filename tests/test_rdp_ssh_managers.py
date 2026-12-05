@@ -297,7 +297,7 @@ def test_open_ssh_terminal_wt_and_cmd_fallback():
         ok, _ = sm.open_ssh_terminal("10.0.0.5")
         assert ok is True
         argv = popen_mock.call_args[0][0]
-        assert argv[:2] == ["cmd.exe", "/k"]
+        assert argv[0].lower().endswith("cmd.exe") and argv[1] == "/k"
 
 
 def test_scp_transfer_and_winrs():

@@ -790,6 +790,7 @@ class SystemHealthModule(BaseModule):
                 app_data = getattr(self.app, "app_data_dir", None)
                 self._dismissed_ids = _hist.load_dismissed(app_data)
             except Exception:
+                logger.warning("_done: falling back after an error", exc_info=True)
                 self._dismissed_ids = set()
 
             self._update_findings_summary(save_snapshot=True)
@@ -1009,6 +1010,7 @@ class SystemHealthModule(BaseModule):
             import ctypes
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
         except Exception:
+            logger.warning("_is_elevated: falling back after an error", exc_info=True)
             return False
 
     def _set_remediation_busy(self, busy: bool) -> None:
@@ -1184,11 +1186,11 @@ class SystemHealthModule(BaseModule):
                             findings_count=len(self._findings_data),
                         )
                     except Exception:
-                        pass
+                        logger.warning("_done: importfrom() failed", exc_info=True)
             try:
                 self._refresh_servicing_history()
             except Exception:
-                pass
+                logger.warning("_done: _refresh_servicing_history() failed", exc_info=True)
             self._finding_detail.setPlainText("\n".join(lines))
             self._findings_status_lbl.setText(
                 f"Repairs finished: {ok_cnt} succeeded, {fail_cnt} failed — refreshing findings..."
@@ -1441,6 +1443,7 @@ class SystemHealthModule(BaseModule):
             from modules.system_health import history
             rows = list(reversed(history.load_history(getattr(self.app, "app_data_dir", None)) or []))[:20]
         except Exception:
+            logger.warning("_refresh_servicing_history: falling back after an error", exc_info=True)
             rows = []
         self._servicing_hist_table.setRowCount(len(rows))
         for r, entry in enumerate(rows):

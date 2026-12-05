@@ -60,20 +60,20 @@ def get_primary_lan_ip() -> str:
         if ip and not ip.startswith("0."):
             return ip
     except OSError:
-        pass
+        logger.debug("get_primary_lan_ip: OSError ignored", exc_info=True)
     finally:
         if sock is not None:
             try:
                 sock.close()
             except OSError:
-                pass
+                logger.debug("get_primary_lan_ip: OSError ignored", exc_info=True)
 
     try:
         host_ip = socket.gethostbyname(socket.gethostname())
         if host_ip and not host_ip.startswith("0."):
             return host_ip
     except OSError:
-        pass
+        logger.debug("get_primary_lan_ip: OSError ignored", exc_info=True)
     return "127.0.0.1"
 
 
@@ -414,7 +414,7 @@ def render_simple_qr_ascii(text: str) -> str:
             lines.append("".join(row_chars))
         return "\n".join(lines)
     except Exception:
-        pass
+        logger.warning("render_simple_qr_ascii: import() failed", exc_info=True)
 
     # Deterministic, dependency-free visual payload block
     digest = hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
@@ -464,7 +464,7 @@ def _read_wininet_proxy() -> Dict[str, Any]:
                     val, _ = winreg.QueryValueEx(key, reg_name)
                     result[out_key] = cast(val)
                 except FileNotFoundError:
-                    pass
+                    logger.debug("_read_wininet_proxy: FileNotFoundError ignored", exc_info=True)
     except Exception as exc:
         logger.debug("Unable to read WinINET proxy settings: %s", exc)
     return result
@@ -642,6 +642,7 @@ def parse_ssdp_response(raw_bytes: bytes, sender_ip: str = "") -> Optional[Dict[
     try:
         text = raw_bytes.decode("utf-8", errors="replace")
     except Exception:
+        logger.warning("parse_ssdp_response: falling back after an error", exc_info=True)
         return None
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -701,8 +702,10 @@ def discover_upnp_igd(timeout: float = 2.0) -> List[Dict[str, str]]:
             try:
                 data, addr = sock.recvfrom(4096)
             except socket.timeout:
+                logger.debug("discover_upnp_igd: socket.timeout ignored", exc_info=True)
                 break
             except OSError:
+                logger.debug("discover_upnp_igd: OSError ignored", exc_info=True)
                 break
 
             parsed = parse_ssdp_response(data, sender_ip=addr[0] if addr else "")
@@ -719,7 +722,7 @@ def discover_upnp_igd(timeout: float = 2.0) -> List[Dict[str, str]]:
             try:
                 sock.close()
             except OSError:
-                pass
+                logger.debug("discover_upnp_igd: OSError ignored", exc_info=True)
 
     return results
 
@@ -790,7 +793,7 @@ def check_ntp_offset(
             try:
                 sock.close()
             except OSError:
-                pass
+                logger.debug("check_ntp_offset: OSError ignored", exc_info=True)
 
 
 # ---------------------------------------------------------------------------

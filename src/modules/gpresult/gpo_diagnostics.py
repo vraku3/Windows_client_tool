@@ -11,6 +11,7 @@ import winreg
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional
+from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def inspect_gpo_processing() -> GpoProcessingReport:
     # 1. Check Domain Membership via Win32_ComputerSystem
     try:
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-Command", "Get-CimInstance Win32_ComputerSystem | Select-Object PartOfDomain, Domain | ConvertTo-Json -Compress"],
+            [powershell_exe(), "-NoProfile", "-Command", "Get-CimInstance Win32_ComputerSystem | Select-Object PartOfDomain, Domain | ConvertTo-Json -Compress"],
             capture_output=True,
             text=True,
             timeout=5,

@@ -115,7 +115,7 @@ def _extract_signal_pct(net: Dict[str, Any]) -> float:
                     return max(0.0, min(100.0, (num + 100.0) * 2.0))
                 return max(0.0, min(100.0, num))
             except (TypeError, ValueError):
-                pass
+                logger.debug("_extract_signal_pct: (TypeError, ValueError) ignored", exc_info=True)
     for key in ("rssi", "RSSI", "rssi_dbm"):
         val = net.get(key)
         if val is not None and str(val).strip() != "":
@@ -123,7 +123,7 @@ def _extract_signal_pct(net: Dict[str, Any]) -> float:
                 rssi = float(val)
                 return max(0.0, min(100.0, (rssi + 100.0) * 2.0))
             except (TypeError, ValueError):
-                pass
+                logger.debug("_extract_signal_pct: (TypeError, ValueError) ignored", exc_info=True)
     return 50.0
 
 

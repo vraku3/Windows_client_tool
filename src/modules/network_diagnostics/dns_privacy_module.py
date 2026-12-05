@@ -43,6 +43,62 @@ from modules.network_diagnostics import dns_privacy
 logger = logging.getLogger(__name__)
 
 
+_INTRO = ("Choose and test DNS servers, including encrypted DNS-over-HTTPS, look up DNS records and compare "
+          "answers from six public resolvers, check whether your DNS hides or redirects names, and see who "
+          "owns an IP or domain. Lookups change nothing; Apply Selected Preset, Restore Backup and the LLMNR "
+          "buttons change Windows settings.")
+_TABS = {
+    "DNS & DoH Switcher": "See and change the DNS servers of an adapter, back them up, and test a DNS-over-HTTPS server.",
+    "Record Inspector & Propagation": "Look up one DNS record and compare what six public resolvers answer for it. Reads only.",
+    "Privacy, Hijack & RDAP": "LLMNR policy, a check for blocked or redirected names, and IP/domain ownership (RDAP).",
+}
+_CONTROLS = {
+    "Refresh": "Read the adapter's DNS settings again. Changes nothing.",
+    "Flush DNS Cache": "Empty Windows' DNS resolver cache (ipconfig /flushdns) so names are looked up again.",
+    "Export Backup": "Save every adapter's current DNS servers to a JSON file, so they can be restored.",
+    "Restore Backup": "Put back the DNS servers saved in a backup file. Administrator rights are required.",
+    "Enable Windows 11 DoH Auto-Upgrade": "When applying a preset, also tell Windows to use DNS-over-HTTPS with that server when it supports it.",
+    "Apply Selected Preset": "Set the selected adapter's DNS servers to the selected preset. Asks first; administrator rights are required.",
+    "Test DoH": "Send one DNS-over-HTTPS query for the domain to the URL and show the answer and time. Changes nothing.",
+    "Lookup Record": "Look up the record type for the domain, through the optional server if given.",
+    "Check Propagation (6 Resolvers)": "Ask six public resolvers for the same record and compare their answers.",
+    "A": "DNS record type to look up.",
+    "Optional DNS server (e.g. 1.1.1.1)": "Server to ask. Empty uses this PC's own DNS servers.",
+    "Domain (e.g. example.com)": "Domain name to look up.",
+    "Disable LLMNR (Recommended)": "Set the policy that turns off LLMNR, an old local name lookup that attackers can answer to steal logins. Administrator rights are required.",
+    "Enable LLMNR": "Set the LLMNR policy back to allowed. Administrator rights are required.",
+    "Run Sinkhole & Hijack Audit": "Resolve known ad/telemetry and test names through your DNS and report which are blocked or redirected. Reads only.",
+    "IP address or domain (e.g. 1.1.1.1 or example.com)": "IP address or domain to look up in RDAP.",
+    "RDAP Lookup": "Ask the public RDAP registry who owns this IP range or domain. Reads only.",
+}
+_FIELDS = {
+    "_adapter_combo": "Network adapter whose DNS settings are shown and changed.",
+    "_doh_url_edit": "DNS-over-HTTPS URL to test.",
+    "_doh_domain_edit": "Domain the DoH test looks up.",
+    "_domain_edit": "Domain name to look up.",
+    "_type_combo": "DNS record type to look up.",
+    "_rdap_input": "IP address or domain to look up in RDAP.",
+}
+_HEADERS = {
+    "Preset": "Name of the DNS provider preset.",
+    "Category": "What the preset is for: speed, privacy, malware or family filtering.",
+    "Primary DNS": "First DNS server the adapter will use.",
+    "Secondary DNS": "Backup DNS server.",
+    "DoH Template": "DNS-over-HTTPS address Windows uses for this server.",
+    "Description": "What this provider filters or promises.",
+    "Server IP": "DNS server address.",
+    "Auto-Upgrade": "Whether Windows switches to DNS-over-HTTPS automatically for this server.",
+    "UDP Fallback": "Whether Windows may fall back to plain, unencrypted DNS when HTTPS fails.",
+    "Resolver": "Public DNS resolver asked.",
+    "Status": "Whether the resolver answered.",
+    "RTT (ms)": "Time the resolver took to answer.",
+    "Answers": "Records the resolver returned.",
+    "Test Domain": "Name tested.",
+    "Resolved IPs": "Addresses your DNS returned for it.",
+    "Result": "OK, blocked (sinkholed to 0.0.0.0 or similar) or redirected.",
+}
+
+
 def _make_kpi_tile(title: str, initial: str = "—") -> tuple[QFrame, QLabel]:
     tile = QFrame()
     tile.setObjectName("secKpiTile")
@@ -326,6 +382,16 @@ class _DnsSwitcherTab(QWidget):
 
         preset = dns_privacy.DNS_PRESETS[row]
         enable_doh = self._doh_check.isChecked()
+        servers = ", ".join(x for x in (preset.primary, preset.secondary) if x)
+        if QMessageBox.question(
+                self, "Change DNS servers",
+                f"Set the DNS servers of '{iface}' to {preset.name} ({servers})"
+                + (" and turn on DNS-over-HTTPS auto-upgrade" if enable_doh else "") + "?\n\n"
+                "Name lookups on this adapter go to these servers from now on. To go back, "
+                "use Export Backup first and Restore Backup later. Administrator rights are required.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
         self._apply_btn.setEnabled(False)
         self._status.setText(f"Applying {preset.name} to '{iface}'...")
         set_role(self._status, "statusInfo")
@@ -877,6 +943,8 @@ class DnsPrivacyModule(BaseModule):
         self._tabs.addTab(self._privacy_tab, "Privacy, Hijack & RDAP")
 
         layout.addWidget(self._tabs)
+        from ui.help import pane_help
+        pane_help.apply(root, _INTRO, _CONTROLS, _HEADERS, _FIELDS, _TABS)
         self._widget = root
         return root
 

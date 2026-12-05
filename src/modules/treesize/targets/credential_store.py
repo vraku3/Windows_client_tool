@@ -88,6 +88,7 @@ class CredentialStore:
                 credentials.username, secret)
             return True
         except Exception:                           # noqa: BLE001
+            logger.warning("save: falling back after an error", exc_info=True)
             return False
 
     def load(self, target_id: str, host: str, username: str = ""):
@@ -95,6 +96,7 @@ class CredentialStore:
         try:
             return self._vault.read(credential_key(target_id, host, username))
         except Exception:                           # noqa: BLE001
+            logger.warning("load: falling back after an error", exc_info=True)
             # A missing entry raises from CredRead just as a policy block
             # does; neither is worth a dialog. Absent is absent.
             return None

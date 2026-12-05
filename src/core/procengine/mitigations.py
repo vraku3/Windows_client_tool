@@ -325,6 +325,7 @@ def _reason(code: int) -> str:
     try:
         return (ctypes.WinError(code).strerror or f"error {code}").rstrip(".")
     except Exception:  # noqa: BLE001 - a number is still a reason
+        logger.debug("_reason: falling back after an error", exc_info=True)
         return f"error {code}"
 
 

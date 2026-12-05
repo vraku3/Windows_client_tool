@@ -28,3 +28,6 @@ class UtilitiesHubModule(CompositeModule):
             RegistryExplorerModule(),
             SystemReportModule(),
         ]
+
+    def wrap(self, tabs):
+        return self.described_wrap(tabs)

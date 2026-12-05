@@ -19,6 +19,9 @@ from typing import Dict, List, Optional, Tuple
 from core.types import LogEntry
 from core.semantic_colors import semantic, chrome
 from modules.log_viewer.error_codes import advice, corruption_spans, describe, explain
+import logging
+
+logger = logging.getLogger(__name__)
 
 _HRESULT = re.compile(r"\b0[xX]([0-9a-fA-F]{8})\b")
 #: `[HRESULT = 0x800f0805 - CBS_E_INVALID_PACKAGE]`: Windows names the code itself.
@@ -400,6 +403,7 @@ def _code_translation_card(entry: LogEntry, esc) -> Optional[str]:
             val = int(code_text, 16) if code_text.startswith("0x") else int(code_text)
             adv = advice(val)
         except Exception:
+            logger.warning("_code_translation_card: falling back after an error", exc_info=True)
             adv = None
 
         row = f"<b>{esc(code_text)}</b> — {esc(meaning)}<br>"

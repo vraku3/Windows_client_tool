@@ -1075,8 +1075,10 @@ class FirewallManagerModule(BaseModule):
         self._table.verticalHeader().setFont(header_font)
         self._status_lbl.setFont(header_font)
 
+        # Proportional to the line height: "line + 10" stayed at or under the
+        # table's 30px default up to 13pt, so the row did not grow at all.
         line = self._table.fontMetrics().height()
-        self._table.verticalHeader().setDefaultSectionSize(line + 10)
+        self._table.verticalHeader().setDefaultSectionSize(int(round(line * 1.6)) + 6)
 
         scale = self._font_pt / float(self._base_font_pt or 9)
         for i, width in enumerate(_COL_WIDTHS):

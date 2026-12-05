@@ -550,6 +550,17 @@ class DebloatToolsModule(BaseModule):
         return {p.get("Name", ""): p.get("InstallLocation", "")
                for p in fetch_packages(use_cache=True)}
 
+    def _non_removable_packages(self) -> set:
+        """Packages Windows itself marks NonRemovable -- Settings > Apps greys
+        Uninstall out on these, and Remove-AppxPackage refuses them, so they
+        are shown but cannot be ticked."""
+        return {p.get("Name", "") for p in fetch_packages(use_cache=True)
+                if p.get("NonRemovable")}
+
+    def _row_selectable(self, row: int) -> bool:
+        item = self._apps_table.item(row, 0)
+        return bool(item and item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+
     def _populate_apps_table(self, installed: List[str],
                              reinstalled: Optional[Dict[str, dict]] = None) -> None:
         # Keep in sync with what's actually on screen -- the Apply methods
@@ -570,6 +581,7 @@ class DebloatToolsModule(BaseModule):
         self._apps_table.setRowCount(0)
         entries = self._load_debloat_entries()
         locations = self._install_location_by_package()
+        self._non_removable = non_removable = self._non_removable_packages()
 
         for entry in sorted(entries.values(), key=lambda e: e.get("name", "").lower()):
             pkg = entry.get("package", "")
@@ -582,6 +594,16 @@ class DebloatToolsModule(BaseModule):
             chk.setCheckState(Qt.CheckState.Unchecked)
             chk.setData(Qt.ItemDataRole.UserRole, entry["id"])
             chk.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            locked_reason = ""
+            if not present:
+                locked_reason = "Not installed on this PC -- nothing to remove."
+            elif pkg in non_removable:
+                locked_reason = ("Windows marks this app NonRemovable: it is part of "
+                                 "Windows and cannot be uninstalled.")
+            if locked_reason:
+                chk.setFlags(chk.flags() & ~Qt.ItemFlag.ItemIsUserCheckable
+                             & ~Qt.ItemFlag.ItemIsEnabled)
+                chk.setToolTip(locked_reason)
             self._apps_table.setItem(row, 0, chk)
             name_item = _SortableItem(entry.get("name", pkg))
             name_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -590,7 +612,10 @@ class DebloatToolsModule(BaseModule):
                 reason = PROTECTED_REASONS.get(pkg, "")
                 if reason:
                     tooltip_lines.append(reason)
-            tooltip_lines.append("Removed for all users on this machine")
+            if present and pkg in non_removable:
+                tooltip_lines.append("Part of Windows (NonRemovable): cannot be uninstalled.")
+            else:
+                tooltip_lines.append("Removed for all users on this machine")
             name_item.setToolTip("\n".join(tooltip_lines))
             self._apps_table.setItem(row, 1, name_item)
             cat_item = QTableWidgetItem(entry.get("category", ""))
@@ -613,6 +638,8 @@ class DebloatToolsModule(BaseModule):
                     # does not read this as "the removal never worked."
                     removed_at = reinstall_record["last_removed_at"][:10]
                     status_text = f"↺ Reinstalled (removed {removed_at})"
+                if pkg in non_removable:
+                    status_text = "Installed — part of Windows, cannot be removed"
             else:
                 status_text = "Not installed"
             status_item = QTableWidgetItem(status_text)
@@ -668,7 +695,7 @@ class DebloatToolsModule(BaseModule):
 
     def _on_apps_select_all(self) -> None:
         for r in range(self._apps_table.rowCount()):
-            if not self._apps_table.isRowHidden(r):
+            if not self._apps_table.isRowHidden(r) and self._row_selectable(r):
                 self._apps_table.item(r, 0).setCheckState(Qt.CheckState.Checked)
 
     def _on_apps_select_none(self) -> None:
@@ -702,6 +729,8 @@ class DebloatToolsModule(BaseModule):
             pkg = self._find_package(entry_id)
             if pkg not in self._installed_apps:
                 continue
+            if pkg in getattr(self, "_non_removable", set()):
+                continue
             if pkg in PROTECTED_APPS:
                 protected.append((entry_id, pkg))
             else:
@@ -729,7 +758,8 @@ class DebloatToolsModule(BaseModule):
         for r in range(self._apps_table.rowCount()):
             entry_id = self._apps_table.item(r, 3).data(Qt.ItemDataRole.UserRole)
             pkg = self._find_package(entry_id)
-            if pkg in self._installed_apps and pkg not in PROTECTED_APPS:
+            if (pkg in self._installed_apps and pkg not in PROTECTED_APPS
+                    and pkg not in getattr(self, "_non_removable", set())):
                 selected_ids.append(entry_id)
         if not selected_ids:
             return
@@ -927,7 +957,8 @@ class DebloatToolsModule(BaseModule):
         for r in range(self._apps_table.rowCount()):
             item_id = self._apps_table.item(r, 3).data(Qt.ItemDataRole.UserRole)
             self._apps_table.item(r, 0).setCheckState(
-                Qt.CheckState.Checked if item_id in selected_ids
+                Qt.CheckState.Checked
+                if item_id in selected_ids and self._row_selectable(r)
                 else Qt.CheckState.Unchecked)
 
     def _load_custom_apps_preset(self) -> None:
@@ -945,7 +976,8 @@ class DebloatToolsModule(BaseModule):
         for r in range(self._apps_table.rowCount()):
             item_id = self._apps_table.item(r, 3).data(Qt.ItemDataRole.UserRole)
             self._apps_table.item(r, 0).setCheckState(
-                Qt.CheckState.Checked if item_id in selected_ids
+                Qt.CheckState.Checked
+                if item_id in selected_ids and self._row_selectable(r)
                 else Qt.CheckState.Unchecked)
 
     def _on_save_apps_as_custom(self) -> None:

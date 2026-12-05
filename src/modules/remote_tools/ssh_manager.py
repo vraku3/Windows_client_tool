@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from core.run import run
+from core.system_paths import cmd_exe
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +44,16 @@ _PROTOCOL_PORTS: List[Tuple[str, int]] = [
     ("HTTPS", 443),
 ]
 
+#: The remote host's own PowerShell, by name: WinRS runs it THERE.
+_REMOTE_PS = "powershell"
+
 WINRS_PRESETS: List[Tuple[str, str]] = [
     ("System Info", "systeminfo"),
     ("Uptime", "net statistics workstation"),
     (
         "Disk Space",
-        'powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk -Filter \'DriveType=3\' '
+        # Runs on the REMOTE host over WinRS, so its own PATH applies there.
+        _REMOTE_PS + ' -NoProfile -Command "Get-CimInstance Win32_LogicalDisk -Filter \'DriveType=3\' '
         '| Select-Object DeviceID,@{N=\'FreeGB\';E={[math]::Round($_.FreeSpace/1GB,1)}},'
         '@{N=\'SizeGB\';E={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize"',
     ),
@@ -122,7 +127,7 @@ def list_ssh_keys(ssh_dir: Optional[str | Path] = None) -> List[SshKeyInfo]:
             if len(parts) >= 3:
                 comment = parts[2]
         except OSError:
-            pass
+            logger.debug("list_ssh_keys: OSError ignored", exc_info=True)
 
         fp = _fingerprint_for_key(pub)
         keys.append(
@@ -151,6 +156,7 @@ def list_ssh_keys(ssh_dir: Optional[str | Path] = None) -> List[SshKeyInfo]:
         try:
             head = entry.read_bytes()[:64]
         except OSError:
+            logger.debug("list_ssh_keys: OSError ignored", exc_info=True)
             continue
         if b"PRIVATE KEY" in head:
             keys.append(
@@ -268,7 +274,7 @@ def parse_ssh_config(path: Optional[str | Path] = None) -> List[SshConfigEntry]:
                     if 1 <= p <= 65535:
                         current.port = p
                 except ValueError:
-                    pass
+                    logger.debug("parse_ssh_config: ValueError ignored", exc_info=True)
             elif key == "identityfile":
                 current.identity_file = val
 
@@ -547,7 +553,7 @@ def open_ssh_terminal(
             subprocess.Popen([wt, "new-tab", "--"] + ssh_argv)
             return True, f"Opened SSH session to {host} in Windows Terminal"
         creationflags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-        subprocess.Popen(["cmd.exe", "/k"] + ssh_argv, creationflags=creationflags)
+        subprocess.Popen([cmd_exe(), "/k"] + ssh_argv, creationflags=creationflags)
         return True, f"Opened SSH session to {host} in Command Prompt"
     except OSError as exc:
         return False, f"Failed to launch SSH terminal: {exc}"

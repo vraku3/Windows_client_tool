@@ -45,10 +45,10 @@ def test_a_domain_member_is_not_a_disabled_local_namesake(monkeypatch):
     """DOMAIN\bob is not the disabled local bob, so it is not hidden."""
     monkeypatch.setenv("COMPUTERNAME", "PC")
     accounts = [mk("Administrator", 0x200, rid=500), mk("bob", 0x202), mk("ann")]
-    snap = acc.Snapshot(accounts, {"Administrators": (["PC\Administrator", "PC\ann",
-                                                       "CORP\bob"], "")})
+    snap = acc.Snapshot(accounts, {"Administrators": ([r"PC\Administrator", r"PC\ann",
+                                                       r"CORP\bob"], "")})
     msgs = [f.message for f in acc.findings(snap, NOW)]
-    assert any("2 enabled members" in m and "CORP\bob" in m for m in msgs)
+    assert any("2 enabled members" in m and r"CORP\bob" in m for m in msgs)
 
 
 def test_unreadable_administrators_group_is_unknown():

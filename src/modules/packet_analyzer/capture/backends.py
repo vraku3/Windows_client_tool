@@ -40,6 +40,7 @@ def is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
+        logger.warning("is_admin: falling back after an error", exc_info=True)
         return False
 
 
@@ -66,6 +67,7 @@ def _npcap_installed() -> tuple[bool, bool]:
                         admin_only = bool(val)
                         break
                 except OSError:
+                    logger.debug("_npcap_installed: OSError ignored", exc_info=True)
                     continue
         except OSError:
             admin_only = False
@@ -94,7 +96,7 @@ def find_wireshark_binary(exe_name: str) -> str:
                 if os.path.isfile(cand):
                     return cand
         except OSError:
-            pass
+            logger.debug("find_wireshark_binary: OSError ignored", exc_info=True)
     return ""
 
 
@@ -117,6 +119,7 @@ def cleanup_stale_capture_temps(max_age_hours: float = 24.0) -> int:
                 shutil.rmtree(child, ignore_errors=True)
                 removed += 1
         except OSError:
+            logger.debug("cleanup_stale_capture_temps: OSError ignored", exc_info=True)
             continue
     return removed
 
@@ -218,7 +221,7 @@ class TsharkBackend(CaptureBackend):
                 first_line = (res.stdout or "").splitlines()[0] if res.stdout else ""
                 version = first_line.strip()
             except Exception:
-                pass
+                logger.warning("probe: run() failed", exc_info=True)
         avail = bool((dumpcap or tshark) and npcap_ok)
         detail = (
             f"{version or 'tshark ready'} with Npcap (3,000+ protocols)"
@@ -308,7 +311,7 @@ class TsharkBackend(CaptureBackend):
                 try:
                     proc.kill()
                 except Exception:
-                    pass
+                    logger.warning("stop: kill() failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -376,7 +379,7 @@ class PktMonBackend(CaptureBackend):
                 self._run_pktmon(["stop"], timeout=10)
             self._run_pktmon(["filter", "remove"], timeout=5)
         except Exception:
-            pass
+            logger.warning("_cleanup_stale_session: _run_pktmon() failed", exc_info=True)
 
     def start(
         self,
@@ -456,7 +459,7 @@ class PktMonBackend(CaptureBackend):
             try:
                 etl_path.unlink(missing_ok=True)
             except OSError:
-                pass
+                logger.debug("start: OSError ignored", exc_info=True)
 
     def stop(self) -> None:
         self._stop_evt.set()
@@ -491,6 +494,7 @@ class ScapyBackend(CaptureBackend):
 
                 scapy_ok = importlib.util.find_spec("scapy") is not None
             except Exception:
+                logger.warning("probe: falling back after an error", exc_info=True)
                 scapy_ok = False
         avail = bool(npcap_ok and scapy_ok)
         return BackendInfo(
@@ -580,7 +584,7 @@ class ScapyBackend(CaptureBackend):
             try:
                 sniffer.stop()
             except Exception:
-                pass
+                logger.warning("stop: stop() failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -679,8 +683,9 @@ class RawSocketBackend(CaptureBackend):
                     )
                     count += 1
                 except socket.timeout:
-                    pass
+                    logger.debug("start: socket.timeout ignored", exc_info=True)
                 except OSError:
+                    logger.debug("start: OSError ignored", exc_info=True)
                     break
 
                 if batch and (len(batch) >= 64 or (now - last_flush) >= 0.15):
@@ -694,11 +699,11 @@ class RawSocketBackend(CaptureBackend):
             try:
                 sock.ioctl(socket.SIO_RCVALL, socket.RCVALL_OFF)
             except Exception:
-                pass
+                logger.warning("start: ioctl() failed", exc_info=True)
             try:
                 sock.close()
             except Exception:
-                pass
+                logger.warning("start: close() failed", exc_info=True)
             self._sock = None
 
     def stop(self) -> None:
@@ -769,4 +774,4 @@ class CaptureManager:
             try:
                 backend.stop()
             except Exception:
-                pass
+                logger.warning("stop_active: stop() failed", exc_info=True)

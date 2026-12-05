@@ -45,12 +45,19 @@ def test_no_debloat_entry_declares_a_command_or_script_step(catalog):
     bare shell command -- if one ever does, it needs the same `detect`
     block command/script tweaks are required to declare elsewhere, and
     this catalog has never needed that rule tested until now."""
+    # Registry steps are allowed beside the removal: TweakEngine detects them
+    # on its own (remove_bing_search also turns Bing web search off). What
+    # this guards is the name: a bare command/script step with no `detect`.
     for entry in catalog:
         for step in entry.get("steps", [{"type": "appx"}]):
-            assert step.get("type") == "appx", (
-                f"{entry['id']}: unexpected step type {step.get('type')!r} "
-                f"-- if this is intentional, add a `detect` block and a "
-                f"regression test for it")
+            kind = step.get("type")
+            if kind in ("command", "script"):
+                assert entry.get("detect"), (
+                    f"{entry['id']}: a {kind!r} step needs a `detect` block "
+                    f"and a regression test")
+            else:
+                assert kind in ("appx", "registry", "registry_delete"), (
+                    f"{entry['id']}: unexpected step type {kind!r}")
 
 
 @pytest.mark.parametrize("filename", _PRESETS)

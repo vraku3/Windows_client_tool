@@ -56,3 +56,30 @@ def test_kb_extraction_and_uninstall_eligibility():
     assert not hm.uninstallable(entry(1, "Update (KB1234567)", code=4))
     assert not hm.uninstallable(entry(1, "Update (KB1234567)", code=2, operation=2))
     assert not hm.uninstallable(entry(1, "No KB", code=2))
+
+
+def test_defender_definitions_and_msrt_are_never_offered_for_uninstall():
+    """Measured 2026-12-05: uninstalling KB2267602 (a Security Intelligence
+    Update) reached WUA and came back 0/1 with no reason. Windows Update cannot
+    take these back, so the action is not offered at all."""
+    title = ("Security Intelligence Update for Microsoft Defender Antivirus - "
+             "KB2267602 (Version 1.463.608.0) - Current Channel (Broad)")
+    assert hm.never_uninstallable(title)
+    assert not hm.uninstallable(entry(1, title, code=2))
+    assert not hm.uninstallable(entry(1, "Windows Malicious Software Removal Tool x64 (KB890830)", code=2))
+    assert hm.never_uninstallable("KB4052623")
+    assert hm.never_uninstallable("2026-11 Cumulative Update for Windows 11 (KB5050000)") == ""
+
+
+def test_what_windows_reports_installed_now_decides_uninstall():
+    """WUA's own CanUninstall and the installed list decide, not the title alone."""
+    lcu = entry(1, "2026-11 Cumulative Update for Windows 11 (KB5050000)", code=2)
+    old = entry(40, "2026-10 Cumulative Update for Windows 11 (KB5040000)", code=2)
+    installed = {"KB5050000": False}
+    assert not hm.uninstallable(lcu, installed)
+    assert "permanent" in hm.why_not_uninstallable(lcu, installed)
+    assert not hm.uninstallable(old, installed)
+    assert "no longer installed" in hm.why_not_uninstallable(old, installed)
+    assert hm.uninstallable(lcu, {"KB5050000": True})
+    assert hm.uninstallable(lcu, {"KB5050000": None})   # unreadable field: let WUA answer
+    assert hm.uninstallable(lcu, None)                   # list unreadable: judged alone

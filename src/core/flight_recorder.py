@@ -720,6 +720,7 @@ def timeline_summary_text(
         try:
             sessions = correlate_sessions(entries)
         except Exception:
+            logger.warning("timeline_summary_text: falling back after an error", exc_info=True)
             sessions = []
 
     if not entries:

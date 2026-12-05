@@ -177,7 +177,7 @@ def test_delegate_repaints_safety_and_share_in_every_theme(kb, qapp):
     before = current_theme()
     try:
         pictures = []
-        for theme in ("dark", "light", "green"):
+        for theme in ("dark", "light", "mono"):  # the phosphor "green" theme was removed; mono replaced it
             set_theme(theme)
             assert current_theme() == theme
             view.viewport().update()

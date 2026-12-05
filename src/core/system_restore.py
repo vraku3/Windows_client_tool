@@ -190,6 +190,7 @@ def delete_restore_point(sequence_number: int) -> Tuple[bool, str]:
     try:
         return False, f"{ctypes.FormatError(code).strip()} (error {code})"
     except Exception:
+        logger.warning("delete_restore_point: falling back after an error", exc_info=True)
         return False, f"Windows error {code}"
 
 

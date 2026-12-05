@@ -1,6 +1,27 @@
 "Update explanations grounded in the app's actual update paths."
 
-CONTROLS = {'Refresh': 'Scan the update source again. This downloads update metadata, not installers, and can '
+CONTROLS = {'Let Run All and unattended runs install feature upgrades (Windows 11 versions)': 'Off by default. When on, Run All and the scheduled task may install a Windows feature upgrade, which takes long and restarts the PC. Manual installs always ask first.',
+ 'Let Run All and unattended runs install optional updates (previews, .NET)': 'Off by default. When on, Run All and the scheduled task also install preview and .NET updates instead of skipping them.',
+ 'Refresh ownership': 'Read again who manages updates on this PC (WSUS, Windows Update for Business, MDM). Changes nothing.',
+ 'Refresh policy': 'Read the effective Windows Update policy values again. Changes nothing.',
+ 'Clear pin': 'Remove the target-release pin from local policy, so Windows Update may offer newer feature releases again. Needs administrator rights.',
+ 'Pause updates': 'Pause Windows Update for the chosen number of days, the way Settings does (35 days at most). Asks first; needs administrator rights.',
+ 'Resume updates': 'Remove the pause values so Windows Update runs again. Policy and MDM settings are left alone.',
+ 'Retry Failed': 'Run again only the stages that failed in the last Run All.',
+ 'All outcomes': 'Show only activity entries with this outcome. Only the view changes.',
+ 'Refresh activity': 'Read the update activity record again. Changes nothing.',
+ 'Copy Log': 'Copy the Run All output to the clipboard.',
+ 'Install Visible': 'Install exactly the Windows updates the filters leave visible (pending-restart rows excluded). Asks first.',
+ 'Details': 'Show the selected update: KB and support links, description, classification, severity and restart behaviour.',
+ 'Any severity': 'Show only updates with this Microsoft severity. Only the view changes.',
+ 'Any classification': 'Show only updates of this classification. Only the view changes.',
+ 'Any restart behaviour': 'Show only updates with this restart behaviour. Only the view changes.',
+ 'Any download state': 'Show only updates already downloaded, or not yet downloaded. Only the view changes.',
+ 'Any category': 'Show only updates of this category (security, feature, driver...). Only the view changes.',
+ 'Update Visible': 'Update exactly the apps the filters leave visible, one package at a time.',
+ 'All sources': 'Show only offers from this winget source. Only the view changes.',
+ 'All results': 'Show only offers with this last result. Only the view changes.',
+ 'Refresh': 'Scan the update source again. This downloads update metadata, not installers, and can '
             'take a minute; no update is installed by Refresh.',
  'Refresh services': 'Read the state and start type of the Windows Update, BITS, '
                      'cryptographic, installer, Delivery Optimization and Windows '
@@ -154,7 +175,22 @@ CONTROLS = {'Refresh': 'Scan the update source again. This downloads update meta
              'future launches, not completed changes.',
  '×': 'Dismiss this message; completed operations and current settings remain unchanged.'}
 
-HEADERS = {'Name': 'Application name returned by the shared winget update scan.',
+HEADERS = {'Item': 'What the ownership row describes (managed by, WSUS server, enrollment...).',
+ 'Value': 'The value read from policy or the registry. Not configured means no policy sets it.',
+ 'Setting': 'Windows Update policy setting.',
+ 'Effective value': 'The value Windows applies, after policy and MDM scopes are combined. Unreadable scopes are listed, never guessed.',
+ 'Service': 'A service Windows Update depends on.',
+ 'State': 'Running state read from the service manager. A refused read is shown as such, never as Running.',
+ 'Start type': 'How the service starts (Automatic, Manual, Disabled).',
+ 'Detail': 'Extra information for this row, or the reason it could not be read.',
+ 'Date': 'When the entry was recorded.',
+ 'Package': 'The app or update the entry is about.',
+ 'Version change': 'Version before and after, as read back. A blank side was not readable.',
+ 'Outcome': 'Result as verified by reading the version back, not just the installer exit code.',
+ 'Context': 'Where the action came from: App tab, Store, Run All, unattended task, after restart...',
+ 'Update': 'The update or app offer that changed since the previous scan.',
+ 'Change': 'New, changed or gone since the previous successful scan.',
+ 'Name': 'Application name returned by the shared winget update scan.',
  'ID': 'Exact package identifier returned by winget; used to select the installer.',
  'Id': 'Package identifier from the msstore subset of the shared winget scan.',
  'Installed version': 'Installed version reported by winget; Unknown means winget could not '
@@ -177,7 +213,13 @@ HEADERS = {'Name': 'Application name returned by the shared winget update scan.'
             'restart has already occurred.',
  'Released': 'Release timestamp reported by the Windows Update Agent.'}
 
-FIELDS = {'_filter_edit': 'Filter displayed winget offers by name, identifier or source. This does not '
+FIELDS = {'_stale_hours': 'After this many hours the scan results are marked as stale, so you know to scan again.',
+ '_target_release_edit': 'Feature release to stay on, e.g. 25H2. Pin release writes it to local policy.',
+ '_pause_days': 'Number of days to pause Windows Update (1-35).',
+ '_show_all_btn': 'Switch between the latest 20 entries and the whole record.',
+ '_log_toggle_btn': 'Show or hide the live Run All output.',
+ '_search': 'Filter the entries by the text you type. Only the view changes.',
+ '_filter_edit': 'Filter displayed winget offers by name, identifier or source. This does not '
                  'change the blocklist or limit Update All.',
  '_sched_days': 'Days between unattended maintenance launches. Create / Update Task saves this '
                 'interval; changing it alone does not change the task.',

@@ -1,5 +1,5 @@
 """_RunAllTab — runs the checked maintenance stages (Windows Update / winget /
-Microsoft Store / Cleanup-safe / DISM) in sequence, in one background worker,
+Microsoft Store / Cleanup-safe / DISM) in sequence via ``RunAllController``,
 then writes run history and an HTML maintenance report.
 
 Cancellation is checked between AND within stages — stage_runners.py's per-
@@ -13,24 +13,36 @@ import os
 import time
 from typing import Optional
 
-from PyQt6.QtCore import QElapsedTimer, QThreadPool, QTimer
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QElapsedTimer, Qt, QThreadPool, QTimer
 from PyQt6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-    QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
-from core.worker import COMWorker
 from core.semantic_colors import semantic
 from core.table_ui import set_role
+from core.widget_life import widget_is_valid
 from modules.updates import run_checkpoint
-from modules.updates.operation_guard import maintenance_worker
+from modules.updates.run_all_controller import (
+    MAX_LOG_LINES,
+    STALL_AFTER_S,
+    RunAllController,
+    RunAllSnapshot,
+)
 from .activity_widget import ActivityWidget
 
 logger = logging.getLogger(__name__)
 
-#: No log line for this long during a run is reported as a stall.
-STALL_AFTER_S = 180
+_STAGE_BADGE_MAP = {
+    "pending": ("○ Queued", "muted"),
+    "running": ("⟳ Running", "statusInfo"),
+    "done": ("✓ Done", "statusSuccess"),
+    "reboot_required": ("↻ Reboot req.", "statusWarning"),
+    "partial": ("⚠ Partial", "statusWarning"),
+    "failed": ("✕ Failed", "statusError"),
+    "skipped": ("— Skipped", "muted"),
+    "cancelled": ("— Stopped", "statusWarning"),
+}
 
 
 def format_running_status(phase: str, elapsed_s: float, idle_s: float = 0.0) -> str:
@@ -41,41 +53,61 @@ def format_running_status(phase: str, elapsed_s: float, idle_s: float = 0.0) -> 
 
 
 class _RunAllTab(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, controller: Optional[RunAllController] = None):
         super().__init__(parent)
         self.app = None
-        self._workers: list = []
+        self._controller = controller if controller is not None else RunAllController(parent=self)
+        self._owns_controller = controller is None
+        self._workers = self._controller._workers
         self._last_data: dict = {}
         self._op_timer: Optional[QElapsedTimer] = None
         self._busy_owner = ""
         self._running = False
+        self._starting = False
         self._phase = ""
         self._last_activity = 0.0
+        self._last_report_path: Optional[str] = None
+        self._module_active = True
         self._setup_ui()
+        self._connect_controller()
+
+    def _connect_controller(self) -> None:
+        self._controller.snapshot_changed.connect(self._on_snapshot)
+        self._controller.log_appended.connect(self._on_log)
+        self._controller.run_finished.connect(self._on_run_done)
+        self._controller.run_failed.connect(self._on_run_error)
 
     def set_app(self, app) -> None:
         self.app = app
+        self._controller.set_app(app)
         self._activity.set_app(app)
+
+    def set_module_active(self, active: bool) -> None:
+        self._module_active = bool(active)
 
     def set_maintenance_busy(self, owner) -> None:
         self._busy_owner = owner or ""
         self._sync_run_button()
 
     def _sync_run_button(self) -> None:
-        self._run_btn.setEnabled(not self._busy_owner and not self._running)
+        if not widget_is_valid(self._run_btn):
+            return
+        self._run_btn.setEnabled(not self._busy_owner and not self._running and not self._starting)
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
 
         desc = QLabel(
-            "Runs the checked stages in sequence. Windows Update installs and cleanup "
-            "results are logged to run history; a maintenance report is generated at the end."
+            "Runs the checked stages in sequence in the background (safe to switch tabs or modules). "
+            "Windows Update installs and cleanup results are logged to run history; a maintenance report is generated at the end."
         )
         desc.setWordWrap(True)
         layout.addWidget(desc)
-        self._checkpoint_bar = QWidget()
+
+        self._checkpoint_bar = QFrame()
+        self._checkpoint_bar.setObjectName("noticeBanner")
         chk_layout = QHBoxLayout(self._checkpoint_bar)
-        chk_layout.setContentsMargins(0, 0, 0, 0)
+        chk_layout.setContentsMargins(10, 6, 10, 6)
         self._checkpoint_lbl = QLabel()
         self._checkpoint_lbl.setWordWrap(True)
         self._checkpoint_resume_btn = QPushButton("Resume remaining stages")
@@ -91,7 +123,40 @@ class _RunAllTab(QWidget):
         self._checkpoint_lbl.setVisible(False)
         layout.addWidget(self._checkpoint_bar)
 
+        self._preflight_banner = QFrame()
+        self._preflight_banner.setObjectName("noticeBanner")
+        pf_layout = QHBoxLayout(self._preflight_banner)
+        pf_layout.setContentsMargins(10, 5, 10, 5)
+        self._preflight_lbl = QLabel("")
+        self._preflight_lbl.setWordWrap(True)
+        set_role(self._preflight_lbl, "statusWarning")
+        pf_layout.addWidget(self._preflight_lbl, 1)
+        self._preflight_banner.setVisible(False)
+        layout.addWidget(self._preflight_banner)
+
+        presets_row = QHBoxLayout()
+        presets_row.setSpacing(6)
+        presets_lbl = QLabel("Presets:")
+        set_role(presets_lbl, "muted")
+        presets_row.addWidget(presets_lbl)
+        self._preset_defs = (
+            ("Quick Apps", ("winget", "store")),
+            ("Security & OS", ("wu",)),
+            ("Full Monthly", ("wu", "winget", "store", "cleanup")),
+            ("Deep Clean + DISM", ("wu", "winget", "store", "cleanup", "dism")),
+        )
+        self._preset_btns = []
+        for pname, pstages in self._preset_defs:
+            pbtn = QPushButton(pname)
+            pbtn.setToolTip(f"Select stages: {', '.join(pstages)}")
+            pbtn.clicked.connect(lambda _checked=False, s=pstages: self._apply_preset(s))
+            presets_row.addWidget(pbtn)
+            self._preset_btns.append(pbtn)
+        presets_row.addStretch()
+        layout.addLayout(presets_row)
+
         checks_row = QHBoxLayout()
+        checks_row.setSpacing(6)
         self._chk_wu = QCheckBox("Windows Update")
         self._chk_wu.setChecked(True)
         self._chk_winget = QCheckBox("winget")
@@ -102,38 +167,253 @@ class _RunAllTab(QWidget):
         self._chk_cleanup.setChecked(True)
         self._chk_dism = QCheckBox("DISM WinSxS cleanup")
         self._chk_dism.setChecked(False)
-        for c in (self._chk_wu, self._chk_winget, self._chk_store, self._chk_cleanup, self._chk_dism):
-            checks_row.addWidget(c)
-        checks_row.addStretch()
+        self._stage_checks = (
+            self._chk_wu, self._chk_winget, self._chk_store,
+            self._chk_cleanup, self._chk_dism,
+        )
+        self._stage_badges: dict[str, QLabel] = {}
+        stage_pairs = (
+            ("wu", self._chk_wu),
+            ("winget", self._chk_winget),
+            ("store", self._chk_store),
+            ("cleanup", self._chk_cleanup),
+            ("dism", self._chk_dism),
+        )
+        for key, chk in stage_pairs:
+            card = QFrame()
+            card.setObjectName("card")
+            card.setAccessibleName(f"{chk.text()} stage")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(8, 5, 8, 5)
+            c_lay.setSpacing(2)
+            c_lay.addWidget(chk)
+            badge = QLabel("○ Queued")
+            set_role(badge, "muted")
+            c_lay.addWidget(badge)
+            self._stage_badges[key] = badge
+            checks_row.addWidget(card, 1)
         layout.addLayout(checks_row)
 
         btn_row = QHBoxLayout()
         self._run_btn = QPushButton("Run All")
+        self._run_btn.setObjectName("accentButton")
+        self._pause_btn = QPushButton("Pause")
+        self._pause_btn.setEnabled(False)
+        self._pause_btn.setToolTip("Pause after the current stage finishes")
+        self._pause_btn.clicked.connect(self._do_pause_toggle)
+        self._skip_btn = QPushButton("Skip Stage")
+        self._skip_btn.setEnabled(False)
+        self._skip_btn.setToolTip("Skip the current stage and continue with remaining stages")
+        self._skip_btn.clicked.connect(self._do_skip_stage)
         self._stop_btn = QPushButton("Stop")
+        self._stop_btn.setObjectName("dangerButton")
         self._stop_btn.setEnabled(False)
+        self._stop_btn.setToolTip("Lets the current package finish, then stops remaining stages")
+        self._retry_failed_btn = QPushButton("Retry Failed")
+        self._retry_failed_btn.setVisible(False)
+        self._retry_failed_btn.clicked.connect(self._do_retry_failed)
+        self._chk_dry_run = QCheckBox("Dry Run (Preview)")
+        self._chk_dry_run.setToolTip("Preview which stages would run without installing anything")
+        self._chk_dry_run.toggled.connect(self._on_dry_run_toggled)
         self._report_btn = QPushButton("Generate Maintenance Report")
         self._report_btn.setEnabled(False)
+        self._open_logs_btn = QPushButton("Open Logs")
+        self._open_logs_btn.setToolTip("Open the saved maintenance session logs folder")
+        self._open_logs_btn.clicked.connect(self._do_open_logs)
         self._status_lbl = QLabel("")
         btn_row.addWidget(self._run_btn)
+        btn_row.addWidget(self._pause_btn)
+        btn_row.addWidget(self._skip_btn)
         btn_row.addWidget(self._stop_btn)
+        btn_row.addWidget(self._retry_failed_btn)
+        btn_row.addWidget(self._chk_dry_run)
         btn_row.addWidget(self._report_btn)
+        btn_row.addWidget(self._open_logs_btn)
         btn_row.addStretch()
         btn_row.addWidget(self._status_lbl)
         layout.addLayout(btn_row)
 
+        self._summary_strip = QFrame()
+        self._summary_strip.setObjectName("card")
+        sum_lay = QHBoxLayout(self._summary_strip)
+        sum_lay.setContentsMargins(10, 5, 10, 5)
+        self._summary_lbl = QLabel("")
+        sum_lay.addWidget(self._summary_lbl, 1)
+        self._summary_strip.setVisible(False)
+        layout.addWidget(self._summary_strip)
+
+        log_box = QWidget()
+        log_lay = QVBoxLayout(log_box)
+        log_lay.setContentsMargins(0, 0, 0, 0)
+        log_lay.setSpacing(4)
+        log_hdr = QHBoxLayout()
+        self._log_toggle_btn = QPushButton("▾ Live Output")
+        self._log_toggle_btn.setFlat(True)
+        self._log_toggle_btn.clicked.connect(self._toggle_log)
+        self._copy_log_btn = QPushButton("Copy Log")
+        self._copy_log_btn.clicked.connect(self._copy_log)
+        log_hdr.addWidget(self._log_toggle_btn)
+        log_hdr.addStretch()
+        log_hdr.addWidget(self._copy_log_btn)
+        log_lay.addLayout(log_hdr)
+
         self._log = QPlainTextEdit()
         self._log.setReadOnly(True)
-        self._log.setFont(QFont("Consolas", 9))
-        layout.addWidget(self._log, 1)
+        self._log.setMaximumBlockCount(MAX_LOG_LINES)
+        set_role(self._log, "mono")
+        log_lay.addWidget(self._log, 1)
+
         self._activity = ActivityWidget()
-        layout.addWidget(self._activity, 1)
+        self._splitter = QSplitter(Qt.Orientation.Vertical)
+        self._splitter.addWidget(log_box)
+        self._splitter.addWidget(self._activity)
+        self._splitter.setSizes([260, 220])
+        layout.addWidget(self._splitter, 1)
 
         self._run_btn.clicked.connect(self._do_run)
         self._stop_btn.clicked.connect(self._do_stop)
-        self._report_btn.clicked.connect(self._do_report)
+        self._report_btn.clicked.connect(lambda: self._do_report(open_browser=True))
         self._watch = QTimer(self)
         self._watch.setInterval(5000)
         self._watch.timeout.connect(self._tick_watch)
+
+    def _apply_preset(self, stages: tuple[str, ...]) -> None:
+        if self._running:
+            return
+        stage_map = {
+            "wu": self._chk_wu,
+            "winget": self._chk_winget,
+            "store": self._chk_store,
+            "cleanup": self._chk_cleanup,
+            "dism": self._chk_dism,
+        }
+        for key, chk in stage_map.items():
+            chk.setChecked(key in stages)
+
+    def _do_pause_toggle(self) -> None:
+        if self._controller.snapshot.paused:
+            self._controller.request_resume()
+        else:
+            self._controller.request_pause()
+
+    def _do_skip_stage(self) -> None:
+        self._controller.request_skip_stage()
+        self._skip_btn.setEnabled(False)
+
+    def _do_retry_failed(self) -> None:
+        if self._running:
+            return
+        failed = tuple(
+            stage for stage, st in self._controller.snapshot.stage_states
+            if st in ("failed", "partial")
+        )
+        if not failed:
+            return
+        self._apply_preset(failed)
+        self._retry_failed_btn.setVisible(False)
+        self._do_run()
+
+    def _on_dry_run_toggled(self, checked: bool) -> None:
+        self._run_btn.setText("Preview Run All" if checked else "Run All")
+
+    def _toggle_log(self) -> None:
+        vis = not self._log.isVisible()
+        self._log.setVisible(vis)
+        self._log_toggle_btn.setText("▾ Live Output" if vis else "▸ Live Output (collapsed)")
+
+    def _copy_log(self) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._log.toPlainText())
+            self._status_lbl.setText("Live log copied to clipboard.")
+
+    def _do_open_logs(self) -> None:
+        folder = getattr(self.app, "app_data_dir", None)
+        if not folder:
+            return
+        from pathlib import Path
+        target = Path(folder) / "updates"
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(target))  # noqa: S606
+        except Exception:
+            logger.warning("Could not open updates log folder %s", target, exc_info=True)
+
+    def _update_stage_badges(self, snap: RunAllSnapshot) -> None:
+        if not hasattr(self, "_stage_badges"):
+            return
+        state_map = dict(snap.stage_states)
+        for key, badge in self._stage_badges.items():
+            if not widget_is_valid(badge):
+                continue
+            st = state_map.get(key, "pending")
+            text, role = _STAGE_BADGE_MAP.get(st, ("○ Queued", "muted"))
+            badge.setText(text)
+            set_role(badge, role)
+
+    def refresh_preflight_banner(self) -> None:
+        """Show fast COM-free environment warnings inline before the user clicks Run All."""
+        if not widget_is_valid(self) or not hasattr(self, "_preflight_banner"):
+            return
+        try:
+            from modules.updates.reboot_preflight import is_msi_installer_busy, read_power_status
+            on_battery, pct = read_power_status()
+            msi_busy = is_msi_installer_busy()
+        except Exception:
+            logger.debug("Fast preflight check failed", exc_info=True)
+            return
+        warns = []
+        if on_battery is True:
+            pct_s = f" ({pct}%)" if pct is not None else ""
+            warns.append(f"Running on battery{pct_s} — AC power recommended for OS updates.")
+        if msi_busy:
+            warns.append("Another Windows Installer (MSI) setup is currently active.")
+        if warns:
+            self._preflight_lbl.setText(" · ".join(warns))
+            self._preflight_banner.setVisible(True)
+        else:
+            self._preflight_banner.setVisible(False)
+
+    def _set_stage_checks_enabled(self, enabled: bool) -> None:
+        for c in self._stage_checks:
+            c.setEnabled(enabled)
+
+    def sync_from_controller(self) -> None:
+        """Re-sync UI controls and buffered log from the persistent controller."""
+        if not widget_is_valid(self):
+            return
+        snap = self._controller.snapshot
+        self._update_stage_badges(snap)
+        self.refresh_preflight_banner()
+        self._running = snap.is_active
+        self._set_stage_checks_enabled(not snap.is_active)
+        self._sync_run_button()
+        if snap.state == "cancelling":
+            self._stop_btn.setEnabled(False)
+            self._stop_btn.setText("Stopping…")
+        elif snap.is_active:
+            self._stop_btn.setEnabled(True)
+            self._stop_btn.setText("Stop")
+        else:
+            self._stop_btn.setEnabled(False)
+            self._stop_btn.setText("Stop")
+        if snap.is_active:
+            self._status_lbl.setText(format_running_status(snap.phase, snap.elapsed_s, snap.idle_s))
+            set_role(self._status_lbl, "statusWarning" if snap.stalled else "")
+        elif snap.summary:
+            self._status_lbl.setText(snap.summary)
+            if snap.state == "failed":
+                set_role(self._status_lbl, "statusError")
+            elif snap.reboot_required or snap.failures_count:
+                set_role(self._status_lbl, "statusWarning")
+            else:
+                set_role(self._status_lbl, "")
+        if self._controller.last_data:
+            self._last_data = self._controller.last_data
+            self._report_btn.setEnabled(True)
+        lines = self._controller.log_lines
+        if lines and not self._log.toPlainText().strip():
+            self._log.setPlainText("\n".join(lines))
 
     def _selected_stages(self):
         stages = []
@@ -150,6 +430,8 @@ class _RunAllTab(QWidget):
         return stages
 
     def _on_resume_checkpoint(self) -> None:
+        if self._running or self._starting:
+            return
         folder = getattr(self.app, "app_data_dir", None)
         run = run_checkpoint.unfinished(folder)
         if not run:
@@ -179,6 +461,8 @@ class _RunAllTab(QWidget):
 
     def refresh_checkpoint_note(self) -> None:
         """Say so when the last run never finished, without blocking anything."""
+        if not widget_is_valid(self):
+            return
         folder = getattr(self.app, "app_data_dir", None)
         run = run_checkpoint.unfinished(folder)
         if run is None:
@@ -264,17 +548,25 @@ class _RunAllTab(QWidget):
         return clicked is run_anyway
 
     def _do_run(self):
-        if self.app is None:
+        if self.app is None or self._running or self._starting:
             return
         stages = self._selected_stages()
         if not stages:
             self._status_lbl.setText("Select at least one stage.")
             return
-        if not self._confirm_preflight():
-            return
+        self._starting = True
+        self._sync_run_button()
+        try:
+            if not self._confirm_preflight():
+                return
+        finally:
+            self._starting = False
+            self._sync_run_button()
 
         self._running = True
+        self._set_stage_checks_enabled(False)
         self._run_btn.setEnabled(False)
+        self._stop_btn.setText("Stop")
         self._stop_btn.setEnabled(True)
         self._report_btn.setEnabled(False)
         self._log.clear()
@@ -286,69 +578,47 @@ class _RunAllTab(QWidget):
         self._op_timer.start()
         self._watch.start()
 
-        app = self.app
-
-        # A cancelled Worker emits `cancelled`, never `result`: the stages
-        # already run live here so Stop still records and reports them.
-        data = {}
-        lines = []
-
-        @maintenance_worker("Updates install")
-        def _run(worker):
-            from modules.updates.stage_runners import STAGE_LABELS, STAGE_RUNNERS, finalize_run, write_session_log
-            def log(line):
-                lines.append(line)
-                worker.signals.log_line.emit(line)
-            run_checkpoint.begin(app.app_data_dir, stages, "run_all")
-            for stage in stages:
-                if worker.is_cancelled:
-                    log("Cancelled.")
-                    break
-                log(f"--- stage: {STAGE_LABELS.get(stage, stage)} ---")
-                run_checkpoint.stage_start(app.app_data_dir, stage)
-                fn = STAGE_RUNNERS[stage]
-                try:
-                    data[stage] = fn(
-                        app,
-                        log,
-                        lambda: worker.is_cancelled,
-                    )
-                    run_checkpoint.stage_complete(app.app_data_dir, stage)
-                except Exception as e:
-                    logger.exception("Stage %s failed", stage)
-                    log(f"Stage {stage} failed: {e}")
-                    data[stage] = {"error": str(e)}
-                if any(r.get("state") == "STILL RUNNING" for r in data[stage].get("results", [])):
-                    log("Remaining stages stopped: installer completion unknown.")
-                    break
-            finalize_run(data)
-            try:
-                data["session_log"] = write_session_log(app.app_data_dir, data, lines)
-            except OSError:
-                logger.warning("Could not write maintenance session log", exc_info=True)
-            run_checkpoint.finish(app.app_data_dir,
-                                  "cancelled" if worker.is_cancelled else "completed")
-            return dict(data)
-
-        w = COMWorker(_run)
-        w.signals.log_line.connect(self._on_log)
-        w.signals.result.connect(self._on_run_done)
-        w.signals.error.connect(self._on_run_error)
-        def _cancelled():
-            from core.widget_life import widget_is_valid
-            if widget_is_valid(self):       # a closure: Qt cannot auto-disconnect it
-                self._on_run_done(dict(data), cancelled=True)
-        w.signals.cancelled.connect(_cancelled)
-        self._workers.append(w)
-        QThreadPool.globalInstance().start(w)
+        started = self._controller.start(stages, dry_run=self._chk_dry_run.isChecked())
+        if not started:
+            self._running = False
+            self._watch.stop()
+            self._set_stage_checks_enabled(True)
+            self._sync_run_button()
+            self._stop_btn.setEnabled(False)
 
     def _do_stop(self):
-        for w in self._workers:
-            w.cancel()
-        self._stop_btn.setEnabled(False)
+        self._controller.request_stop()
+        if widget_is_valid(self._stop_btn):
+            self._stop_btn.setEnabled(False)
+            self._stop_btn.setText("Stopping…")
+
+    def _on_snapshot(self, snap: RunAllSnapshot) -> None:
+        if not widget_is_valid(self):
+            return
+        self._update_stage_badges(snap)
+        self._running = snap.is_active
+        if hasattr(self, "_pause_btn"):
+            self._pause_btn.setEnabled(snap.is_active and snap.state != "cancelling")
+            self._pause_btn.setText("Resume" if snap.paused else "Pause")
+        if hasattr(self, "_skip_btn"):
+            self._skip_btn.setEnabled(snap.state == "running")
+        if snap.state == "cancelling":
+            self._stop_btn.setEnabled(False)
+            self._stop_btn.setText("Stopping…")
+        if snap.is_active:
+            self._status_lbl.setText(format_running_status(snap.phase, snap.elapsed_s, snap.idle_s))
+            set_role(self._status_lbl, "statusWarning" if (snap.stalled or snap.paused) else "")
+        else:
+            failed_stages = [s for s, st in snap.stage_states if st in ("failed", "partial")]
+            if hasattr(self, "_retry_failed_btn"):
+                self._retry_failed_btn.setVisible(bool(failed_stages))
+                if failed_stages:
+                    self._retry_failed_btn.setText(f"Retry {len(failed_stages)} Failed Stage(s)")
 
     def _on_log(self, line: str) -> None:
-        """Show log lines; turn "Phase: x" markers into the running status."""
+        """Show log lines; turn 'Phase: x' markers into the running status."""
+        if not widget_is_valid(self):
+            return
         self._last_activity = time.monotonic()
         if line.startswith("Phase: "):
             self._phase = line[len("Phase: "):].strip().capitalize()
@@ -357,7 +627,7 @@ class _RunAllTab(QWidget):
         self._log.appendPlainText(line)
 
     def _update_running_status(self) -> None:
-        if not self._running or self._op_timer is None:
+        if not widget_is_valid(self) or not self._running or self._op_timer is None:
             return
         elapsed = self._op_timer.elapsed() / 1000
         idle = time.monotonic() - self._last_activity
@@ -367,11 +637,27 @@ class _RunAllTab(QWidget):
     def _tick_watch(self) -> None:
         self._update_running_status()
 
+    def _is_visible_to_user(self) -> bool:
+        if not self._module_active or not self.isVisible():
+            return False
+        win = self.window()
+        if win is not None and hasattr(win, "isActiveWindow"):
+            try:
+                return bool(win.isActiveWindow())
+            except Exception:
+                logger.warning("_is_visible_to_user: falling back after an error", exc_info=True)
+                return True
+        return True
+
     def _on_run_done(self, data: dict, cancelled: bool = False) -> None:
+        if not widget_is_valid(self):
+            return
         self._activity.refresh()
         self._running = False
         self._watch.stop()
+        self._set_stage_checks_enabled(True)
         self._run_btn.setEnabled(not self._busy_owner)
+        self._stop_btn.setText("Stop")
         self._stop_btn.setEnabled(False)
         self._report_btn.setEnabled(True)
         set_role(self._status_lbl, "")
@@ -384,26 +670,43 @@ class _RunAllTab(QWidget):
         self._status_lbl.setText(("Stopped -- the stages already run are reported."
                                   if cancelled else f"Run incomplete: {len(failures)} problem(s)." if failures
                                   else "Run complete.") + held_note)
+        if hasattr(self, "_summary_strip") and hasattr(self, "_summary_lbl"):
+            wu_n = int(self._last_data.get("wu_installed") or 0)
+            apps_n = int(self._last_data.get("apps_confirmed") or 0)
+            freed_mb = (int(self._last_data.get("cleanup_freed") or 0)) / (1024 * 1024)
+            elapsed_s = int(self._controller.snapshot.elapsed_s)
+            mins, secs = divmod(elapsed_s, 60)
+            self._summary_lbl.setText(
+                f"Summary — WU installed: {wu_n}  ·  Apps updated: {apps_n}  ·  "
+                f"Problems: {len(failures)}  ·  Freed: {freed_mb:.1f} MB  ·  Duration: {mins}m {secs:02d}s"
+            )
+            self._summary_strip.setVisible(True)
 
-        from modules.updates.history_writer import append_run
-        append_run(
-            self.app.app_data_dir,
-            freed_bytes=self._last_data.get("cleanup_freed", 0),
-            updates_installed=self._last_data.get("wu_installed", 0),
-            winget_count=self._last_data.get("apps_confirmed"),
-            apps_need_you=self._last_data.get("apps_need_you"),
-            machine_restart_pending=self._last_data.get("machine_restart_pending"),
-            pending_restart=self._last_data.get("wu_pending_restart", 0),
-        )
+        folder = getattr(self.app, "app_data_dir", None)
+        if folder is not None:
+            from modules.updates.history_writer import append_run
+            append_run(
+                folder,
+                freed_bytes=self._last_data.get("cleanup_freed", 0),
+                updates_installed=self._last_data.get("wu_installed", 0),
+                winget_count=self._last_data.get("apps_confirmed"),
+                apps_need_you=self._last_data.get("apps_need_you"),
+                machine_restart_pending=self._last_data.get("machine_restart_pending"),
+                pending_restart=self._last_data.get("wu_pending_restart", 0),
+            )
 
-        self._do_report()
+        self._do_report(open_browser=self._is_visible_to_user())
         self._maybe_toast()
 
     def _on_run_error(self, err: str) -> None:
+        if not widget_is_valid(self):
+            return
         self._activity.refresh()
         self._running = False
         self._watch.stop()
+        self._set_stage_checks_enabled(True)
         self._run_btn.setEnabled(not self._busy_owner)
+        self._stop_btn.setText("Stop")
         self._stop_btn.setEnabled(False)
         set_role(self._status_lbl, "statusError")
         self._status_lbl.setText(f"Error: {err}")
@@ -413,35 +716,45 @@ class _RunAllTab(QWidget):
         from modules.updates.stage_runners import normalize_stage_data
         return normalize_stage_data(data)
 
-    def _do_report(self):
+    def _do_report(self, open_browser: bool = True):
         if self.app is None:
+            return
+        folder = getattr(self.app, "app_data_dir", None)
+        if folder is None:
             return
         from modules.updates.history_writer import load_history
         from modules.updates.report_generator import render_update_report_html, write_report
 
-        history = load_history(self.app.app_data_dir)
+        history = load_history(folder)
         html_text = render_update_report_html(self._last_data, history)
-        path = write_report(self.app.app_data_dir, html_text)
+        path = write_report(folder, html_text)
         self._report_btn.setEnabled(True)
         if path is None:
             self._log.appendPlainText("Report not written — low disk space (see log for details).")
             return
+        self._last_report_path = str(path)
+        self._controller.set_report_path(self._last_report_path)
         self._log.appendPlainText(f"Report written: {path}")
-        try:
-            os.startfile(path)  # noqa: S606 — user-initiated, opening our own report
-        except Exception:
-            logger.warning("Could not auto-open report %s", path, exc_info=True)
+        if open_browser:
+            try:
+                os.startfile(path)  # noqa: S606 — user-initiated, opening our own report
+            except Exception:
+                logger.warning("Could not auto-open report %s", path, exc_info=True)
 
     def _maybe_toast(self):
         if self._op_timer is None or self.app is None:
             return
         if self._op_timer.elapsed() <= 20_000:
             return
-        if not self.app.config.get("app.toast_on_long_ops", True):
+        cfg = getattr(self.app, "config", None)
+        if cfg is not None and not cfg.get("app.toast_on_long_ops", True):
+            return
+        bus = getattr(self.app, "event_bus", None)
+        if bus is None:
             return
         from core.events import NOTIFY_BALLOON, BalloonNotifyData
         from modules.updates.unattended_runner import completion_message
-        self.app.event_bus.publish(
+        bus.publish(
             NOTIFY_BALLOON,
             BalloonNotifyData(
                 title="Maintenance run complete",
@@ -453,6 +766,4 @@ class _RunAllTab(QWidget):
 
     def _cancel_all(self) -> None:
         self._watch.stop()
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        self._controller.shutdown()

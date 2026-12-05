@@ -94,6 +94,7 @@ def test_unreadable_history_is_not_reported_as_patched():
     assert findings[0].title == "Update history could not be read"
 
 
+@pytest.mark.real_machine
 def test_real_machine_history_reads_unelevated():
     import pythoncom
     pythoncom.CoInitialize()

@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog,
 from PyQt6.QtCore import Qt
 
 from core.table_ui import set_role
+from core.widget_life import widget_is_valid
 from core.worker import Worker
 from ui.error_banner import ErrorBanner
 from ui.table_style import apply_table_style
@@ -89,6 +90,7 @@ class SessionTab(QWidget):
         self._auto_spin = QSpinBox(controls)
         self._auto_spin.setRange(0, 24 * 60)
         self._auto_spin.setSuffix(" min (0 = never)")
+        self._auto_spin.setToolTip("Turn Game Mode OFF automatically after this many minutes. 0 never does.")
         self._auto_spin.valueChanged.connect(self._auto_changed)
         form.addRow("Auto-OFF after", self._auto_spin)
         self._restore_cb = QCheckBox("Create a restore point before ON", controls)
@@ -103,6 +105,7 @@ class SessionTab(QWidget):
         self._grace_spin = QSpinBox(controls)
         self._grace_spin.setRange(0, 120)
         self._grace_spin.setSuffix(" s grace")
+        self._grace_spin.setToolTip("Seconds a program gets to close politely before it is ended (only when force-close is ticked).")
         self._grace_spin.valueChanged.connect(self._setting_changed)
         form.addRow("Close grace", self._grace_spin)
         self._priority = QComboBox(controls)
@@ -174,12 +177,14 @@ class SessionTab(QWidget):
         self._retention_spin = QSpinBox(controls)
         self._retention_spin.setRange(1, 1000)
         self._retention_spin.setSuffix(" sessions kept")
+        self._retention_spin.setToolTip("How many Game Mode sessions the History tab keeps; older ones are trimmed.")
         self._retention_spin.valueChanged.connect(self._setting_changed)
         form.addRow("History", self._retention_spin)
         self._handle_target = QSpinBox(controls)
         self._handle_target.setRange(0, 1000000)
         self._handle_target.setSingleStep(5000)
         self._handle_target.setSuffix(" handles target (0 = off)")
+        self._handle_target.setToolTip("Warn when the handle count after ON is still above this number. 0 turns the warning off; nothing extra is closed.")
         self._handle_target.valueChanged.connect(self._setting_changed)
         form.addRow("Session target", self._handle_target)
         self._bound = QComboBox(controls)

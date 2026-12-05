@@ -212,6 +212,16 @@ def record_from_entry(entry: SoftwareEntry, msi: Dict[str, Tuple[str, str, str]]
     if kind != m.DESKTOP and entry.product_code:
         leftovers += msi_registration_keys(entry.product_code)
     location = (entry.install_location or "").strip().strip('"')
+    removable = True
+    if kind == m.DESKTOP:
+        # Settings > Apps greys Uninstall out on these; offering it here only
+        # leads to a failure (NoRemove=1, or nothing at all to run).
+        if _value(hive, path, "NoRemove") == 1:
+            removable = False
+            reason = "Its publisher marks it NoRemove: Windows offers no uninstall for it."
+        elif not (entry.uninstall_string or "").strip() and not entry.product_code:
+            removable = False
+            reason = "It registers no uninstaller, so there is nothing to run to remove it."
     if kind == m.DEFECT and location and os.path.isdir(location):
         leftovers += (location,)
     return m.AppRecord(
@@ -221,7 +231,7 @@ def record_from_entry(entry: SoftwareEntry, msi: Dict[str, Tuple[str, str, str]]
         installed=datetime.combine(installed, datetime.min.time()) if installed else None,
         files_bytes=size_kb * 1024 if size_kb > 0 else None,
         available=m.FOR_YOU if entry.type_ == "User" else m.FOR_PC,
-        hidden=entry.system_component, removable=True, install_location=location,
+        hidden=entry.system_component, removable=removable, install_location=location,
         icon_path=icon, registry_key=key, product_code=entry.product_code,
         uninstall_string=entry.uninstall_string, modify_path=modify,
         windows_installer=entry.windows_installer,

@@ -201,6 +201,7 @@ class Sampler:
             sw = ps.swap_memory()
             sw_percent = sw.percent
         except Exception:
+            logger.warning("sample: falling back after an error", exc_info=True)
             sw_percent = 0.0
         sample = {
             "at": round(time.time(), 1),

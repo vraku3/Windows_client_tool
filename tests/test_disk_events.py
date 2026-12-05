@@ -1,4 +1,5 @@
 """Disk-related System log events (Get-WinEvent). No Qt."""
+import pytest
 import subprocess
 
 from modules.disk_health import disk_events as de
@@ -90,6 +91,7 @@ def test_volsnap_and_partmgr_events():
     assert "shadow storage" in de.EVENT_MEANINGS[36].lower()
 
 
+@pytest.mark.real_machine
 def test_real_disk_events_are_readable_on_this_machine():
     events = de.read_disk_events()
     assert events is not None

@@ -315,6 +315,7 @@ def scan_dump_files(system_root_path: Optional[str] = None) -> List[DumpFileEntr
                         if entry.is_file() and entry.name.lower().endswith(".dmp"):
                             _add_file(entry.path, "Minidump")
                     except OSError:
+                        logger.debug("scan_dump_files: OSError ignored", exc_info=True)
                         continue
     except (PermissionError, OSError) as exc:
         logger.debug("Skipping Minidump scan (%s): %s", minidump_dir, exc)

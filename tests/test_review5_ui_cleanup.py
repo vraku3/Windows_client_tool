@@ -143,7 +143,7 @@ def test_detail_paths_scroll_with_actions_accessible(qapp):
     pane.show()
     qapp.processEvents()
     assert scroll.verticalScrollBar().maximum() > 0
-    assert len(pane.path_buttons) == 120
+    assert len(pane.path_buttons) == 160  # Open folder, TreeSize, Copy path, Exclude… per path
     assert all(button.toolTip() and button.accessibleName() for button in pane.path_buttons)
     received = []
     pane.copy_path.connect(received.append)

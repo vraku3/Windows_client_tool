@@ -30,12 +30,14 @@ logger = logging.getLogger(__name__)
 try:
     from ui.log_table_widget import sanitize_log_text as _ui_sanitize_log_text
 except Exception:
+    logger.warning("diagnostic_packager: falling back after an error", exc_info=True)
     _ui_sanitize_log_text = None
 
 # Try importing match_suggested_fix from core.diagnostic_bridge
 try:
     from core.diagnostic_bridge import match_suggested_fix
 except Exception:
+    logger.warning("diagnostic_packager: falling back after an error", exc_info=True)
     match_suggested_fix = None
 
 

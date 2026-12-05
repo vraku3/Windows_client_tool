@@ -15,6 +15,11 @@ GAME_MODE_COMMAND = "game_mode.command"
 #: whenever ConfigManager.save() could not write the settings.
 CONFIG_SAVE_FAILED = "config.save_failed"
 DEBLOAT_ITEMS_REMOVED = "debloat.items_removed"
+RUN_ALL_STATE_CHANGED = "updates.run_all.state_changed"
+RUN_ALL_LOG_LINE = "updates.run_all.log_line"
+RUN_ALL_STOP_REQUESTED = "updates.run_all.stop_requested"
+RUN_ALL_DISMISSED = "updates.run_all.dismissed"
+UPDATES_SCAN_COMPLETED = "updates.scan_completed"
 
 # Typed payloads
 

@@ -130,6 +130,7 @@ def correlate_with_app_errors(service_crashes: List[ServiceCrashEvent], max_app_
         if res.returncode != 0 or not res.stdout.strip():
             return
     except Exception:
+        logger.warning("correlate_with_app_errors: falling back after an error", exc_info=True)
         return
 
     raw_xml = res.stdout.strip()

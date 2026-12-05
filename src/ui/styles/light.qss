@@ -589,13 +589,22 @@ QLabel#moduleIntro {
 }
 
 /* ---- Monitor Control ---- */
-QLabel#noticeBanner {
+QLabel#noticeBanner, QFrame#noticeBanner {
     background-color: #f5ecd4;
     color: #824e00;
     border: 1px solid #c9ad63;
     border-radius: 6px;
     padding: 6px 10px;
 }
+QFrame#bgTaskBanner {
+    background-color: #f4f2ed;
+    border-bottom: 1px solid #cbc6bc;
+    border-left: 3px solid #1d5491;
+    padding: 4px 10px;
+}
+QFrame#bgTaskBanner[state="warning"] { border-left-color: #824e00; }
+QFrame#bgTaskBanner[state="success"] { border-left-color: #176632; }
+QFrame#bgTaskBanner[state="error"]   { border-left-color: #b3202a; }
 QWidget#adminBanner {
     background-color: #f2e6c4;
     border-bottom: 1px solid #c9ad63;

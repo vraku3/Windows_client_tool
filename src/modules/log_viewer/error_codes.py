@@ -434,6 +434,7 @@ def describe(code: int) -> str:
         try:
             message = ctypes.FormatError(unsigned & 0xFFFF).strip()
         except Exception:                           # noqa: BLE001
+            logger.debug("describe: falling back after an error", exc_info=True)
             message = ""
         if message and not message.lower().startswith("unknown error"):
             return message
@@ -443,6 +444,7 @@ def describe(code: int) -> str:
         try:
             message = ctypes.FormatError(unsigned).strip()
         except Exception:                           # noqa: BLE001
+            logger.debug("describe: falling back after an error", exc_info=True)
             message = ""
         if message and not message.lower().startswith("unknown error"):
             return message
@@ -453,6 +455,7 @@ def describe(code: int) -> str:
 
         decoded = decode_wu_error(unsigned)
     except Exception:                               # noqa: BLE001
+        logger.debug("describe: falling back after an error", exc_info=True)
         return ""
 
     if decoded and " - " in decoded:

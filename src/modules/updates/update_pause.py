@@ -46,17 +46,52 @@ def pause_values(days: int = 7, now: Optional[datetime] = None) -> Dict[str, str
     }
 
 
-def read_pause(reg=winreg) -> Tuple[Optional[str], str]:
-    """(expiry string, reason) for the UX pause; ("", None) when not paused."""
+def _is_expired(expiry_str: str, now: Optional[datetime] = None) -> bool:
+    if not expiry_str:
+        return True
     try:
-        key = reg.OpenKey(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_READ)
+        parsed = datetime.fromisoformat(expiry_str.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        return parsed <= current
+    except ValueError:
+        return False
+
+
+def is_pause_active(expiry_str: Optional[str], now: Optional[datetime] = None) -> bool:
+    """Return True if ``expiry_str`` is a valid future UTC timestamp."""
+    if not expiry_str:
+        return False
+    return not _is_expired(expiry_str, now=now)
+
+
+def read_pause(
+    reg=winreg,
+    *,
+    active_only: bool = False,
+    now: Optional[datetime] = None,
+) -> Tuple[Optional[str], str]:
+    """(expiry string, reason) for the UX pause; (None, '') when not paused.
+
+    When ``active_only=True``, expired timestamps in the past are treated as
+    not paused and returned as ``(None, '')``.
+    """
+    wow64 = getattr(reg, "KEY_WOW64_64KEY", 0)
+    try:
+        key = reg.OpenKey(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_READ | wow64)
     except FileNotFoundError:
         return None, ""
     except OSError as exc:
         return None, f"Could not read the pause state: {exc}"
     try:
         value, _kind = reg.QueryValueEx(key, "PauseUpdatesExpiryTime")
-        return str(value or ""), ""
+        text = str(value or "")
+        if not text:
+            return None, ""
+        if active_only and _is_expired(text, now=now):
+            return None, ""
+        return text, ""
     except FileNotFoundError:
         return None, ""
     except OSError as exc:
@@ -67,8 +102,9 @@ def read_pause(reg=winreg) -> Tuple[Optional[str], str]:
 
 def pause_updates(days: int = 7, now: Optional[datetime] = None, reg=winreg) -> Tuple[bool, str]:
     values = pause_values(days, now)
+    wow64 = getattr(reg, "KEY_WOW64_64KEY", 0)
     try:
-        key = reg.CreateKeyEx(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_SET_VALUE)
+        key = reg.CreateKeyEx(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_SET_VALUE | wow64)
     except OSError as exc:
         return False, f"Could not pause updates (run as administrator): {exc}"
     try:
@@ -82,8 +118,9 @@ def pause_updates(days: int = 7, now: Optional[datetime] = None, reg=winreg) -> 
 
 
 def resume_updates(reg=winreg) -> Tuple[bool, str]:
+    wow64 = getattr(reg, "KEY_WOW64_64KEY", 0)
     try:
-        key = reg.OpenKey(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_SET_VALUE)
+        key = reg.OpenKey(reg.HKEY_LOCAL_MACHINE, UX_KEY, 0, reg.KEY_SET_VALUE | wow64)
     except FileNotFoundError:
         return True, "No Windows Update pause was configured."
     except OSError as exc:

@@ -168,6 +168,19 @@ class DiagnoseModule(CompositeModule):
         triage_menu.addAction("Event Storm & Service Crash Triage").triggered.connect(lambda: self.apply_triage_preset("storm"))
         triage_menu.addSeparator()
         triage_menu.addAction("Reset All Filters & Sync Window").triggered.connect(lambda: self.apply_triage_preset("reset"))
+        _triage_help = {
+            "Windows Update Failure Triage": "Open the Windows Update log tab with its failures preset.",
+            "BSOD / Kernel Crash Dumps Triage": "Open Crash Dumps and filter Event Viewer to kernel crashes and unexpected restarts.",
+            "CBS & Servicing Corruption Triage": "Open the CBS log tab filtered to servicing errors and corruption.",
+            "Application Crash & Hang Triage": "Filter the logs to application crashes and hangs.",
+            "Event Storm & Service Crash Triage": "Filter the logs to repeated events and service crashes.",
+            "Reset All Filters & Sync Window": "Clear every triage filter and line the tabs up on the same time window.",
+        }
+        for action in triage_menu.actions():
+            tip = _triage_help.get(action.text())
+            if tip:
+                action.setToolTip(tip)
+                action.setStatusTip(tip)
 
         self._triage_btn.setMenu(triage_menu)
         action_row.addWidget(self._triage_btn)

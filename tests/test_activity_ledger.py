@@ -136,7 +136,7 @@ def test_manual_winget_persists_inside_worker(tmp_path, monkeypatch, qapp):
     tab.set_app(SimpleNamespace(app_data_dir=tmp_path, config=SimpleNamespace(get=lambda k, d=None: d)))
     tab._updates = [ui.AppUpdate("App", "Vendor.App", "1", "2", "winget")]
     monkeypatch.setattr(tab, "_on_update_done", lambda results: None)
-    monkeypatch.setattr(ui, "install_update", lambda *a, **k: ui.UpdateOutcome("Vendor.App", "FAILED", "Installer refused"))
+    monkeypatch.setattr("modules.updates.app_updates_tab.install_update", lambda *a, **k: ui.UpdateOutcome("Vendor.App", "FAILED", "Installer refused"))
     tab._run_updates(["Vendor.App"])
     saved = ledger.load_activity(tmp_path)[0]
     assert saved["context"] == "manual" and saved["outcome"] == "FAILED"
@@ -160,7 +160,7 @@ def test_manual_wu_persists_inside_worker(tmp_path, monkeypatch, qapp):
         result = ui.InstallResult("KB1", "Patch", True, 0, "Success", False, 2)
         kwargs["result_cb"](result)
         return [result]
-    monkeypatch.setattr(ui, "install_updates_iter", install)
+    monkeypatch.setattr("modules.updates.win_updates_tab.install_updates_iter", install)
     tab._do_install()
     saved = ledger.load_activity(tmp_path)[0]
     assert saved["context"] == "manual" and saved["outcome"] == "UPDATED"

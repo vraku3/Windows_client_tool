@@ -49,6 +49,9 @@ class _StorageFootprintPanel(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         self._check_btn = QPushButton("Check storage features")
+        self._check_btn.setToolTip(
+            "Reads the hibernation file, CompactOS state and WSL2/Docker VHDX disks. "
+            "Changes nothing.")
         self._check_btn.clicked.connect(self._refresh)
         self._hiber_btn = QPushButton("Disable Hibernation")
         self._hiber_btn.setEnabled(False)
@@ -77,6 +80,9 @@ class _StorageFootprintPanel(QWidget):
         self._vhdx_combo = QComboBox()
         self._vhdx_combo.setMinimumWidth(340)
         self._vhdx_combo.addItem("No WSL2 / Docker VHDX scanned yet", "")
+        self._vhdx_combo.setToolTip(
+            "WSL2 and Docker virtual disks found by Check storage features. "
+            "Pick one to compact.")
         self._vhdx_combo.setEnabled(False)
         self._vhdx_btn = QPushButton("Compact VHDX…")
         self._vhdx_btn.setEnabled(False)

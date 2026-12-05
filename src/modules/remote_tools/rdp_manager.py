@@ -412,6 +412,7 @@ def _delete_reg_tree(winreg_mod: Any, root: Any, subkey: str) -> int:
                     child_names.append(winreg_mod.EnumKey(key, idx))
                     idx += 1
                 except OSError:
+                    logger.debug("_delete_reg_tree: OSError ignored", exc_info=True)
                     break
             for child in child_names:
                 child_path = f"{subkey}\\{child}"
@@ -448,13 +449,14 @@ def clear_mstsc_history() -> Tuple[bool, str]:
                         value_names.append(name)
                         idx += 1
                     except OSError:
+                        logger.debug("clear_mstsc_history: OSError ignored", exc_info=True)
                         break
                 for name in value_names:
                     if name.upper().startswith("MRU"):
                         winreg.DeleteValue(key, name)
                         mru_cleared += 1
         except FileNotFoundError:
-            pass
+            logger.debug("clear_mstsc_history: FileNotFoundError ignored", exc_info=True)
 
         servers_cleared = _delete_reg_tree(
             winreg, winreg.HKEY_CURRENT_USER, _MSTSC_SERVERS_KEY

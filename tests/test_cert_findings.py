@@ -1,3 +1,4 @@
+import pytest
 import datetime
 
 from modules.certificate_viewer import cert_findings as cf
@@ -88,6 +89,7 @@ def test_chips_count_exportable_private_key():
     assert counts["Has private key"] == 2
 
 
+@pytest.mark.real_machine
 def test_real_personal_store_private_keys_report_exportability_or_na():
     # Probed live 2026-10-01: every CurrentUser\\My cert on this machine is a
     # device-bound WHfB/device-trust cert (CN is a GUID), backed by a CNG key
@@ -119,6 +121,7 @@ def test_findings_text_and_details():
     assert "Thumbprint: AB CD" in cf.details_text(mk())
 
 
+@pytest.mark.real_machine
 def test_real_root_store_has_plausible_fields():
     certs = fetch_certs("ROOT", "machine")
     assert len(certs) > 10
@@ -127,6 +130,7 @@ def test_real_root_store_has_plausible_fields():
     assert all(c.key_size == 0 or 256 <= c.key_size <= 16384 for c in certs)
 
 
+@pytest.mark.real_machine
 def test_real_machine_has_expired_root_anchors_still_trusted():
     # Measured on this machine 2026-09-27: LocalMachine\Root carries 6 of 46
     # entries past their own NotAfter (two since 1999/2000, e.g. "Microsoft
@@ -152,6 +156,7 @@ def test_future_not_before_is_not_yet_valid():
     assert not cf.is_not_yet_valid(c_valid)
 
 
+@pytest.mark.real_machine
 def test_real_user_root_store_fetch():
     certs = fetch_certs("ROOT", "user")
     assert len(certs) > 5

@@ -28,27 +28,32 @@ def exclude_ambient_icu(analysis) -> None:
 
 
 def normalize_pywin32_binaries(analysis) -> None:
-    """Ensure pywin32 system DLLs (pythoncom, pywintypes) are placed at the application root.
+    """Move pywin32 system DLLs (pythoncom, pywintypes) to the application root.
 
     PyInstaller's contrib hooks place pythoncomXX.dll and pywintypesXX.dll into
     the 'pywin32_system32' subfolder. In frozen mode, pywintypes checks sys.path
-    (where sys._MEIPASS is the primary entry). Placing them at the root (.)
-    alongside all other binaries ensures they are immediately accessible and
-    consistently located, while retaining the pywin32_system32 mapping for
-    backward compatibility.
+    (where sys._MEIPASS is the primary entry).
+
+    IMPORTANT: Move rather than duplicate. Keeping a copy in BOTH root and
+    'pywin32_system32' causes Windows to load two distinct instances of
+    pywintypesXX.dll when a win32*.pyd extension loads one path and
+    `import pywintypes` loads the other. That splits `PyWinExc_ApiError` into
+    two unrelated exception classes, so `win32service.error is not pywintypes.error`
+    and `except pywintypes.error:` silently fails to catch win32service errors
+    (e.g. OpenService 1060 in Game Mode).
     """
     new_binaries = []
     seen = set()
     for dest, src, typ in analysis.binaries:
         dest_clean = dest.replace('/', '\\')
         if dest_clean.lower().startswith('pywin32_system32\\'):
-            root_dest = os.path.basename(dest_clean)
-            if root_dest not in seen:
-                seen.add(root_dest)
-                new_binaries.append((root_dest, src, typ))
-        if dest not in seen:
-            seen.add(dest)
-            new_binaries.append((dest, src, typ))
+            target = os.path.basename(dest_clean)
+        else:
+            target = dest
+        key = target.replace('/', '\\').lower()
+        if key not in seen:
+            seen.add(key)
+            new_binaries.append((target, src, typ))
     analysis.binaries = type(analysis.binaries)(new_binaries)
 
 
@@ -392,7 +397,7 @@ HIDDEN_IMPORTS = [
     "modules.thermal_control.engine.lhm_bridge",
     "core.memory_standby",
     "core.wmi_cache",
-    "modules.hardware_info.pcie_nvme_auditor",
+    "modules.hardware_inventory.pcie_nvme_auditor",
     "modules.security_hub.security_hub_module",
     "modules.hardware_hub.hardware_hub_module",
     "modules.utilities_hub.utilities_hub_module",

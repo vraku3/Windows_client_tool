@@ -16,7 +16,7 @@ from modules.diagnose.service_crash_correlation import (
     correlate_with_app_errors,
     get_recent_service_crashes,
 )
-from modules.process.wct_engine import inspect_thread_wait_chain
+from modules.process_explorer.wct_engine import inspect_thread_wait_chain
 
 
 class TestBatch2Engines(unittest.TestCase):

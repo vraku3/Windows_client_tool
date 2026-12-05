@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from ui.log_pane import LogPane
 from .telemetry import (
     METRICS_JSONL,
@@ -67,7 +67,7 @@ class WaveMetricsTab(QWidget):
 
     def cancel(self) -> None:
         if self._running_worker is not None:
-            self._running_worker.cancel()
+            retire([self._running_worker])  # keeps it alive until its own finished
             self._running_worker = None
         if hasattr(self, "_pane") and self._pane is not None:
             if hasattr(self._pane, "cancel"):

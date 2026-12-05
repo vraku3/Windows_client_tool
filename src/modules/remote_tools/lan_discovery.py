@@ -371,12 +371,12 @@ def probe_remote_ports(
             if sock.connect_ex((ip, int(port))) == 0:
                 open_ports.append(int(port))
         except OSError:
-            pass
+            logger.debug("probe_remote_ports: OSError ignored", exc_info=True)
         finally:
             try:
                 sock.close()
             except OSError:
-                pass
+                logger.debug("probe_remote_ports: OSError ignored", exc_info=True)
     return open_ports
 
 

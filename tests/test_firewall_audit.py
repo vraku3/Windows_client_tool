@@ -245,6 +245,7 @@ def test_group_summary_treats_a_literal_third_party_group_as_non_builtin():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
+@pytest.mark.real_machine
 def test_real_registry_has_a_mixed_state_group_worth_a_bulk_toggle():
     """Measured on this real machine (529 rules, 109 named groups): exactly
     three groups are mixed -- Network Discovery (22 enabled / 30 disabled),
@@ -267,6 +268,7 @@ def test_real_registry_has_a_mixed_state_group_worth_a_bulk_toggle():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows registry")
+@pytest.mark.real_machine
 def test_real_registry_scoped_open_public_is_rare_and_third_party():
     """Measured on this real machine (529 rules): 30 program/service-scoped
     inbound-allow rules leave RemoteAddress at Any on a specific port -- but 27

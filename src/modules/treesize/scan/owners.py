@@ -12,6 +12,9 @@ contrast, genuinely differs per file.
 
 No PyQt6 here: this is engine code (see the standing constraint in the ledger).
 """
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _default_sid_of_path(path: str):
@@ -56,6 +59,7 @@ class OwnerResolver:
         try:
             sid_string, sid = self._sid_of_path(path)
         except Exception:                           # noqa: BLE001
+            logger.debug("for_path: falling back after an error", exc_info=True)
             return ""
         if not sid_string:
             return ""
@@ -65,6 +69,7 @@ class OwnerResolver:
         try:
             name = self._name_of_sid(sid) or sid_string
         except Exception:                           # noqa: BLE001
+            logger.debug("for_path: falling back after an error", exc_info=True)
             # An account that no longer exists still owns files. The raw SID
             # is a usable bucket in the Users view; "" is not. Cached, so a
             # dead account is not looked up once per file that it owns.

@@ -151,6 +151,7 @@ def top_handle_consumers(limit: int = 10) -> List[HandleConsumer]:
                     )
                 )
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                logger.debug("top_handle_consumers: (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError) ignored", exc_info=True)
                 continue
             except Exception as exc:
                 logger.debug("Skipping process in top_handle_consumers: %s", exc)

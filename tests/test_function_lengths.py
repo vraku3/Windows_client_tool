@@ -57,12 +57,15 @@ def test_the_number_of_two_screen_functions_only_falls():
 
 def test_the_log_viewer_stayed_split():
     """The one that was actually split (audit #20) must not grow back."""
-    module = SRC / "modules" / "log_viewer" / "log_viewer_module.py"
-    tree = ast.parse(module.read_text(encoding="utf-8"))
-    long = {
-        node.name: node.end_lineno - node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef)
-        and node.end_lineno - node.lineno > 120
-    }
+    folder = SRC / "modules" / "log_viewer"
+    long = {}
+    # The widget is split over the module and its mixin files (_lv_*.py).
+    for module in [folder / "log_viewer_module.py", *sorted(folder.glob("_lv_*.py"))]:
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        long.update({
+            node.name: node.end_lineno - node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.end_lineno - node.lineno > 120
+        })
     assert long == {}, f"grown back: {long}"

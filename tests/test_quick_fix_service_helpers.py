@@ -14,7 +14,7 @@ import pytest
 
 from modules.quick_fix import fix_actions
 
-STOPPED, RUNNING = 1, 4
+STOPPED, START_PENDING, RUNNING = 1, 2, 4
 
 
 class _WinErr(Exception):
@@ -28,6 +28,7 @@ class _FakeScm:
         self.state = dict(services)          # name -> STOPPED/RUNNING
         self.dependents = dependents         # name -> [dependent names, stop order]
         self.log = []
+        self.starts_with = {}                # name -> services it brings up itself
 
     def _check(self, name):
         if name not in self.state:
@@ -38,6 +39,7 @@ class _FakeScm:
         scm = self
         svc = types.ModuleType("win32service")
         svc.SERVICE_STOPPED, svc.SERVICE_RUNNING = STOPPED, RUNNING
+        svc.SERVICE_START_PENDING = START_PENDING
         svc.SC_MANAGER_CONNECT = 1
         svc.SERVICE_ENUMERATE_DEPENDENTS = 8
         svc.SERVICE_ACTIVE = 1
@@ -65,8 +67,13 @@ class _FakeScm:
 
         def start(name):
             scm._check(name)
+            if scm.state[name] == RUNNING:
+                raise _WinErr(1056, "StartService",
+                              "An instance of the service is already running.")
             scm.state[name] = RUNNING
             scm.log.append(("start", name))
+            for dep in scm.starts_with.get(name, []):
+                scm.state[dep] = RUNNING
 
         util.QueryServiceStatus = query
         util.StopService = stop
@@ -134,3 +141,32 @@ def test_a_failed_step_does_not_end_with_a_success_line(run):
     lines, failures = run(fix_actions.restart_print_spooler, scm)
     assert failures and "could not stop Spooler" in failures[0]
     assert lines[-1].startswith("Not completed")
+
+
+def test_a_dependent_already_started_by_another_is_not_a_failure(run):
+    """Measured on the owner's PC: starting AppIDSvc brings applockerfltr up
+    with it, and StartService(applockerfltr) then answered 1056."""
+    scm = _FakeScm({"bits": RUNNING, "cryptsvc": RUNNING,
+                    "applockerfltr": RUNNING, "AppIDSvc": RUNNING},
+                   {"cryptsvc": ["applockerfltr", "AppIDSvc"]})
+    scm.starts_with = {"AppIDSvc": ["applockerfltr"]}
+    # Our status query races the start AppIDSvc does on its own: it still
+    # reads applockerfltr as stopped, and the StartService call then finds it
+    # running.
+    real = scm.modules
+    def mods():
+        m = real()
+        q, st = m["win32serviceutil"].QueryServiceStatus, m["win32serviceutil"].StartService
+        stale = []
+        def start(n):
+            st(n)
+            if n == "AppIDSvc":
+                stale.append("applockerfltr")
+        m["win32serviceutil"].StartService = start
+        m["win32serviceutil"].QueryServiceStatus = (
+            lambda n: (0, STOPPED) if n in stale else q(n))
+        return m
+    scm.modules = mods
+    lines, failures = run(fix_actions.reset_crypto_bits, scm)
+    assert failures == []
+    assert lines[-1] == "Cryptographic Services and BITS restarted."

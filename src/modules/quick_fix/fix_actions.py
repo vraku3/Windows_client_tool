@@ -102,6 +102,7 @@ _SERVICE_WAIT_S = 30
 
 #: Win32 errors the service helpers answer differently from a failure.
 _ERROR_DEPENDENT_SERVICES_RUNNING = 1051
+_ERROR_SERVICE_ALREADY_RUNNING = 1056
 _ERROR_SERVICE_DOES_NOT_EXIST = 1060
 
 
@@ -209,8 +210,15 @@ def _start_service(name: str, output_cb: Callable[[str], None]) -> None:
     try:
         import win32service
         import win32serviceutil
-        if win32serviceutil.QueryServiceStatus(name)[1] != win32service.SERVICE_RUNNING:
-            win32serviceutil.StartService(name)
+        if win32serviceutil.QueryServiceStatus(name)[1] not in (
+                win32service.SERVICE_RUNNING, win32service.SERVICE_START_PENDING):
+            try:
+                win32serviceutil.StartService(name)
+            except Exception as e:
+                # Another service can start it between our query and our call:
+                # AppIDSvc brings applockerfltr up with it (measured 2026-12-05).
+                if _winerror(e) != _ERROR_SERVICE_ALREADY_RUNNING:
+                    raise
         output_cb(f"{name} started.")
     except Exception as e:
         if _winerror(e) == _ERROR_SERVICE_DOES_NOT_EXIST:

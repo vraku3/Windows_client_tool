@@ -257,7 +257,12 @@ def test_gui_worker_refuses_game_mode_before_mutations(monkeypatch, kind):
     else:
         tab = run_all_tab._RunAllTab()
         start = tab._do_run
-    tab.app = NS(config=NS(get=lambda key, default=None: default))
+    fake_app = NS(config=NS(get=lambda key, default=None: default))
+    if kind == "run_all":
+        # Run All starts through RunAllController, which needs the app too.
+        tab.set_app(fake_app)
+    else:
+        tab.app = fake_app
     try:
         start()
         assert len(queued) == 1

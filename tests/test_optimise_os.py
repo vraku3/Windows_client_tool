@@ -958,6 +958,11 @@ def test_real_backend_never_uses_the_safe_stage_and_deletes_through_delete_items
     monkeypatch.setattr(stage_runners, "run_cleanup_safe_stage", forbidden)
     dism_calls = []
     monkeypatch.setattr(stage_runners, "run_dism_stage", lambda app, log, cancelled: dism_calls.append(1) or {"returncode": 0})
+    # A machine with a restart pending (GitHub's runners often are) skips DISM
+    # on purpose; this test is about the delete path, so the PC is "clean".
+    from core import pending_reboot
+    from types import SimpleNamespace as _NS
+    monkeypatch.setattr(pending_reboot, "check", lambda: _NS(needed=False))
     backend = sp.CleanupBackend()
     monkeypatch.setattr(sp, "scan_logviewer_leftovers", lambda: fake.scan("scan_logviewer_leftovers", 0))
     monkeypatch.setattr(backend, "delivery_clean", lambda: {"returncode": 0})

@@ -23,7 +23,10 @@ def test_store_stage_records_trigger_without_claiming_install(tmp_path, monkeypa
     from modules.updates.stage_runners import run_store_stage
     monkeypatch.setattr(mdm_store_trigger, "trigger_store_scan", lambda **kwargs: 2)
     result = run_store_stage.__wrapped__(SimpleNamespace(app_data_dir=tmp_path), lambda line: None, lambda: False)
-    assert result == {"triggered": 2}
+    # Batch 16 added what moved since the last run; the trigger count is
+    # still the only thing it claims, and nothing reads as installed.
+    assert result["triggered"] == 2
+    assert not any(k.startswith(("installed", "updated")) for k in result)
     event = load_timeline(tmp_path)[0]
     assert event["event"] == "scan_complete"
     assert event["detail"]["triggered"] == 2

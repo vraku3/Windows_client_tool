@@ -63,6 +63,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from modules.monitor_control import display_config as dc
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -403,8 +404,7 @@ def save_profile(profile: DisplayProfile,
     """Write the profile as JSON. Returns the path it went to."""
     path = profile_path(profile.name, directory)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(profile.to_dict(), handle, indent=2)
+    atomic_write_json(path, profile.to_dict(), indent=2)
     logger.info("Saved display profile %r to %s", profile.name, path)
     return path
 

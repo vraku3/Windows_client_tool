@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from modules.driver_manager.driver_reader import DriverInfo
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -55,15 +56,13 @@ def save_baseline(name: str, drivers: List[DriverInfo]) -> None:
     os.makedirs(directory, exist_ok=True)
     stem = _safe_filename(name)
     payload = [dataclasses.asdict(d) for d in drivers]
-    with open(os.path.join(directory, f"{stem}.json"), "w", encoding="utf-8") as f:
-        json.dump(payload, f)
+    atomic_write_json(os.path.join(directory, f"{stem}.json"), payload)
     meta = {
         "name": name,
         "taken_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "driver_count": len(drivers),
     }
-    with open(os.path.join(directory, f"{stem}.meta.json"), "w", encoding="utf-8") as f:
-        json.dump(meta, f)
+    atomic_write_json(os.path.join(directory, f"{stem}.meta.json"), meta)
 
 
 def list_baselines() -> List[BaselineMeta]:

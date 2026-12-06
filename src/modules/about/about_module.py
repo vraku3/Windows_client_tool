@@ -9,7 +9,8 @@ import sys
 from PyQt6 import QtCore
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from core.base_module import BaseModule
@@ -70,7 +71,16 @@ class AboutModule(BaseModule):
         self._update_lbl.setOpenExternalLinks(True)
         self._update_lbl.setWordWrap(True)
         upd_row.addWidget(self._update_lbl, 1)
+        self._install_btn = QPushButton("Download and install")
+        self._install_btn.setToolTip(
+            "Download the new portable exe from the GitHub release, check it against "
+            "the published SHA-256, then restart into it. The current exe is kept "
+            "beside it as .previous.exe, and put back if the new one does not start.")
+        self._install_btn.clicked.connect(self._install_update)
+        self._install_btn.setVisible(False)
+        upd_row.addWidget(self._install_btn)
         layout.addLayout(upd_row)
+        self._pending_update = None
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -144,13 +154,19 @@ class AboutModule(BaseModule):
         explain_widget(wrapper, introduction=True)
         return wrapper
 
+    def _repo(self) -> str:
+        from core.update_checker import DEFAULT_UPDATE_REPO
+        config = getattr(getattr(self, "app", None), "config", None)
+        if config is None:
+            return DEFAULT_UPDATE_REPO
+        return (config.get("app.update_repo", "") or "").strip() or DEFAULT_UPDATE_REPO
+
     def _check_updates(self) -> None:
         """Ask GitHub now, whatever the startup setting says."""
-        from core.update_checker import DEFAULT_UPDATE_REPO, UpdateChecker
-        config = getattr(getattr(self, "app", None), "config", None)
-        repo = DEFAULT_UPDATE_REPO
-        if config is not None:
-            repo = (config.get("app.update_repo", "") or "").strip() or DEFAULT_UPDATE_REPO
+        from core.update_checker import UpdateChecker
+        repo = self._repo()
+        self._install_btn.setVisible(False)
+        self._pending_update = None
         self._update_btn.setEnabled(False)
         self._update_lbl.setText("Checking…")
         set_role(self._update_lbl, "muted")
@@ -170,6 +186,7 @@ class AboutModule(BaseModule):
                 f'(you have {result.current_version}). '
                 f'<a href="{url}">Open the release page</a>')
             set_role(self._update_lbl, "statusWarning")
+            self._offer_install(result)
         else:
             self._update_lbl.setText(
                 f"You have the latest version ({result.current_version}).")
@@ -181,7 +198,87 @@ class AboutModule(BaseModule):
         self._update_lbl.setText(f"Could not check for updates: {message}")
         set_role(self._update_lbl, "statusError")
 
+    def _offer_install(self, result) -> None:
+        """Show the install button only where it can work, else say why not."""
+        from core import self_update
+        ok, why = self_update.can_self_update()
+        if ok and self_update.SHA_ASSET not in (result.assets or {}):
+            ok, why = False, ("This release publishes no checksum, so it cannot be "
+                              "verified here; use the release page.")
+        if not ok:
+            self._update_lbl.setText(self._update_lbl.text() + f"<br>{why}")
+            return
+        self._pending_update = result
+        self._install_btn.setText(f"Download and install {result.latest_version}")
+        self._install_btn.setEnabled(True)
+        self._install_btn.setVisible(True)
+
+    def _install_update(self) -> None:
+        from core import self_update
+        from core.worker import Worker, track
+        result = self._pending_update
+        if result is None:
+            return
+        size = (result.assets.get(self_update.EXE_ASSET) or ("", 0))[1]
+        answer = QMessageBox.question(
+            self._install_btn, "Install update",
+            f"Download version {result.latest_version} ({size / 1048576:.0f} MB), verify it, "
+            "and restart into it?\n\nThe app closes when the download is verified; "
+            "unsaved work in other tabs is lost. The current version is kept as "
+            ".previous.exe and put back if the new one does not start.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        exe = self_update.running_exe()
+        repo = self._repo()
+        self._install_btn.setEnabled(False)
+        self._update_btn.setEnabled(False)
+        self._update_lbl.setText("Downloading… 0%")
+        set_role(self._update_lbl, "muted")
+        worker = Worker(lambda w: self_update.download_verified(
+            result, repo, os.path.dirname(exe),
+            progress=w.signals.progress.emit, is_cancelled=lambda: w.is_cancelled))
+        lbl = self._update_lbl
+        from core.widget_life import widget_is_valid
+
+        def _progress(pct):
+            if widget_is_valid(lbl):
+                lbl.setText(f"Downloading… {pct}%")
+
+        def _done(path):
+            if widget_is_valid(lbl):
+                self._download_verified(path, result.latest_version)
+
+        def _failed(message):
+            if widget_is_valid(lbl):
+                self._install_btn.setEnabled(True)
+                self._update_btn.setEnabled(True)
+                lbl.setText(f"Update not installed: {message}")
+                set_role(lbl, "statusError")
+
+        worker.signals.progress.connect(_progress)
+        worker.signals.result.connect(_done)
+        worker.signals.error.connect(_failed)
+        self._workers.append(worker)
+        track(worker)
+        self.app.thread_pool.start(worker)
+
+    def _download_verified(self, path: str, version: str) -> None:
+        from core import self_update
+        try:
+            log = self_update.launch_swap(path, version, self.app.app_data_dir)
+        except (OSError, self_update.UpdateRefused) as e:
+            self._install_btn.setEnabled(True)
+            self._update_btn.setEnabled(True)
+            self._update_lbl.setText(f"Downloaded and verified, but the restart could not start: {e}")
+            set_role(self._update_lbl, "statusError")
+            return
+        self._update_lbl.setText(f"Verified. Restarting into {version}… (log: {log})")
+        set_role(self._update_lbl, "statusSuccess")
+        QtCore.QTimer.singleShot(800, QApplication.quit)
+
     def on_start(self, app): self.app = app
-    def on_stop(self): pass
+    def on_stop(self): self.cancel_all_workers()   # a download in flight stops and removes its file
     def on_activate(self): pass
     def on_deactivate(self): pass

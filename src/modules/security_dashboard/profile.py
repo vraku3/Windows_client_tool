@@ -25,6 +25,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from .staging import ChangeSet, diff_against
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +104,7 @@ def import_profile(data: dict, catalog: Dict[str, Any],
 
 
 def write_profile(data: dict, path: str) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, indent=2, sort_keys=True)
+    atomic_write_json(path, data, indent=2, sort_keys=True)
 
 
 def read_profile(path: str) -> Optional[dict]:

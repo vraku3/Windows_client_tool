@@ -21,6 +21,7 @@ import os
 
 from pathlib import Path
 from typing import Dict, Optional, Any
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -221,8 +222,7 @@ class CleanupConfig:
 
         filepath.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(filepath, "w", encoding="utf-8") as f:
-            json.dump(self._config, f, indent=2)
+        atomic_write_json(filepath, self._config, indent=2)
 
         return filepath
 
@@ -293,12 +293,10 @@ class CleanupConfig:
                 f"cleanup_config_backup_{stamp}.json"
             )
 
-            with open(self._CONFIG_PATH, "w", encoding="utf-8") as f:
-                json.dump(self._config, f, indent=2)
+            atomic_write_json(self._CONFIG_PATH, self._config, indent=2)
 
             # Save backup
-            with open(backup_path, "w", encoding="utf-8") as f:
-                json.dump(self._config, f, indent=2)
+            atomic_write_json(backup_path, self._config, indent=2)
         except Exception:
             logger.error("cleanup config could not be saved; changes are lost", exc_info=True)
             # Restore backup if available

@@ -11,6 +11,7 @@ import logging
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Set
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +52,7 @@ def append_run(app_data_dir: str, *, action: str, command: str,
     history = history[-MAX_ENTRIES:]
     path = _history_path(app_data_dir)
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(history, f, indent=2)
+        atomic_write_json(path, history, indent=2)
     except Exception:
         logger.warning("Could not write system_health history.json", exc_info=True)
 
@@ -131,8 +131,7 @@ def save_findings_snapshot(findings_list: Sequence[Any], path: Optional[str] = N
         parent = os.path.dirname(target)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(target, "w", encoding="utf-8") as f:
-            json.dump(history, f, indent=2)
+        atomic_write_json(target, history, indent=2)
     except Exception:
         logger.warning("Could not write findings_history.json at %s", target, exc_info=True)
     return snapshot
@@ -189,8 +188,7 @@ def _save_dismissed(app_data_dir: str, dismissed: Set[str]) -> None:
     path = _dismissed_path(app_data_dir)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(sorted(dismissed), f, indent=2)
+        atomic_write_json(path, sorted(dismissed), indent=2)
     except Exception:
         logger.warning("Could not write system_health dismissed_findings.json", exc_info=True)
 

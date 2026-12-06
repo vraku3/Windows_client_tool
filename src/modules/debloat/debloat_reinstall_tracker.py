@@ -25,6 +25,7 @@ import logging
 import os
 from datetime import datetime
 from typing import Dict, Iterable, List
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +88,7 @@ def record_removed(package_ids: Iterable[str]) -> None:
             # the timestamp for the next round of tracking.
             existing["last_removed_at"] = now
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        atomic_write_json(path, data, indent=2)
     except OSError as e:
         logger.warning("could not write %s: %s", path, e)
 
@@ -130,8 +130,7 @@ def check_reinstalled(installed: Iterable[str]) -> List[dict]:
         })
     if changed:
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            atomic_write_json(path, data, indent=2)
         except OSError as e:
             logger.warning("could not write %s: %s", path, e)
     return results

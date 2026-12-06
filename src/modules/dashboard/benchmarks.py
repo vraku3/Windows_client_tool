@@ -25,6 +25,7 @@ from ctypes import wintypes
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -206,8 +207,7 @@ def save_run(directory: str, results: List[BenchResult], machine: str = "") -> s
     history = load_history(directory)
     history.append({"when": datetime.now().isoformat(timespec="seconds"), "machine": machine,
                     "results": [asdict(r) for r in results]})
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(history[-HISTORY_KEEP:], handle, indent=1)
+    atomic_write_json(path, history[-HISTORY_KEEP:], indent=1)
     return path
 
 

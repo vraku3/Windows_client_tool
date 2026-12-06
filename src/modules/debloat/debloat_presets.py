@@ -26,6 +26,7 @@ import os
 from typing import Dict, Iterable, List, Set
 
 from modules.tweaks.tweak_categories import CATEGORY_FILES as _CATEGORY_FILES
+from core.atomic_io import atomic_write_json
 
 _logger = logging.getLogger(__name__)
 
@@ -181,8 +182,7 @@ def save_custom_tweaks_and_apps(tweaks_by_category: Dict[str, List[str]],
         "tweaks": tweaks_by_category,
         "apps": apps,
     }
-    with open(_custom_path(), "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    atomic_write_json(_custom_path(), data, indent=2)
 
 
 def save_custom_apps(app_entry_ids: Iterable[str],

@@ -129,7 +129,9 @@ def test_quick_fix_summary_is_catalog_data_and_search_can_be_cleared():
     module = QuickFixModule()
     root = module.create_widget()
     assert int(module._glance["Repair actions"].value.text()) == len(module._cards)
-    assert int(module._glance["Categories"].value.text()) == len(module._category_headers)
+    # The "Categories" tile was replaced by run-history tiles (this file sat in
+    # src/ and never ran, so it missed that); they come from the history log.
+    assert {"Recent failed runs", "Last run"} <= set(module._glance)
     module._search.setText("zzzz no matching repair")
     assert not module._filter_empty.isHidden()
     module._filter_empty.action_button.click()

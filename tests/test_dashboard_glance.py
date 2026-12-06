@@ -45,7 +45,8 @@ def test_details_counts_refused_tokens_and_unknown_cpu(qapp):
     tab._show_summary(NS(by_pid=dict(enumerate(rows))))
     assert tab._glance["elevated"].value.text() == "1"
     assert "1 of 2" in tab._glance["elevated"].sub.text()
-    assert tab._glance["unsigned"].reason
+    # Signatures are not checked, so there is no "unsigned" tile to be wrong.
+    assert "unsigned" not in tab._glance
     tab._show_summary(NS(by_pid={1: rows[1]}))
     assert tab._glance["high"].reason
     tab._failed("access denied")
@@ -74,7 +75,8 @@ def test_startup_does_not_invent_impact_or_dates(qapp):
     entries = [NS(enabled=True, name="App", command="app.exe", source="run", extra="")]
     tab._apply((entries, []))
     assert tab._glance["enabled"].value.text() == "1"
-    assert all(tab._glance[k].reason for k in ("impact", "unsigned", "recent"))
+    # Impact, signature and date tiles were dropped rather than guessed.
+    assert not {"impact", "unsigned", "recent"} & set(tab._glance)
     tab._chips.chips["disabled"].click()
     assert tab._table.rowCount() == 0
     tab._apply(([], ["Run keys refused"]))

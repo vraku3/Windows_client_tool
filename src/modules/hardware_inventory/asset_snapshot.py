@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from typing import Dict, Optional
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,6 @@ def load_snapshot(app_data_dir: str) -> Optional[Dict[str, str]]:
 def save_snapshot(app_data_dir: str, record: Dict[str, str]) -> None:
     path = _snapshot_path(app_data_dir)
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(record, f, indent=2, ensure_ascii=False)
+        atomic_write_json(path, record, indent=2, ensure_ascii=False)
     except Exception:
         logger.warning("Could not write hardware_inventory snapshot at %s", path, exc_info=True)

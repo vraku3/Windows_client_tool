@@ -6,6 +6,7 @@ import json
 import os
 from datetime import datetime
 from typing import List
+from core.atomic_io import atomic_write_json
 
 
 def _history_path() -> str:
@@ -27,8 +28,7 @@ def record(kind: str, success: int, total: int) -> None:
     entries.append({"at": datetime.now().isoformat(timespec="seconds"),
                     "kind": kind, "success": success, "total": total})
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries[-200:], f, indent=2)
+        atomic_write_json(path, entries[-200:], indent=2)
     except OSError as exc:
         import logging
         logging.getLogger(__name__).warning("Could not write debloat history to %s: %s", path, exc)

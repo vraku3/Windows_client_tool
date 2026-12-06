@@ -28,6 +28,7 @@ import logging
 import os
 from pathlib import Path
 from typing import List, Sequence
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +113,7 @@ def remove_exclusion(path: str) -> bool:
 def _save(paths: List[str]) -> None:
     path = _config_path()
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(paths, f, indent=2)
+        atomic_write_json(path, paths, indent=2)
     except OSError:
         logger.error("cleanup exclusions could not be saved; the change "
                       "is lost", exc_info=True)

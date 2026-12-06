@@ -15,7 +15,6 @@ from . import help_text as help_info
 
 import ctypes
 import datetime
-import json
 import logging
 import os
 import textwrap
@@ -40,6 +39,7 @@ from .engine import (advice, catalog, game_config, game_library,
                      metrics, preflight_guard, session, session_control)
 from .engine.journal import Journal
 from .engine.system import WinSystem
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -782,8 +782,7 @@ class GameModeModule(BaseModule):
             }
             state_path = os.path.join(self._journal.folder, "game_mode_state.json")
             os.makedirs(self._journal.folder, exist_ok=True)
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(state_data, f, indent=2)
+            atomic_write_json(state_path, state_data, indent=2)
         except Exception as exc:
             logger.debug("Could not write game_mode_state.json: %s", exc)
 

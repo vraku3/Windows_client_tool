@@ -31,12 +31,12 @@ contains a simple list of resource identifiers for post‑mortem analysis.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import tempfile
 import threading
 from typing import Any, Callable, List, Optional
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -224,8 +224,7 @@ class ResourceTracker:
         if active_wave is not None and snapshot_items:
             snapshot_path = os.path.join(self._base_dir, f"state_snapshot_{active_wave}.json")
             try:
-                with open(snapshot_path, "w", encoding="utf-8") as f:
-                    json.dump(snapshot_items, f, indent=2, default=str)
+                atomic_write_json(snapshot_path, snapshot_items, indent=2, default=str)
             except Exception as e:
                 logger.warning("Failed to write state snapshot %s: %s", snapshot_path, e)
 

@@ -53,6 +53,7 @@ from .views.history import HistoryView
 from .views.tables import (
     AgeView, ExtensionsView, FileGroupsView, TopFilesView, UsersView,
 )
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -916,14 +917,12 @@ class TreeSizeShell(QWidget):
         webbrowser.open(link)
 
     def export_settings(self) -> None:
-        import json
         path, _ = QFileDialog.getSaveFileName(self, "Export settings", "",
                                               "JSON (*.json)")
         if not path:
             return
         try:
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump(self._settings, handle, indent=2)
+            atomic_write_json(path, self._settings, indent=2)
         except OSError as exc:
             self.error_banner.set_error(f"Export failed: {exc}")
             return

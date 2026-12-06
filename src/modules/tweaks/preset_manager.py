@@ -5,6 +5,7 @@ import os
 import re
 import zipfile
 from typing import Dict, List, Optional
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +90,7 @@ class PresetManager:
         data.pop("builtin", None)
         data.pop("_path", None)
         path = os.path.join(self._user_dir, _safe_filename(name))
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        atomic_write_json(path, data, indent=2, ensure_ascii=False)
 
     def delete_preset(self, name: str) -> None:
         """Delete a user preset. Raises ValueError for built-ins."""
@@ -116,8 +116,7 @@ class PresetManager:
                 zf.writestr("preset.json",
                             json.dumps(export_data, indent=2, ensure_ascii=False))
         else:
-            with open(dest_path, "w", encoding="utf-8") as f:
-                json.dump(export_data, f, indent=2, ensure_ascii=False)
+            atomic_write_json(dest_path, export_data, indent=2, ensure_ascii=False)
 
     def import_preset(self, src_path: str) -> str:
         """Import a .json or .zip preset file. Returns the imported preset name."""

@@ -11,6 +11,7 @@ import logging
 import winreg
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +142,7 @@ def diff_snapshots(old: Dict[str, Dict[str, str]], new: Dict[str, Dict[str, str]
 
 
 def save_snapshot(path: str, snap: Dict[str, Dict[str, str]]) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(snap, f, indent=2)
+    atomic_write_json(path, snap, indent=2)
 
 
 def load_snapshot(path: str) -> Dict[str, Dict[str, str]]:

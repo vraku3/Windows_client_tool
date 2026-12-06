@@ -23,6 +23,7 @@ import logging
 import os
 from datetime import datetime
 from typing import List, Sequence, Tuple
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +75,7 @@ def record(freed_bytes: int) -> None:
         "at": datetime.now().isoformat(timespec="seconds"),
         "freed_bytes": int(freed_bytes),
     })
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(entries[-200:], f, indent=2)
+    atomic_write_json(path, entries[-200:], indent=2)
 
 
 def recent(limit: int = 20) -> List[dict]:
@@ -137,8 +137,7 @@ def _append_entry(entry: dict) -> None:
         timeline_record(os.path.dirname(path), "cleanup", "preset_clean" if entry.get("preset") else "clean_complete", f"Cleanup freed {format_size(freed)}", {"freed_bytes": freed, "files": entry.get("count", 0), "preset": entry.get("preset"), "cancelled": entry.get("cancelled", False)}, "warning" if entry.get("cancelled") or entry.get("refused") or entry.get("denied_count") else "info")
         entries = _read_entries(path, "cleanup deletion log")
         entries.append(entry)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries[-200:], f, indent=2)
+        atomic_write_json(path, entries[-200:], indent=2)
     except Exception as e:
         logger.warning("could not write the cleanup deletion log: %s", e)
 

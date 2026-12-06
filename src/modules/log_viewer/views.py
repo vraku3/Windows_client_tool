@@ -21,6 +21,7 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 from typing import List
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -59,8 +60,7 @@ def save_view(path: str, view: View) -> str:
     stored = asdict(view)
     stored["version"] = VERSION
     try:
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(stored, handle, indent=2)
+        atomic_write_json(path, stored, indent=2)
     except OSError as problem:
         logger.warning("Could not save the view to %s", path, exc_info=True)
         return f"could not write {os.path.basename(path)}: {problem}"

@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, List, Optional
+from core.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -148,8 +149,7 @@ class BackupService:
             os.makedirs(os.path.join(folder, sub), exist_ok=True)
         manifest = {"id": rp_id, "label": label, "created_at": now,
                     "module": module, "folder": folder}
-        with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2)
+        atomic_write_json(os.path.join(folder, "manifest.json"), manifest, indent=2)
         self._conn.execute(
             "INSERT INTO restore_points (id, label, created_at, module) VALUES (?,?,?,?)",
             (rp_id, label, now, module),
@@ -351,9 +351,7 @@ class BackupService:
             config = win32service.QueryServiceConfig(hs)
             status = win32service.QueryServiceStatus(hs)
             state = {"name": service_name, "start_type": config[1], "state": status[1]}
-            with open(os.path.join(folder, "services", f"{service_name}.json"),
-                      "w", encoding="utf-8") as f:
-                json.dump(state, f)
+            atomic_write_json(os.path.join(folder, "services", f"{service_name}.json"), state)
             win32service.CloseServiceHandle(hs)
             win32service.CloseServiceHandle(hscm)
         except Exception as e:
@@ -378,8 +376,7 @@ class BackupService:
         # knows a Store package by its AppX name, so the link is the reliable
         # way back.
         existing.append({"package": package_full_name, "store_link": store_link})
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(existing, f)
+        atomic_write_json(path, existing)
 
     def _revert_steps(self, step_ids: List[str]) -> RestoreResult:
         failed: List[str] = []

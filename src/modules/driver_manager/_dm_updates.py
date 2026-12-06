@@ -6,7 +6,6 @@ test that monkeypatches ``driver_module.<name>`` still reaches this code.
 """
 from __future__ import annotations
 
-import modules.driver_manager.driver_module as _dm
 
 
 class _UpdatesMixin:
@@ -941,3 +940,9 @@ class _UpdatesMixin:
     def _refresh_undo_all_button_state(self) -> None:
         if self._undo_all_updates_btn:
             self._undo_all_updates_btn.setEnabled(bool(self._applied_update_tokens))
+
+
+# At the END, not the top: driver_module imports this file, so importing
+# this file FIRST would otherwise reach a half-initialised driver_module that
+# has no mixin class yet (ImportError). `_dm` is only used at call time.
+import modules.driver_manager.driver_module as _dm  # noqa: E402

@@ -2059,7 +2059,7 @@ any of it:
 | Process start times, for the creator heuristic | `core.procengine.ntquery.system_processes()` |
 | A creator candidate's exe path / user / elevation | `core.procengine.details.resolve(pid)` — never raises, reports refusals per-field |
 | "Is the likely creator signed" | `core.procengine.signatures.verify_signature(path)` |
-| SHA256 + VirusTotal lookup | `core.virustotal_client` — the same client `process_explorer_module.py` uses, gated on the same `virustotal.api_key` config value |
+| SHA256 + VirusTotal lookup | `core.virustotal_client` — the same client `process_explorer_module.py` uses, key from `core.api_keys` (Windows Credential Manager; a legacy `virustotal.api_key` in config.json is migrated) |
 | Kill the locking process | `core.procengine.actions.end_process(pid)` |
 | Persistent run history | Same shape as `quick_fix_history.py`: a capped JSON array under the app data dir |
 

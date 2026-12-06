@@ -66,6 +66,30 @@ def _global_exception_handler(exc_type, exc_value, exc_tb):
         logger.warning("If dialog fails, at least the log was written", exc_info=True)
 
 
+def _report_previous_crash(parent, path: str) -> None:
+    """Tell the person, once, that the last run died where no handler could
+    catch it, and where its trace is."""
+    from core import crash_log
+    try:
+        msg = QMessageBox(parent)
+        msg.setWindowTitle("The app closed unexpectedly last time")
+        msg.setIcon(QMessageBox.Icon.Warning)
+        msg.setText("The previous run of Windows Client Tool crashed inside native code "
+                    "(Qt, a driver or a COM call), where no error dialog could appear.\n\n"
+                    f"The trace was saved to:\n{path}")
+        msg.setDetailedText(crash_log.read_excerpt(path))
+        open_btn = msg.addButton("Open folder", QMessageBox.ButtonRole.ActionRole)
+        copy_btn = msg.addButton("Copy trace", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton(QMessageBox.StandardButton.Ok)
+        msg.exec()
+        if msg.clickedButton() == open_btn:
+            os.startfile(os.path.dirname(path))
+        elif msg.clickedButton() == copy_btn:
+            QApplication.clipboard().setText(crash_log.read_excerpt(path, limit=10**6))
+    except Exception:
+        logger.warning("Could not show the previous-crash report for %s", path, exc_info=True)
+
+
 def _parse_args():
     parser = argparse.ArgumentParser(description="Windows Client Tool")
     parser.add_argument(
@@ -243,6 +267,11 @@ def main():
             sys.exit(2)
         sys.exit(run_from_file(args.apply_security_batch, args.result))
 
+    # Before anything native runs: a crash in Qt/sip/COM leaves its stack here.
+    from app import _get_app_data_dir
+    from core import crash_log
+    previous_crash = crash_log.enable(_get_app_data_dir())
+
     qt_app = QApplication(sys.argv)
     from ui.dialog_enhancer import install_dialog_enhancer
     from ui.table_resizer import install_table_resizer
@@ -254,6 +283,9 @@ def main():
     from core.timeline import detect_reboot, record
     detect_reboot(app.app_data_dir)
     record(app.app_data_dir, "system", "app_start", "Windows Client Tool started")
+    if previous_crash:
+        record(app.app_data_dir, "system", "app_crash",
+               "The previous run ended in a crash", {"trace": previous_crash}, "error")
 
     # Install global exception handler (after logging is set up)
     sys.excepthook = _global_exception_handler
@@ -292,6 +324,10 @@ def main():
                     break
         except Exception as e:
             logger.warning("Failed to open --open-pcap '%s': %s", pcap_arg, e)
+    if previous_crash:
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(
+            1500, lambda w=window, p=previous_crash: _report_previous_crash(w, p))
     exit_code = qt_app.exec()
 
     # Ensure orderly shutdown before interpreter finalization
@@ -329,6 +365,8 @@ def main():
             sys.stderr.flush()
     except Exception as e:
         logger.debug("Error flushing stdout/stderr: %s", e)
+
+    crash_log.mark_clean_exit()
 
     # os._exit terminates immediately and cleanly without allowing Python's
     # post-mortem cyclic GC to touch freed Qt C++ object wrappers in sip.pyd.

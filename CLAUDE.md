@@ -2634,6 +2634,20 @@ commits a26eb92..c350d3e). Facts worth keeping:
   (`~/.codex/.sandbox/sandbox.<date>.log` shows `errors=[]`). If it breaks again,
   read that log first and compare `codex --version` with the desktop app's.
 
+## Crash traces and atomic state (2026-12-06)
+
+- **`core/crash_log.py`**: `faulthandler` writes every thread's stack to
+  `%APPDATA%\WindowsTweaker\faulthandler.log`; `main.py` deletes it at a clean
+  exit (`mark_clean_exit()` just before `os._exit`, which skips `atexit`). A
+  file still holding a trace at the next start is moved to `crashes/` (newest
+  10 kept), recorded on the timeline and shown once. Unit tests must never call
+  the real `faulthandler.enable` -- pytest owns it.
+- **`core/atomic_io.py`**: `atomic_write_json` / `atomic_write_text` for any
+  state read back later (temp beside the target, fsync, `os.replace` retried
+  while a scanner holds it). `tests/test_atomic_io.py` fails on a new
+  `with open(path, "w")` + `json.dump` of app state; user-chosen exports are
+  listed there as exceptions.
+
 ## Pending restart (`src/core/pending_reboot.py`)
 
 One answer for the whole app; `windows_utils.is_reboot_pending`, the

@@ -12,6 +12,7 @@ Refresh interval: 3 seconds (configurable)
 
 import logging
 import platform
+import threading
 import time
 
 from datetime import datetime
@@ -45,6 +46,22 @@ from modules.dashboard.overview_widgets import CoreGrid, FindingRow, MetricTile
 from ui.help.dashboard_ui import apply_help
 
 logger = logging.getLogger(__name__)
+
+#: `_DashboardWidget._energy` while the meter is being looked for.
+_PENDING = object()
+
+
+def _find_energy_meter(box: dict) -> None:
+    """Background thread: box["meter"] = an EnergyMeter, or False if none."""
+    from modules.dashboard.energy import EnergyMeter
+    try:
+        box["meter"] = EnergyMeter()
+    except OSError as e:
+        logger.info("no energy meter for the Overview: %s", e)
+        box["meter"] = False
+    except Exception:
+        logger.warning("energy meter discovery failed", exc_info=True)
+        box["meter"] = False
 
 try:
     import psutil
@@ -433,14 +450,24 @@ class _DashboardWidget(QWidget):
         self._self_lbl.setText("This tool - " + self_usage())
 
     def _power_text(self) -> str:
-        """"  •  76 W" from the CPU's energy meter, or nothing where there is none."""
+        """"  •  76 W" from the CPU's energy meter, or nothing where there is none.
+
+        Finding the meter lists every PDH "Energy Meter" instance, ~0.44 s
+        measured, and it ran on the UI thread inside the first paint. It is
+        now found on a background thread; until it answers, no watts are
+        shown.
+        """
         if self._energy is None:
-            from modules.dashboard.energy import EnergyMeter
-            try:
-                self._energy = EnergyMeter()
-            except OSError as e:
-                logger.info("no energy meter for the Overview: %s", e)
-                self._energy = False
+            self._energy = _PENDING
+            self._energy_box = box = {}
+            threading.Thread(target=_find_energy_meter, args=(box,),
+                             name="energy-meter-discovery", daemon=True).start()
+            return ""
+        if self._energy is _PENDING:
+            box = getattr(self, "_energy_box", {})
+            if "meter" not in box:
+                return ""
+            self._energy = box["meter"]
         if not self._energy:
             return ""
         reading = self._energy.read()
@@ -649,9 +676,13 @@ class _DashboardWidget(QWidget):
 
     def stop_timer(self) -> None:
         self._timer.stop()
-        if self._energy:
+        if self._energy is _PENDING:
+            meter = getattr(self, "_energy_box", {}).get("meter")
+            if meter:
+                meter.close()
+        elif self._energy:
             self._energy.close()
-            self._energy = None
+        self._energy = None
         from core.worker import retire
         retire(self._workers)
 

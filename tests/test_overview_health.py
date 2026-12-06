@@ -195,3 +195,50 @@ def test_self_usage_of_a_vanished_process_says_so_instead_of_crashing():
         def oneshot(self):
             raise psutil.NoSuchProcess(1)
     assert "could not be read" in oh.self_usage(Gone())
+
+
+def test_the_energy_meter_is_found_off_the_ui_thread(qapp, monkeypatch):
+    """Finding the meter cost ~0.44 s inside the first paint; it now runs on
+    a thread, and the tile shows no watts until it has answered."""
+    import threading
+    from modules.dashboard import dashboard_module as dm
+
+    started = []
+
+    class _NoRun:
+        def __init__(self, target, args, **kw):
+            started.append((target, args))
+
+        def start(self):
+            assert threading.current_thread() is threading.main_thread()
+
+    monkeypatch.setattr(dm.threading, "Thread", _NoRun)
+    w = dm._DashboardWidget()
+    assert w._power_text() == ""               # thread asked, nothing yet
+    assert w._power_text() == ""               # still pending: no second thread
+    assert len(started) == 1
+
+    class _Meter:
+        closed = False
+
+        def read(self):
+            return type("R", (), {"package_w": 76.4, "cores_total_w": 0.0})()
+
+        def close(self):
+            _Meter.closed = True
+
+    started[0][1][0]["meter"] = _Meter()       # the thread answers
+    assert w._power_text() == "  •  76 W"
+    w.stop_timer()
+    assert _Meter.closed
+
+
+def test_no_energy_meter_means_no_watts(qapp, monkeypatch):
+    from modules.dashboard import dashboard_module as dm
+
+    def boom():
+        raise OSError("no meter")
+    monkeypatch.setattr("modules.dashboard.energy.EnergyMeter", boom)
+    box = {}
+    dm._find_energy_meter(box)
+    assert box == {"meter": False}

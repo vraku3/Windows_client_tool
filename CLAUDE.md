@@ -601,7 +601,11 @@ WP12 ownership.
 - **`pnputil /enum-drivers` prints its HELP TEXT and exits 0 when unelevated**,
   and its output is UTF-16. `driver_store.parse_enum_drivers` returns `None`
   for the refusal, never `[]`, detecting it by the absence of `Published Name:`
-  records. Sizing is separate and needs no elevation: the `Active` value under
+  records. (Build 26300 Insider, 2026-12-06: unelevated `pnputil
+  /enum-drivers` listed all 98 packages, exit 0 -- keep the guard for other
+  builds. There `schtasks /query` was the partial one: 204 tasks unelevated
+  vs 281 elevated, so `core/system_snapshot` never compares tasks across
+  elevation.) Sizing is separate and needs no elevation: the `Active` value under
   `HKLM\SYSTEM\DriverDatabase\DriverInfFiles\<published>`. Five of eleven
   superseded packages here have no such key, so `package_size` returns `None`
   and the report lists them apart — an unmeasurable size counted as 0 quietly

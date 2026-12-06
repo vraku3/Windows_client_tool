@@ -17,7 +17,7 @@ import platform
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,15 @@ class SystemSnapshot:
     #: section name -> why it could not be read. A section listed here holds
     #: nothing and is left out of every comparison.
     unread: Dict[str, str] = field(default_factory=dict)
+    #: Taken elevated? None = not recorded (an older saved snapshot).
+    elevated: Optional[bool] = None
+
+
+#: Sections a standard user sees only part of. Measured 2026-12-06 (build
+#: 26300): schtasks listed 281 tasks elevated and 204 unelevated, so comparing
+#: across elevation reported 77 tasks as removed. pnputil and sc.exe listed the
+#: same packages/services either way there.
+PARTLY_VISIBLE_UNELEVATED = ("tasks",)
 
 
 @dataclass
@@ -277,6 +286,7 @@ def take_snapshot(label: str = "System Baseline") -> SystemSnapshot:
         timestamp=datetime.now().isoformat(),
         os_build=platform.version(),
         computer_name=platform.node(),
+        elevated=_is_elevated(),
     )
     for section, capture in _CAPTURES.items():
         try:
@@ -290,10 +300,25 @@ def take_snapshot(label: str = "System Baseline") -> SystemSnapshot:
     return snap
 
 
+def _is_elevated() -> Optional[bool]:
+    try:
+        from core.admin_utils import is_admin
+        return bool(is_admin())
+    except Exception:
+        logger.warning("could not tell whether the snapshot is elevated", exc_info=True)
+        return None
+
+
 def _not_compared(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Dict[str, str]:
     out: Dict[str, str] = {}
+    mixed = (snap_a.elevated is not None and snap_b.elevated is not None
+             and snap_a.elevated != snap_b.elevated)
     for section in SECTIONS:
         why = []
+        if mixed and section in PARTLY_VISIBLE_UNELEVATED:
+            plain = "A" if not snap_a.elevated else "B"
+            why.append(f"snapshot {plain} was taken without administrator rights, "
+                       f"which sees only part of the {section}")
         if section in (snap_a.unread or {}):
             why.append(f"not read in A ({snap_a.unread[section]})")
         if section in (snap_b.unread or {}):

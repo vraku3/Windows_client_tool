@@ -231,3 +231,27 @@ def test_report_lists_every_kind_of_change():
                  "Added Tasks (1)", "Removed Tasks (1)",
                  "Added Driver Packages (1)", "Removed Driver Packages (1)"):
         assert text in md
+
+
+def test_tasks_are_not_compared_across_elevation():
+    # Measured: 281 tasks elevated, 204 unelevated -- not 77 removed tasks.
+    a = _snap("A", tasks={"\\t1": "Ready", "\\t2": "Ready"}, elevated=True,
+              drivers=["oem1.inf"])
+    b = _snap("B", tasks={"\\t1": "Ready"}, elevated=False, drivers=["oem1.inf", "oem2.inf"])
+    diff = ss.compare_snapshots(a, b)
+    assert diff.tasks_removed == []
+    assert "snapshot B was taken without administrator rights" in diff.not_compared["tasks"]
+    assert diff.drivers_added == ["oem2.inf"]       # other sections still compared
+
+
+def test_same_or_unknown_elevation_compares_tasks():
+    for ea, eb in ((True, True), (False, False), (None, True)):
+        a = _snap("A", tasks={"\\t1": "Ready", "\\t2": "Ready"}, elevated=ea)
+        b = _snap("B", tasks={"\\t1": "Ready"}, elevated=eb)
+        assert ss.compare_snapshots(a, b).tasks_removed == ["\\t2"]
+
+
+def test_take_snapshot_records_elevation(monkeypatch):
+    monkeypatch.setattr(ss, "_CAPTURES", {})
+    monkeypatch.setattr(ss, "_is_elevated", lambda: True)
+    assert ss.take_snapshot("x").elevated is True

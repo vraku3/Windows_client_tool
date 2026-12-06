@@ -228,6 +228,7 @@ class SnapshotDialog(QDialog):
                     tasks=data.get("tasks", {}),
                     drivers=data.get("drivers", []),
                     unread=data.get("unread", {}) or {},
+                    elevated=data.get("elevated"),
                 )
                 self._snapshots.append(snap)
                 item = QListWidgetItem(f"📁 {snap.label} ({snap.timestamp[:19]})")

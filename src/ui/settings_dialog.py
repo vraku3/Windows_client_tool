@@ -8,7 +8,9 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QListWidget,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -76,6 +78,30 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(general_group)
 
+        # API keys: kept in Windows Credential Manager (core.api_keys), never
+        # in config.json. The field never shows the stored key: blank means
+        # "leave it as it is", and Remove forgets it.
+        keys_group = QGroupBox("API Keys")
+        keys_layout = QFormLayout(keys_group)
+        from core.api_keys import has_vt_api_key
+        self._vt_had_key = has_vt_api_key(self._app.config)
+        self._vt_key = QLineEdit()
+        self._vt_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self._vt_key.setPlaceholderText(
+            "Saved (type to replace)" if self._vt_had_key else "Not set")
+        self._vt_key.setToolTip(
+            "VirusTotal API key used by Check reputation (Process Explorer, "
+            "Dashboard > Processes, File Forensics). Stored in Windows "
+            "Credential Manager, not in config.json. Get one free at "
+            "virustotal.com > API key.")
+        keys_layout.addRow("VirusTotal API Key:", self._vt_key)
+        self._vt_remove_chk = QCheckBox("Remove the saved key")
+        self._vt_remove_chk.setToolTip(
+            "Delete the VirusTotal key from Credential Manager on OK.")
+        self._vt_remove_chk.setEnabled(self._vt_had_key)
+        keys_layout.addRow("", self._vt_remove_chk)
+        layout.addWidget(keys_group)
+
         # Module manager
         modules_group = QGroupBox("Modules")
         modules_layout = QVBoxLayout(modules_group)
@@ -105,5 +131,25 @@ class SettingsDialog(QDialog):
         self._app.config.set("app.check_updates", self._updates_check.isChecked())
         self._app.theme.apply_theme(self._theme_combo.currentData())
         self._app.logger.set_level(self._log_level_combo.currentText())
+        if not self._save_api_keys():
+            return
         self._app.config.save()
         self.accept()
+
+    def _save_api_keys(self) -> bool:
+        """Store or forget the VirusTotal key. False keeps the dialog open."""
+        from core.api_keys import set_vt_api_key
+        typed = self._vt_key.text().strip()
+        if self._vt_remove_chk.isChecked():
+            target = ""
+        elif typed:
+            target = typed
+        else:
+            return True                    # unchanged
+        if set_vt_api_key(self._app.config, target):
+            return True
+        QMessageBox.warning(
+            self, "API Key Not Saved",
+            "Windows Credential Manager did not accept the VirusTotal key "
+            "(it may be disabled by policy). Nothing was changed.")
+        return False

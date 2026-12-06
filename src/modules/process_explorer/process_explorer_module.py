@@ -602,13 +602,10 @@ class ProcessExplorerModule(BaseModule):
         if not exe:
             QMessageBox.information(self._widget, "VirusTotal", "No executable path available.")
             return
-        api_key = ""
-        if self.app:
-            api_key = self.app.config.get("virustotal.api_key", "")
+        from core.api_keys import NO_KEY_MESSAGE, vt_api_key
+        api_key = vt_api_key(self.app.config) if self.app else ""
         if not api_key:
-            QMessageBox.information(
-                self._widget, "VirusTotal",
-                "No API key configured. Set 'virustotal.api_key' in settings.")
+            QMessageBox.information(self._widget, "VirusTotal", NO_KEY_MESSAGE)
             return
         from core.virustotal_client import VTClient, compute_sha256
         sha = compute_sha256(exe)
@@ -635,7 +632,8 @@ class ProcessExplorerModule(BaseModule):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply == QMessageBox.StandardButton.Yes and self._selected_node:
-                api_key = self.app.config.get("virustotal.api_key", "") if self.app else ""
+                from core.api_keys import vt_api_key
+                api_key = vt_api_key(self.app.config) if self.app else ""
                 from core.virustotal_client import VTClient
                 client = VTClient(api_key=api_key)
                 analysis_id = client.submit_file(self._selected_node.exe)

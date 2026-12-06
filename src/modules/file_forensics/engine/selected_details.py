@@ -43,7 +43,7 @@ def inspect_selected(analysis, mode, api_key=''):
         if placeholder:
             notes.append('SHA-256 / VirusTotal not checked: cloud placeholder.')
         elif not api_key:
-            notes.append('VirusTotal not checked: set virustotal.api_key in Settings.')
+            notes.append('VirusTotal not checked: set the VirusTotal API key in Settings (Ctrl+,).')
         else:
             digest = compute_sha256(path)
             if digest:

@@ -957,15 +957,14 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(3000, self._run_update_check)
 
     def _run_update_check(self) -> None:
-        # Set app.update_repo (in config.json, "owner/repo") to enable this —
-        # left blank until the project has a real public release repo, so we
-        # don't hit the GitHub API with a placeholder value on every launch.
-        repo = self._app.config.get("app.update_repo", "").strip()
+        # GitHub Releases of the public repo (core.update_checker.update_repo);
+        # Settings > "Check for updates at startup" turns this off.
+        from core.update_checker import UpdateChecker, update_repo
+        repo = update_repo(self._app.config)
         if not repo:
             return
 
         from core.worker import Worker
-        from core.update_checker import UpdateChecker
         from modules.about.about_module import _APP_VERSION
 
         def _check(_w):
@@ -985,8 +984,8 @@ class MainWindow(QMainWindow):
             return
         self._tray_manager.show_balloon(
             "Update Available",
-            f"Version {result.latest_version} is available. "
-            f"Current: {result.current_version}",
+            f"Version {result.latest_version} is available "
+            f"(you have {result.current_version}). Open About to download it.",
         )
         logger.info(
             "Update available: %s → %s (%s)",

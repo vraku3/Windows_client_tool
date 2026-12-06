@@ -39,6 +39,21 @@ def _parse_version(v: str):
     return tuple(result)
 
 
+#: Where releases are published. `app.update_repo` in config.json overrides it
+#: (an EMPTY value -- the old default, still in configs saved before v1.0.1 --
+#: means "use this"), and `app.check_updates` False turns the startup check off.
+DEFAULT_UPDATE_REPO = "vraku3/Windows_client_tool"
+
+
+def update_repo(config) -> str:
+    """The "owner/repo" to ask, or "" when startup checks are turned off."""
+    if config is None:
+        return DEFAULT_UPDATE_REPO
+    if not config.get("app.check_updates", True):
+        return ""
+    return (config.get("app.update_repo", "") or "").strip() or DEFAULT_UPDATE_REPO
+
+
 class UpdateChecker:
     API_URL = "https://api.github.com/repos/{repo}/releases/latest"
     TIMEOUT = 8  # seconds

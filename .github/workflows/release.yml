@@ -1,0 +1,88 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching src/_version.py) and this builds the portable
+# exe on a clean Windows runner, checks that the frozen build carries the
+# Script Library and Cleanup modules, and attaches the exe and its SHA-256 to
+# the GitHub Release of that tag (created if it does not exist yet; an exe
+# already attached is replaced). The in-app update check reads that release.
+#
+# The exe is NOT code-signed. Smart App Control has blocked fresh unsigned
+# builds on the owner's PC before, so the first launch of a downloaded copy
+# can still be refused; that is a property of the binary, not of this job.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and attach, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Tag must match src/_version.py
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path src/_version.py -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne $env:TAG) { throw "Tag $env:TAG does not match src/_version.py ($v)." }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build portable exe
+        run: pyinstaller WinClientTool-portable.spec -y --distpath dist
+
+      - name: Check the frozen build
+        shell: pwsh
+        run: |
+          $exe = "dist/WinClientTool-Portable.exe"
+          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          Write-Host "Size: $mb MB"
+          # A build missing a.binaries/a.datas is a ~3 MB bootloader stub.
+          if ($mb -lt 50) { throw "Portable exe is only $mb MB: the build is incomplete." }
+          python tools/check_frozen_scripts.py $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/check_frozen_cleanup.py $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist/WinClientTool-Portable.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  WinClientTool-Portable.exe" | Out-File dist/WinClientTool-Portable.exe.sha256 -Encoding ascii
+          Write-Host "SHA-256: $h"
+
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG --title "WinClientTool $env:VERSION" --generate-notes
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:TAG dist/WinClientTool-Portable.exe dist/WinClientTool-Portable.exe.sha256 --clobber
+          exit $LASTEXITCODE

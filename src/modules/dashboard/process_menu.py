@@ -347,7 +347,7 @@ class ProcessMenu(QObject):
     def _virustotal(self, info) -> None:
         """Query VirusTotal for the executable's SHA-256.
 
-        Requires the API key configured as `virustotal.api_key`, so it is
+        Requires the VirusTotal API key (core.api_keys, Credential Manager), so it is
         told apart from a check that was merely refused: no key is a
         message, not a silent disable. Runs on a Worker -- hashing a large
         binary and a network call are both off the UI thread.
@@ -355,13 +355,12 @@ class ProcessMenu(QObject):
         path = _path_of(info)
         if not path:
             return
+        from core.api_keys import NO_KEY_MESSAGE, vt_api_key
         api_key = ""
         if self._app is not None and getattr(self._app, "config", None) is not None:
-            api_key = self._app.config.get("virustotal.api_key", "")
+            api_key = vt_api_key(self._app.config)
         if not api_key:
-            QMessageBox.information(
-                self._widget, "VirusTotal",
-                "No API key configured. Set 'virustotal.api_key' in settings.")
+            QMessageBox.information(self._widget, "VirusTotal", NO_KEY_MESSAGE)
             return
         from core.virustotal_client import (VTClient,
                                                                 compute_sha256)

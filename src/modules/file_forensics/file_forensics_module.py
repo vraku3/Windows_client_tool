@@ -159,7 +159,8 @@ class FileForensicsModule(SearchView, BaseModule):
         return tab
 
     def _vt_api_key(self):
-        return self.app.config.get('virustotal.api_key', '') or '' if self.app and self.app.config else ''
+        from core.api_keys import vt_api_key
+        return vt_api_key(self.app.config) if self.app and self.app.config else ''
 
     def _confirm_broad_search(self, folder, name_filter):
         target = os.path.normcase(os.path.abspath(folder))
@@ -448,7 +449,7 @@ class FileForensicsModule(SearchView, BaseModule):
         if 'signatures' not in cached:
             lines.append('File and creator signatures: not checked yet. Use Check signatures.')
         if 'reputation' not in cached:
-            lines.append('SHA-256 / VirusTotal: not checked yet.' if self._vt_api_key() else 'Set virustotal.api_key in Settings to enable Check reputation.')
+            lines.append('SHA-256 / VirusTotal: not checked yet.' if self._vt_api_key() else 'Set the VirusTotal API key in Settings (Ctrl+,) to enable Check reputation.')
         self._detail_label.setPlainText('\n\n'.join(lines))
         if 'metadata' not in cached:
             self._start_details('metadata')

@@ -157,3 +157,28 @@ def _app_facts_no_machine_scan(monkeypatch):
     monkeypatch.setattr(AppFactsIndex, '_failed_at', float('-inf'))
     monkeypatch.setattr(AppFactsIndex, 'invalidate', classmethod(lambda cls: None))
     yield
+
+
+class _MemoryVault:
+    """Stands in for Windows Credential Manager (core.api_keys): no test may
+    read a key the owner stored, or write one into the real vault."""
+
+    def __init__(self):
+        self.data = {}
+
+    def read(self, target):
+        return self.data.get(target)
+
+    def write(self, target, secret):
+        self.data[target] = secret
+
+    def erase(self, target):
+        self.data.pop(target, None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_credential_vault(monkeypatch):
+    from core import api_keys
+    vault = _MemoryVault()
+    monkeypatch.setattr(api_keys, "_VAULT", vault)
+    yield vault

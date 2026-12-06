@@ -9,13 +9,14 @@ import sys
 from PyQt6 import QtCore
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from core.base_module import BaseModule
 from core.table_ui import set_role
 from core.module_groups import ModuleGroup
 from _version import __version__ as _APP_VERSION
+from core.offload import run_off_ui
 
 _GITHUB_URL = "https://github.com/vraku3/Windows_client_tool"
 
@@ -57,6 +58,19 @@ class AboutModule(BaseModule):
         sub = QLabel(f"Version {_APP_VERSION}")
         set_role(sub, "muted")
         layout.addWidget(sub)
+
+        upd_row = QHBoxLayout()
+        self._update_btn = QPushButton("Check for updates")
+        self._update_btn.setToolTip(
+            "Ask GitHub Releases whether a newer version exists. Reads the "
+            "version number only; nothing is downloaded or installed.")
+        self._update_btn.clicked.connect(self._check_updates)
+        upd_row.addWidget(self._update_btn)
+        self._update_lbl = QLabel("")
+        self._update_lbl.setOpenExternalLinks(True)
+        self._update_lbl.setWordWrap(True)
+        upd_row.addWidget(self._update_lbl, 1)
+        layout.addLayout(upd_row)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -129,6 +143,43 @@ class AboutModule(BaseModule):
 
         explain_widget(wrapper, introduction=True)
         return wrapper
+
+    def _check_updates(self) -> None:
+        """Ask GitHub now, whatever the startup setting says."""
+        from core.update_checker import DEFAULT_UPDATE_REPO, UpdateChecker
+        config = getattr(getattr(self, "app", None), "config", None)
+        repo = DEFAULT_UPDATE_REPO
+        if config is not None:
+            repo = (config.get("app.update_repo", "") or "").strip() or DEFAULT_UPDATE_REPO
+        self._update_btn.setEnabled(False)
+        self._update_lbl.setText("Checking…")
+        set_role(self._update_lbl, "muted")
+        run_off_ui(lambda: UpdateChecker(repo, _APP_VERSION).check(),
+                   self._show_update_result, self._show_update_error,
+                   guard=self._update_lbl)
+
+    def _show_update_result(self, result) -> None:
+        self._update_btn.setEnabled(True)
+        if result.error:
+            self._show_update_error(result.error)
+            return
+        if result.update_available:
+            url = result.release_url or _GITHUB_URL + "/releases/latest"
+            self._update_lbl.setText(
+                f'Version {result.latest_version} is available '
+                f'(you have {result.current_version}). '
+                f'<a href="{url}">Open the release page</a>')
+            set_role(self._update_lbl, "statusWarning")
+        else:
+            self._update_lbl.setText(
+                f"You have the latest version ({result.current_version}).")
+            set_role(self._update_lbl, "statusSuccess")
+
+    def _show_update_error(self, message: str) -> None:
+        # A failed check is not "up to date": say it could not be checked.
+        self._update_btn.setEnabled(True)
+        self._update_lbl.setText(f"Could not check for updates: {message}")
+        set_role(self._update_lbl, "statusError")
 
     def on_start(self, app): self.app = app
     def on_stop(self): pass

@@ -6,7 +6,6 @@ test that monkeypatches ``driver_module.<name>`` still reaches this code.
 """
 from __future__ import annotations
 
-import modules.driver_manager.driver_module as _dm
 
 
 class _ToolsMixin:
@@ -337,3 +336,9 @@ class _ToolsMixin:
         if remaining > 0:
             lines.append(f"...and {remaining} more.")
         _dm.QMessageBox.information(self._widget, "System Restore Points", "\n".join(lines))
+
+
+# At the END, not the top: driver_module imports this file, so importing
+# this file FIRST would otherwise reach a half-initialised driver_module that
+# has no mixin class yet (ImportError). `_dm` is only used at call time.
+import modules.driver_manager.driver_module as _dm  # noqa: E402

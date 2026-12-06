@@ -102,6 +102,16 @@ class _FakeApp:
 _created_modules = []
 
 
+def _wait_until(cond, timeout_s: float = 10.0) -> None:
+    import time
+    from PyQt6.QtWidgets import QApplication
+    deadline = time.monotonic() + timeout_s
+    while not cond():
+        assert time.monotonic() < deadline, "timed out waiting for the worker"
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 def _module():
     mod = dmod.DriverModule()
     mod.on_start(_FakeApp())
@@ -156,8 +166,29 @@ def test_uninstall_confirmed_calls_delete_driver(monkeypatch):
     monkeypatch.setattr(dmod.subprocess, "run",
                         lambda cmd, **k: calls.append(cmd) or R())
     mod._do_uninstall_driver("oem60.inf", "Some Device")
+    # pnputil runs off the UI thread now; wait for it while the mock is
+    # still in place, or the worker would reach the REAL subprocess.run.
+    _wait_until(lambda: mod._status_lbl.text().startswith("Removed"))
     assert calls[0][:3] == ["pnputil", "/delete-driver", "oem60.inf"]
     assert "/uninstall" in calls[0]
+
+
+def test_uninstall_does_not_block_the_ui_thread(monkeypatch):
+    import threading
+    mod = _module()
+    monkeypatch.setattr(mod, "require_admin", lambda *a, **k: True)
+    monkeypatch.setattr(dmod, "confirm_destructive", lambda *a, **k: True)
+    monkeypatch.setattr(mod, "_do_refresh", lambda *a, **k: None)
+    main = threading.get_ident()
+    seen = []
+    class R: returncode = 1; stdout = "in use"; stderr = ""
+    monkeypatch.setattr(dmod.subprocess, "run",
+                        lambda cmd, **k: seen.append(threading.get_ident()) or R())
+    mod._do_uninstall_driver("oem60.inf", "Some Device")
+    assert "Removing" in mod._status_lbl.text()
+    _wait_until(lambda: mod._status_lbl.text().startswith("Could not remove"))
+    assert seen and seen[0] != main
+    assert "in use" in mod._status_lbl.text()
 
 
 # ----------------------------------------------------------------------

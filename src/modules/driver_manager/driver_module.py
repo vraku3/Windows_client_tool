@@ -28,6 +28,7 @@ from core.table_ui import (
 )
 from core.widget_life import widget_is_valid
 from core.worker import COMWorker, Worker
+from core.offload import run_off_ui
 from modules.diagnose.help_ui import explain, explain_menu
 from modules.driver_manager.driver_grouping import DriverGroup, group_drivers
 from modules.driver_manager.help_text import INTRO, CONTROLS, HEADERS, TABS
@@ -1086,17 +1087,31 @@ class DriverModule(_UpdatesMixin, _ToolsMixin, BaseModule):
                       f"The device may stop working until Windows finds "
                       f"another driver for it."):
             return
-        result = subprocess.run(
-            ["pnputil", "/delete-driver", published, "/uninstall", "/force"],
-            capture_output=True, text=True, timeout=60,
-            creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode == 0:
-            msg = f"Removed driver package {published}"
-        else:
-            msg = f"Could not remove {published}: {result.stdout + result.stderr}"
-        logger.info(msg)
-        self._status_lbl.setText(msg)
-        self._do_refresh()
+        # Off the UI thread: removing a package that is in use takes pnputil
+        # many seconds (timeout 60 s), and the window froze for all of it.
+        cmd = ["pnputil", "/delete-driver", published, "/uninstall", "/force"]
+        self._status_lbl.setText(f"Removing driver package {published}…")
+
+        def _done(result) -> None:
+            if result.returncode == 0:
+                msg = f"Removed driver package {published}"
+            else:
+                msg = f"Could not remove {published}: {result.stdout + result.stderr}"
+            logger.info(msg)
+            self._status_lbl.setText(msg)
+            self._do_refresh()
+
+        def _failed(err: str) -> None:
+            msg = f"Could not remove {published}: {err}"
+            logger.warning(msg)
+            self._status_lbl.setText(msg)
+
+        run_off_ui(
+            lambda: subprocess.run(
+                cmd, capture_output=True, text=True, timeout=60,
+                creationflags=subprocess.CREATE_NO_WINDOW),
+            _done, _failed, guard=self._status_lbl,
+            pool=getattr(self.app, "thread_pool", None) if self.app else None)
 
     def _open_cleanup_driver_panel(self) -> None:
         if self.app and hasattr(self.app, "event_bus"):

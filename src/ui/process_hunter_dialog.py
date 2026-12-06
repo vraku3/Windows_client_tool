@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 from core.table_ui import set_role
+from core.offload import run_off_ui
 from modules.process_explorer import process_tree
 
 logger = logging.getLogger(__name__)
@@ -160,23 +161,31 @@ class ProcessHunterDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if confirm == QMessageBox.StandardButton.Yes:
-            try:
-                res = subprocess.run(
-                    ["taskkill.exe", "/PID", str(node.pid), "/T", "/F"],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    creationflags=0x08000000,
-                )
-                if res.returncode == 0:
-                    QMessageBox.information(self, "Terminated", f"Process {node.name} (PID: {node.pid}) terminated.")
-                    self._refresh_processes()
-                else:
-                    QMessageBox.warning(self, "Kill Failed", f"Could not terminate PID {node.pid}: {res.stderr.strip() or res.stdout.strip()}")
-            except Exception as e:
-                logger.exception("Error killing process: %s", e)
-                QMessageBox.warning(self, "Kill Error", str(e))
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        # Off the UI thread: taskkill /T over a large tree can take seconds.
+        name, pid = node.name, node.pid
+
+        def _done(res) -> None:
+            if res.returncode == 0:
+                QMessageBox.information(self, "Terminated", f"Process {name} (PID: {pid}) terminated.")
+                self._refresh_processes()
+            else:
+                QMessageBox.warning(self, "Kill Failed", f"Could not terminate PID {pid}: {res.stderr.strip() or res.stdout.strip()}")
+
+        def _failed(err: str) -> None:
+            logger.warning("Error killing process %s: %s", pid, err)
+            QMessageBox.warning(self, "Kill Error", err)
+
+        run_off_ui(
+            lambda: subprocess.run(
+                ["taskkill.exe", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=0x08000000,
+            ),
+            _done, _failed, guard=self)
 
     def _open_in_explorer(self) -> None:
         node = self._get_selected_node()

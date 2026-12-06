@@ -22,6 +22,7 @@ from core.module_groups import ModuleGroup
 from core.semantic_colors import chrome, semantic
 from core.table_ui import centered_item, fit_table, set_role
 from core.worker import Worker
+from core.offload import run_off_ui
 from modules.registry_explorer import registry_acl, registry_scan
 from modules.registry_explorer.registry_model import RegistryTreeModel
 
@@ -308,16 +309,27 @@ class RegistryExplorerModule(BaseModule):
         )
         if not file:
             return
-        result = subprocess.run(
-            ["reg", "export", path, file, "/y"],
-            capture_output=True, text=True,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            timeout=30,
-        )
-        if result.returncode == 0:
-            QMessageBox.information(self._widget, "Export", f"Exported to:\n{file}")
-        else:
-            QMessageBox.critical(self._widget, "Export Failed", result.stderr or result.stdout)
+        # Off the UI thread: exporting a big branch (HKLM\\SOFTWARE) takes
+        # reg.exe many seconds, and the window froze until it finished.
+        widget = self._widget
+
+        def _done(result) -> None:
+            if result.returncode == 0:
+                QMessageBox.information(widget, "Export", f"Exported to:\n{file}")
+            else:
+                QMessageBox.critical(widget, "Export Failed", result.stderr or result.stdout)
+
+        def _failed(err: str) -> None:
+            QMessageBox.critical(widget, "Export Failed", err)
+
+        run_off_ui(
+            lambda: subprocess.run(
+                ["reg", "export", path, file, "/y"],
+                capture_output=True, text=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=30,
+            ),
+            _done, _failed, guard=widget)
 
     def _nav_to_path(self) -> None:
         """Expand tree to the path typed in path bar."""

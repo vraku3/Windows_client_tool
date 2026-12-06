@@ -17,6 +17,14 @@ from core.table_ui import set_role
 logger = logging.getLogger(__name__)
 
 
+def _unread_lines(snap: "system_snapshot.SystemSnapshot") -> str:
+    """Name each section that could not be read, so 0 is never taken for none."""
+    unread = getattr(snap, "unread", None) or {}
+    return "".join(
+        f"\n- NOT READ: {section} ({why})" for section, why in unread.items()
+    )
+
+
 class SnapshotDialog(QDialog):
     """System Snapshot & Baseline Differential ("Before & After") Dialog."""
 
@@ -126,6 +134,7 @@ class SnapshotDialog(QDialog):
                 f"- Autostarts indexed: {len(snap.autostarts)}\n"
                 f"- Scheduled Tasks indexed: {len(snap.tasks)}\n"
                 f"- Driver packages: {len(snap.drivers)}"
+                + _unread_lines(snap)
             )
         except Exception as e:
             logger.exception("Error taking snapshot: %s", e)
@@ -178,8 +187,9 @@ class SnapshotDialog(QDialog):
                     f"- Services: {len(snap.services)}\n"
                     f"- Autostart Entries: {len(snap.autostarts)}\n"
                     f"- Scheduled Tasks: {len(snap.tasks)}\n"
-                    f"- Driver Packages: {len(snap.drivers)}\n\n"
-                    f"Select another snapshot and click 'Compare Selected vs Previous' to view changes."
+                    f"- Driver Packages: {len(snap.drivers)}"
+                    + _unread_lines(snap) + "\n\n"
+                    "Select another snapshot and click 'Compare Selected vs Previous' to view changes."
                 )
 
     def _save_to_file(self) -> None:
@@ -217,6 +227,7 @@ class SnapshotDialog(QDialog):
                     autostarts=data.get("autostarts", {}),
                     tasks=data.get("tasks", {}),
                     drivers=data.get("drivers", []),
+                    unread=data.get("unread", {}) or {},
                 )
                 self._snapshots.append(snap)
                 item = QListWidgetItem(f"📁 {snap.label} ({snap.timestamp[:19]})")

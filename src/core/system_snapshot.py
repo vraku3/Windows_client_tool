@@ -23,6 +23,19 @@ logger = logging.getLogger(__name__)
 
 CREATE_NO_WINDOW = 0x08000000
 
+#: The four sections of a snapshot, in report order.
+SECTIONS = ("services", "autostarts", "tasks", "drivers")
+
+
+class SnapshotReadError(Exception):
+    """A section could not be read. Never the same as "it is empty".
+
+    ``pnputil /enum-drivers`` unelevated prints its help text and exits 0, and
+    a failed ``sc.exe``/``schtasks.exe`` prints nothing: read as an empty
+    list, either makes the next comparison report every driver, service or
+    task as removed.
+    """
+
 
 @dataclass
 class ServiceItem:
@@ -56,6 +69,9 @@ class SystemSnapshot:
     autostarts: Dict[str, Dict[str, str]] = field(default_factory=dict)
     tasks: Dict[str, str] = field(default_factory=dict)
     drivers: List[str] = field(default_factory=list)
+    #: section name -> why it could not be read. A section listed here holds
+    #: nothing and is left out of every comparison.
+    unread: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -74,6 +90,8 @@ class SnapshotDiff:
     tasks_removed: List[str] = field(default_factory=list)
     drivers_added: List[str] = field(default_factory=list)
     drivers_removed: List[str] = field(default_factory=list)
+    #: section name -> why it was not compared (unread in A and/or B).
+    not_compared: Dict[str, str] = field(default_factory=dict)
 
     @property
     def has_changes(self) -> bool:
@@ -89,152 +107,200 @@ class SnapshotDiff:
 # Capture Functions
 # ---------------------------------------------------------------------------
 
-def capture_services() -> Dict[str, Dict[str, str]]:
-    """Capture all Windows services state and start modes via sc.exe."""
-    results: Dict[str, Dict[str, str]] = {}
+def _run(args: List[str], timeout: int) -> subprocess.CompletedProcess:
     try:
-        proc = subprocess.run(
-            ["sc.exe", "queryex", "type=", "service", "state=", "all"],
+        return subprocess.run(
+            args,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=timeout,
             creationflags=CREATE_NO_WINDOW,
         )
-        current_name = ""
-        current_display = ""
-        current_state = ""
+    except (OSError, subprocess.SubprocessError) as e:
+        raise SnapshotReadError(f"{args[0]} could not run: {e}") from e
 
-        for line in proc.stdout.splitlines():
-            s = line.strip()
-            if s.startswith("SERVICE_NAME:"):
-                if current_name:
-                    results[current_name.lower()] = {
-                        "name": current_name,
-                        "display": current_display,
-                        "state": current_state,
-                    }
-                current_name = s.split(":", 1)[1].strip()
-                current_display = ""
-                current_state = ""
-            elif s.startswith("DISPLAY_NAME:"):
-                current_display = s.split(":", 1)[1].strip()
-            elif s.startswith("STATE"):
-                # e.g. STATE : 4 RUNNING
-                parts = s.split(":", 1)[1].strip().split()
-                if len(parts) >= 2:
-                    current_state = parts[1]
 
-        if current_name:
-            results[current_name.lower()] = {
-                "name": current_name,
-                "display": current_display,
-                "state": current_state,
-            }
-    except Exception as e:
-        logger.warning("capture_services error: %s", e)
+def _refused(proc: subprocess.CompletedProcess, tool: str) -> SnapshotReadError:
+    words = ((proc.stderr or "") + " " + (proc.stdout or "")).strip()
+    return SnapshotReadError(f"{tool} exited {proc.returncode}: {words[:200]}")
 
+
+def capture_services() -> Dict[str, Dict[str, str]]:
+    """Capture all Windows services and their state via sc.exe.
+
+    Raises SnapshotReadError when sc.exe fails or lists no service at all.
+    """
+    results: Dict[str, Dict[str, str]] = {}
+    proc = _run(["sc.exe", "queryex", "type=", "service", "state=", "all"], 15)
+    if proc.returncode != 0:
+        raise _refused(proc, "sc.exe")
+    current_name = ""
+    current_display = ""
+    current_state = ""
+
+    for line in proc.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("SERVICE_NAME:"):
+            if current_name:
+                results[current_name.lower()] = {
+                    "name": current_name,
+                    "display": current_display,
+                    "state": current_state,
+                }
+            current_name = s.split(":", 1)[1].strip()
+            current_display = ""
+            current_state = ""
+        elif s.startswith("DISPLAY_NAME:"):
+            current_display = s.split(":", 1)[1].strip()
+        elif s.startswith("STATE"):
+            # e.g. STATE : 4 RUNNING
+            parts = s.split(":", 1)[1].strip().split()
+            if len(parts) >= 2:
+                current_state = parts[1]
+
+    if current_name:
+        results[current_name.lower()] = {
+            "name": current_name,
+            "display": current_display,
+            "state": current_state,
+        }
+    if not results:
+        raise _refused(proc, "sc.exe")
     return results
 
 
 def capture_autostarts() -> Dict[str, Dict[str, str]]:
-    """Capture Run and RunOnce autostart keys in HKLM and HKCU."""
+    """Capture Run and RunOnce autostart keys in HKLM and HKCU.
+
+    A key that does not exist holds nothing (RunOnce is usually absent). A
+    key that was REFUSED raises SnapshotReadError: its entries are unknown.
+    """
     results: Dict[str, Dict[str, str]] = {}
-    try:
-        import winreg
+    import winreg
 
-        targets = [
-            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "HKLM"),
-            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce", "HKLM"),
-            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "HKCU"),
-            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce", "HKCU"),
-        ]
+    targets = [
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "HKLM"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce", "HKLM"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "HKCU"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce", "HKCU"),
+    ]
 
-        for hkey, subkey, hive in targets:
-            try:
-                with winreg.OpenKey(hkey, subkey, 0, winreg.KEY_READ) as k:
-                    i = 0
-                    while True:
-                        try:
-                            name, val, _ = winreg.EnumValue(k, i)
-                            key_id = f"{hive}\\{subkey}\\{name}".lower()
-                            results[key_id] = {
-                                "hive": hive,
-                                "path": subkey,
-                                "name": name,
-                                "command": str(val),
-                            }
-                            i += 1
-                        except OSError as e:
-                            logger.debug("End of registry enum at %s index %d: %s", subkey, i, e)
-                            break
-            except OSError as e:
-                logger.debug("Registry key %s\\%s not accessible: %s", hive, subkey, e)
-                continue
-    except Exception as e:
-        logger.warning("capture_autostarts error: %s", e)
+    for hkey, subkey, hive in targets:
+        try:
+            with winreg.OpenKey(hkey, subkey, 0, winreg.KEY_READ) as k:
+                i = 0
+                while True:
+                    try:
+                        name, val, _ = winreg.EnumValue(k, i)
+                        key_id = f"{hive}\\{subkey}\\{name}".lower()
+                        results[key_id] = {
+                            "hive": hive,
+                            "path": subkey,
+                            "name": name,
+                            "command": str(val),
+                        }
+                        i += 1
+                    except OSError as e:
+                        logger.debug("End of registry enum at %s index %d: %s", subkey, i, e)
+                        break
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise SnapshotReadError(
+                f"{hive}\\{subkey} could not be read: {e}") from e
 
     return results
 
 
 def capture_scheduled_tasks() -> Dict[str, str]:
-    """Capture scheduled tasks state via schtasks /query /fo csv."""
-    results: Dict[str, str] = {}
-    try:
-        proc = subprocess.run(
-            ["schtasks.exe", "/Query", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        reader = csv.reader(io.StringIO(proc.stdout))
-        for row in reader:
-            if row and len(row) >= 3:
-                task_name = row[0].strip()
-                state = row[2].strip() if len(row) > 2 else "Unknown"
-                if task_name:
-                    results[task_name.lower()] = state
-    except Exception as e:
-        logger.warning("capture_scheduled_tasks error: %s", e)
+    """Capture scheduled tasks state via schtasks /query /fo csv.
 
+    Raises SnapshotReadError when schtasks fails or lists no task at all
+    (every Windows install has dozens).
+    """
+    results: Dict[str, str] = {}
+    proc = _run(["schtasks.exe", "/Query", "/FO", "CSV", "/NH"], 20)
+    if proc.returncode != 0:
+        raise _refused(proc, "schtasks.exe")
+    reader = csv.reader(io.StringIO(proc.stdout))
+    for row in reader:
+        if row and len(row) >= 3:
+            task_name = row[0].strip()
+            state = row[2].strip() if len(row) > 2 else "Unknown"
+            if task_name:
+                results[task_name.lower()] = state
+    if not results:
+        raise _refused(proc, "schtasks.exe")
     return results
 
 
 def capture_drivers() -> List[str]:
-    """Capture third-party driver packages via pnputil."""
-    results: List[str] = []
-    try:
-        proc = subprocess.run(
-            ["pnputil.exe", "/enum-drivers"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        for line in proc.stdout.splitlines():
-            s = line.strip()
-            if s.startswith("Published Name:") or s.startswith("Nume publicat:"):
-                name = s.split(":", 1)[1].strip()
-                if name:
-                    results.append(name.lower())
-    except Exception as e:
-        logger.warning("capture_drivers error: %s", e)
+    """Capture third-party driver packages via pnputil.
 
-    return sorted(list(set(results)))
+    Unelevated, ``pnputil /enum-drivers`` prints its HELP TEXT and exits 0, so
+    an output with no ``Published Name:`` record is a refusal
+    (SnapshotReadError), never "no drivers".
+    """
+    results: List[str] = []
+    proc = _run(["pnputil.exe", "/enum-drivers"], 20)
+    for line in proc.stdout.splitlines():
+        s = line.strip()
+        if s.startswith("Published Name:") or s.startswith("Nume publicat:"):
+            name = s.split(":", 1)[1].strip()
+            if name:
+                results.append(name.lower())
+    if not results:
+        if proc.returncode == 0:
+            raise SnapshotReadError(
+                "pnputil listed no driver package (it needs administrator "
+                "rights to enumerate drivers)")
+        raise _refused(proc, "pnputil.exe")
+    return sorted(set(results))
+
+
+_CAPTURES = {
+    "services": capture_services,
+    "autostarts": capture_autostarts,
+    "tasks": capture_scheduled_tasks,
+    "drivers": capture_drivers,
+}
 
 
 def take_snapshot(label: str = "System Baseline") -> SystemSnapshot:
-    """Take a full machine state snapshot."""
-    return SystemSnapshot(
+    """Take a full machine state snapshot.
+
+    A section that could not be read is left empty and named in ``unread``
+    with the reason; the other sections are still captured.
+    """
+    snap = SystemSnapshot(
         label=label or f"Snapshot_{datetime.now().strftime('%Y-%m-%d %H:%M')}",
         timestamp=datetime.now().isoformat(),
         os_build=platform.version(),
         computer_name=platform.node(),
-        services=capture_services(),
-        autostarts=capture_autostarts(),
-        tasks=capture_scheduled_tasks(),
-        drivers=capture_drivers(),
     )
+    for section, capture in _CAPTURES.items():
+        try:
+            setattr(snap, section, capture())
+        except SnapshotReadError as e:
+            logger.warning("snapshot %s not read: %s", section, e)
+            snap.unread[section] = str(e)
+        except Exception as e:  # an unexpected failure is unread too, never empty
+            logger.exception("snapshot %s failed", section)
+            snap.unread[section] = f"{type(e).__name__}: {e}"
+    return snap
+
+
+def _not_compared(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for section in SECTIONS:
+        why = []
+        if section in (snap_a.unread or {}):
+            why.append(f"not read in A ({snap_a.unread[section]})")
+        if section in (snap_b.unread or {}):
+            why.append(f"not read in B ({snap_b.unread[section]})")
+        if why:
+            out[section] = "; ".join(why)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -249,10 +315,12 @@ def compare_snapshots(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Snapsho
         timestamp_a=snap_a.timestamp,
         timestamp_b=snap_b.timestamp,
     )
+    diff.not_compared = _not_compared(snap_a, snap_b)
+    skip = diff.not_compared
 
     # 1. Compare Services
-    keys_a = set(snap_a.services.keys())
-    keys_b = set(snap_b.services.keys())
+    keys_a = set(snap_a.services.keys()) if "services" not in skip else set()
+    keys_b = set(snap_b.services.keys()) if "services" not in skip else set()
 
     for k in (keys_b - keys_a):
         diff.services_added.append(snap_b.services[k])
@@ -272,8 +340,8 @@ def compare_snapshots(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Snapsho
             })
 
     # 2. Compare Autostarts
-    auto_a = set(snap_a.autostarts.keys())
-    auto_b = set(snap_b.autostarts.keys())
+    auto_a = set(snap_a.autostarts.keys()) if "autostarts" not in skip else set()
+    auto_b = set(snap_b.autostarts.keys()) if "autostarts" not in skip else set()
 
     for k in (auto_b - auto_a):
         diff.autostarts_added.append(snap_b.autostarts[k])
@@ -293,14 +361,14 @@ def compare_snapshots(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Snapsho
             })
 
     # 3. Compare Tasks
-    task_a = set(snap_a.tasks.keys())
-    task_b = set(snap_b.tasks.keys())
+    task_a = set(snap_a.tasks.keys()) if "tasks" not in skip else set()
+    task_b = set(snap_b.tasks.keys()) if "tasks" not in skip else set()
     diff.tasks_added = sorted(list(task_b - task_a))
     diff.tasks_removed = sorted(list(task_a - task_b))
 
     # 4. Compare Drivers
-    drv_a = set(snap_a.drivers)
-    drv_b = set(snap_b.drivers)
+    drv_a = set(snap_a.drivers) if "drivers" not in skip else set()
+    drv_b = set(snap_b.drivers) if "drivers" not in skip else set()
     diff.drivers_added = sorted(list(drv_b - drv_a))
     diff.drivers_removed = sorted(list(drv_a - drv_b))
 
@@ -316,8 +384,19 @@ def format_diff_markdown(diff: SnapshotDiff) -> str:
         "",
     ]
 
+    if diff.not_compared:
+        lines.append("> [!WARNING] Some sections were NOT compared, so their "
+                     "changes are unknown:")
+        for section in SECTIONS:
+            if section in diff.not_compared:
+                lines.append(f"> - **{section}**: {diff.not_compared[section]}")
+        lines.append("")
+
     if not diff.has_changes:
-        lines.append("> [!NOTE] Zero changes detected between the two system snapshots.")
+        if diff.not_compared:
+            lines.append("No changes in the sections that were compared.")
+        else:
+            lines.append("> [!NOTE] Zero changes detected between the two system snapshots.")
         return "\n".join(lines)
 
     # Services
@@ -348,7 +427,13 @@ def format_diff_markdown(diff: SnapshotDiff) -> str:
         lines.append(f"### Removed Autostart Entries ({len(diff.autostarts_removed)}):")
         for a in diff.autostarts_removed:
             lines.append(f"- **{a.get('name')}**")
-    if not (diff.autostarts_added or diff.autostarts_removed):
+    if diff.autostarts_modified:
+        lines.append(f"### Changed Commands ({len(diff.autostarts_modified)}):")
+        for a in diff.autostarts_modified:
+            lines.append(f"- **{a.get('name')}** ({a.get('path')}): "
+                         f"`{a.get('old_cmd')}` ➔ `{a.get('new_cmd')}`")
+    if not (diff.autostarts_added or diff.autostarts_removed
+            or diff.autostarts_modified):
         lines.append("No autostart changes.")
 
     # Tasks

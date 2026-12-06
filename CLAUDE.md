@@ -601,7 +601,11 @@ WP12 ownership.
 - **`pnputil /enum-drivers` prints its HELP TEXT and exits 0 when unelevated**,
   and its output is UTF-16. `driver_store.parse_enum_drivers` returns `None`
   for the refusal, never `[]`, detecting it by the absence of `Published Name:`
-  records. Sizing is separate and needs no elevation: the `Active` value under
+  records. (Build 26300 Insider, 2026-12-06: unelevated `pnputil
+  /enum-drivers` listed all 98 packages, exit 0 -- keep the guard for other
+  builds. There `schtasks /query` was the partial one: 204 tasks unelevated
+  vs 281 elevated, so `core/system_snapshot` never compares tasks across
+  elevation.) Sizing is separate and needs no elevation: the `Active` value under
   `HKLM\SYSTEM\DriverDatabase\DriverInfFiles\<published>`. Five of eleven
   superseded packages here have no such key, so `package_size` returns `None`
   and the report lists them apart — an unmeasurable size counted as 0 quietly
@@ -2663,6 +2667,16 @@ commits a26eb92..c350d3e). Facts worth keeping:
   while a scanner holds it). `tests/test_atomic_io.py` fails on a new
   `with open(path, "w")` + `json.dump` of app state; user-chosen exports are
   listed there as exceptions.
+
+## One copy per session (`src/core/single_instance.py`, 2026-12-06)
+
+The GUI takes the named mutex `Local\\WinClientTool.SingleInstance`; a second
+start brings the open window forward (by title) or says it is running, then
+exits. The mutex is seen across elevation (ERROR_ACCESS_DENIED from an
+unelevated start = an elevated copy). A restart that hands over passes
+`--wait-for-pid <old pid>` (`admin_utils.get_restart_as_admin_command` adds
+it); the self-update helper waits for the old pid itself. Headless runs
+(`--unattended`, `--game-mode`, the security helper) never take it.
 
 ## Pending restart (`src/core/pending_reboot.py`)
 

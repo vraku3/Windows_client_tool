@@ -1,5 +1,6 @@
 import ctypes
 import logging
+import os
 import subprocess
 import sys
 
@@ -29,7 +30,21 @@ def _shell_execute(hwnd, verb: str, file: str, params: str, directory, show: int
 
 
 def get_restart_as_admin_command() -> dict:
-    return {"executable": sys.executable, "args": list(sys.argv)}
+    """The new copy waits for this one to exit before taking the
+    one-copy-per-session lock (core.single_instance)."""
+    args, skip = [], False
+    for arg in sys.argv:
+        if skip:
+            skip = False
+            continue
+        if arg == "--wait-for-pid":
+            skip = True
+            continue
+        if arg.startswith("--wait-for-pid="):
+            continue
+        args.append(arg)
+    return {"executable": sys.executable,
+            "args": args + ["--wait-for-pid", str(os.getpid())]}
 
 
 def restart_as_admin() -> None:

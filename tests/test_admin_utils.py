@@ -1,3 +1,4 @@
+import os
 import sys
 from core.admin_utils import is_admin, get_restart_as_admin_command
 
@@ -40,7 +41,8 @@ def test_a_path_with_a_space_survives_the_relaunch(monkeypatch):
 
     assert captured["verb"] == "runas"
     assert captured["params"] == subprocess.list2cmdline(
-        [r"C:\Users\John Doe\app\main.py", "--stages", "wu,winget"])
+        [r"C:\Users\John Doe\app\main.py", "--stages", "wu,winget",
+         "--wait-for-pid", str(os.getpid())])
     assert r'"C:\Users\John Doe\app\main.py"' in captured["params"]
 
 
@@ -58,3 +60,13 @@ def test_declining_the_uac_prompt_does_not_close_the_app(monkeypatch):
     admin_utils.restart_as_admin()
 
     assert exits == [], "declining the prompt must leave the app running"
+
+
+def test_the_new_copy_waits_for_this_one_and_an_old_wait_is_not_repeated(monkeypatch):
+    from core import admin_utils
+    monkeypatch.setattr(admin_utils.sys, "argv",
+                        ["main.py", "--wait-for-pid", "123", "--open-pcap", "x.pcap",
+                         "--wait-for-pid=456"])
+    cmd = get_restart_as_admin_command()
+    assert cmd["args"] == ["main.py", "--open-pcap", "x.pcap",
+                           "--wait-for-pid", str(os.getpid())]

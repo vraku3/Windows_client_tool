@@ -20,58 +20,6 @@ def session_log_glob(computer_name: str) -> str:
     return f"{computer_name}_{date}_{time_}.log"
 
 
-class ApplicationLogger(logging.Logger):
-    """Custom logger with application context."""
-
-    def warning(self, msg, *args, **kwargs):
-        """Log WARNING level message."""
-        if args:
-            try:
-                msg = msg % args
-            except TypeError:
-                msg = str(msg)
-        self.log(logging.WARNING, msg, stacklevel=2)
-
-    def error(self, msg, *args, **kwargs):
-        """Log ERROR level message."""
-        if args:
-            try:
-                msg = msg % args
-            except TypeError:
-                msg = str(msg)
-        self.log(logging.ERROR, msg, stacklevel=2)
-
-    def exception(self, msg, *args, exc_info: Optional[bool] = None, **kwargs):
-        """Log exception traceback if exc_info is not None."""
-        if exc_info is None:
-            exc_info = kwargs.pop("exc_info", True)
-        if args:
-            try:
-                msg = msg % args
-            except TypeError:
-                msg = str(msg)
-        self.log(logging.ERROR, msg, exc_info=exc_info, stacklevel=2)
-
-    def info(self, msg, *args, **kwargs):
-        """Log INFO level message."""
-        if args:
-            try:
-                msg = msg % args
-            except TypeError:
-                msg = str(msg)
-        self.log(logging.INFO, msg, stacklevel=2)
-
-    def debug(self, msg, *args, **kwargs):
-        """Log DEBUG level message if DEBUG enabled."""
-        if args:
-            try:
-                msg = msg % args
-            except TypeError:
-                msg = str(msg)
-        self.log(logging.DEBUG, msg, stacklevel=2)
-
-
-
 class _SafeRotatingFileHandler(RotatingFileHandler):
     """Rotation that cannot take logging down. Two app processes (the
     launcher and its elevated copy) can hold app.log open at once, and on
@@ -92,6 +40,7 @@ class _SafeRotatingFileHandler(RotatingFileHandler):
             logging.getLogger(__name__).warning(
                 "app.log could not be rotated (%s); rotation is off until the app restarts",
                 exc)
+
 
 class LoggingService:
     """Configure Python logging for Windows Client Tool application.

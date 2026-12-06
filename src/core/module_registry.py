@@ -1,6 +1,7 @@
 import logging
 from typing import Dict, List, Optional, Tuple
 
+from core import startup_timing
 from core.admin_utils import is_admin
 from core.base_module import BaseModule
 
@@ -56,7 +57,8 @@ class ModuleRegistry:
                 continue
             _log.debug("[STARTUP] on_start(%s)", module.name)
             try:
-                module.on_start(app)
+                with startup_timing.timed("on_start", module.name):
+                    module.on_start(app)
                 _log.debug("[STARTUP] on_start(%s) done", module.name)
                 for provider in module.get_search_providers():
                     app.search.register_provider(provider)

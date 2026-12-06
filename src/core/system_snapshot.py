@@ -77,10 +77,11 @@ class SystemSnapshot:
 
 
 #: Sections a standard user sees only part of. Measured 2026-12-06 (build
-#: 26300): schtasks listed 281 tasks elevated and 204 unelevated, so comparing
-#: across elevation reported 77 tasks as removed. pnputil and sc.exe listed the
-#: same packages/services either way there.
-PARTLY_VISIBLE_UNELEVATED = ("tasks",)
+#: 26300): schtasks listed 281 tasks elevated and 204 unelevated, and sc.exe
+#: hides services with restricted ACLs (e.g. ZTHELPER appears only elevated),
+#: so comparing either section across elevation reports hidden entries as
+#: added/removed.
+PARTLY_VISIBLE_UNELEVATED = ("services", "tasks")
 
 
 @dataclass

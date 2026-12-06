@@ -203,8 +203,8 @@ def launch_swap(new_path: str, version: str, log_dir: str) -> str:
         f.write(helper_script(exe, new_path, os.getpid(), version, log))
     flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
     subprocess.Popen(
-        [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                      r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        [os.path.join(os.environ.get("SystemRoot") or os.environ.get("windir", ""),
+                      "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
          "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script],
         creationflags=flags, close_fds=True)
     return log

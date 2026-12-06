@@ -63,6 +63,21 @@ def _find_energy_meter(box: dict) -> None:
         logger.warning("energy meter discovery failed", exc_info=True)
         box["meter"] = False
 
+
+def _read_swap_percent(box: dict) -> None:
+    """Background thread: psutil.swap_memory() opens a fresh PDH query (~250 ms
+    on Windows), so reading it off the UI thread keeps first paint and every
+    refresh tick responsive."""
+    try:
+        sw = psutil.swap_memory()
+        box["pct"] = float(sw.percent)
+    except Exception:
+        logger.warning("_read_swap_percent: falling back after an error", exc_info=True)
+        box["pct"] = None
+    finally:
+        box["at"] = time.monotonic()
+        box["busy"] = False
+
 try:
     import psutil
 
@@ -226,6 +241,7 @@ class _DashboardWidget(QWidget):
         self._top_source = None
         self._topology = None
         self._energy = None          # None: not tried; False: this hardware has no meter
+        self._swap_box: dict = {"pct": None, "busy": False, "at": 0.0}
         self._timer = QTimer(self)
         self._timer.setInterval(3000)
         self._timer.timeout.connect(self._refresh)
@@ -496,12 +512,16 @@ class _DashboardWidget(QWidget):
 
     def _refresh_memory(self) -> None:
         vm = psutil.virtual_memory()
-        try:
-            sw = psutil.swap_memory()
-            sw_pct = f"  •  page file {sw.percent:.0f}%"
-        except Exception:
-            logger.warning("_refresh_memory: falling back after an error", exc_info=True)
-            sw_pct = ""
+        now = time.monotonic()
+        box = self._swap_box
+        if not box["busy"] and (box["at"] == 0.0 or now - box["at"] >= 15.0):
+            box["busy"] = True
+            threading.Thread(
+                target=_read_swap_percent, args=(box,),
+                name="swap-memory-reader", daemon=True,
+            ).start()
+        pct = box["pct"]
+        sw_pct = f"  •  page file {pct:.0f}%" if pct is not None else ""
         cap = (f"{_fmt(vm.used)} of {_fmt(vm.total)}  •  {_fmt(vm.available)} free{sw_pct}")
         self._tiles["mem"].show_reading(f"{vm.percent:.0f}%", cap, vm.percent,
                                         self._push("mem", vm.percent))

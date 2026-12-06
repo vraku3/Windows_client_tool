@@ -99,7 +99,20 @@ def judge_pagefile(total_bytes: int) -> Optional[Finding]:
 
 
 def read_handle_counts():
-    """(name, pid, handles) for every process that would tell us, or None."""
+    """(name, pid, handles) for every process that would tell us, or None.
+
+    Uses a single ``NtQuerySystemInformation(SystemProcessInformation)`` call
+    via ``core.procengine.ntquery`` (~3 ms regardless of elevation). Using
+    ``psutil.process_iter`` unelevated makes psutil fall back to a full system
+    query once per access-denied system PID (~160x), costing >1 s and stalling
+    the UI thread during first paint.
+    """
+    try:
+        from core.procengine import ntquery
+        procs = ntquery.system_processes()
+        return [(p.name or "?", p.pid, p.handles) for p in procs if p.handles]
+    except Exception as e:
+        logger.debug("ntquery handle counts unavailable, falling back to psutil: %s", e)
     import psutil
     rows = []
     try:

@@ -62,3 +62,15 @@ def test_about_reports_a_failed_check_as_a_failure(qapp, monkeypatch):
     m._update_btn.click()
     _wait(lambda: "Could not" in m._update_lbl.text())
     assert "latest" not in m._update_lbl.text()
+
+
+def test_from_source_the_install_button_stays_hidden_and_says_why(qapp, monkeypatch):
+    monkeypatch.setattr(uc.UpdateChecker, "check", lambda self: uc.UpdateResult(
+        True, "1.0.0", "1.1.0", "https://example.invalid/r", "",
+        assets={"WinClientTool-Portable.exe": ("u", 1),
+                "WinClientTool-Portable.exe.sha256": ("u", 1)}))
+    m = _about(qapp)
+    m._update_btn.click()
+    _wait(lambda: "1.1.0" in m._update_lbl.text())
+    assert not m._install_btn.isVisible()
+    assert "git pull" in m._update_lbl.text()

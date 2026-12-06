@@ -70,6 +70,13 @@ exe on a clean Windows runner, checks it (size, `check_frozen_scripts.py`,
 `check_frozen_cleanup.py`) and attaches it plus a `.sha256` to that tag's
 GitHub Release, which the in-app update check (`core/update_checker.py`,
 About > Check for updates) reads. The CI exe is unsigned like the local one.
+**Download and install** (About, `core/self_update.py`, portable exe only):
+downloads the release exe beside the running one, refuses unless its SHA-256
+matches the published `.sha256` (so v1.0.0, which has none, cannot be
+self-installed) and its size matches, then a detached PowerShell helper waits
+for the app to exit, keeps `<name>.previous.exe`, swaps, and checks the new exe
+is alive after 10 s (retry once; Smart App Control). Otherwise it puts the old
+exe back. Log: `%APPDATA%\WindowsTweaker\self_update.log`.
 
 **Syntax check** (without running):
 ```

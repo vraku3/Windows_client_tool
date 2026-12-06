@@ -10,8 +10,8 @@ Usage:
 import json
 import re
 import urllib.request
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Tuple
 
 
 @dataclass
@@ -22,6 +22,8 @@ class UpdateResult:
     release_url: str
     release_notes: str
     error: Optional[str] = None
+    #: Release asset name -> (download URL, size in bytes), as GitHub lists them.
+    assets: Dict[str, Tuple[str, int]] = field(default_factory=dict)
 
 
 def _parse_version(v: str):
@@ -92,10 +94,16 @@ class UpdateChecker:
         update_available = (
             _parse_version(latest_version) > _parse_version(self._current)
         )
+        assets = {}
+        for asset in data.get("assets") or []:
+            name, url = asset.get("name"), asset.get("browser_download_url")
+            if name and url:
+                assets[name] = (url, int(asset.get("size") or 0))
         return UpdateResult(
             update_available=update_available,
             current_version=self._current,
             latest_version=latest_version,
             release_url=release_url,
             release_notes=release_notes,
+            assets=assets,
         )

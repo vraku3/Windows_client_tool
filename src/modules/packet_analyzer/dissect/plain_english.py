@@ -118,7 +118,7 @@ def explain_packet(pkt: PacketRecord, resolver: NameResolver | None = None) -> t
             )
         if hs == 2:
             return (
-                f"HTTPS Server Accepted Handshake (TLS ServerHello)",
+                "HTTPS Server Accepted Handshake (TLS ServerHello)",
                 f"{src} selected the encryption cipher and version for the HTTPS session with {dst}.",
             )
         return (
@@ -153,7 +153,7 @@ def explain_packet(pkt: PacketRecord, resolver: NameResolver | None = None) -> t
             orig_note = f" Triggered by {orig_p} port {orig_dp}{svc_txt} to {orig_dst}."
         if itype == 3 and icode == 4:
             return (
-                f"MTU Blackhole: Packet Too Large (ICMP Fragmentation Needed)",
+                "MTU Blackhole: Packet Too Large (ICMP Fragmentation Needed)",
                 f"Router {src} dropped a packet from {dst} because it exceeded the link MTU ({meta.get('icmp.mtu', 'unknown')}).{orig_note}",
             )
         return (
@@ -177,27 +177,27 @@ def explain_packet(pkt: PacketRecord, resolver: NameResolver | None = None) -> t
     # TCP specific analysis flags
     if pkt.expert_mask & EXPERT_MASK_RETRANS:
         return (
-            f"TCP Retransmission (Packet Loss Indicator)",
+            "TCP Retransmission (Packet Loss Indicator)",
             f"{src}{proc_note} had to re-send data to {dst} because the original packet was not acknowledged.",
         )
     if pkt.expert_mask & EXPERT_MASK_ZERO_WINDOW:
         return (
-            f"TCP Zero Window (Receiver Buffer Full)",
+            "TCP Zero Window (Receiver Buffer Full)",
             f"{src} told {dst} to pause sending because its receive buffer is completely full.",
         )
     if pkt.expert_mask & EXPERT_MASK_DUP_ACK:
         return (
-            f"TCP Duplicate ACK (Missing Packet Signal)",
+            "TCP Duplicate ACK (Missing Packet Signal)",
             f"{src} repeated an ACK to {dst}, signaling that an earlier TCP segment may be missing or out of order.",
         )
     if pkt.expert_mask & EXPERT_MASK_OUT_OF_ORDER:
         return (
-            f"TCP Out-of-Order Segment",
+            "TCP Out-of-Order Segment",
             f"A TCP packet from {src} to {dst} arrived out of sequence.",
         )
     if pkt.tcp_flags & TCP_RST:
         return (
-            f"TCP Connection Abruptly Reset (RST)",
+            "TCP Connection Abruptly Reset (RST)",
             f"{src}{proc_note} forcibly killed the TCP connection with {dst} (port {pkt.src_port} -> {pkt.dst_port}).",
         )
     if (pkt.tcp_flags & TCP_SYN) and not (pkt.tcp_flags & TCP_ACK):
@@ -212,7 +212,7 @@ def explain_packet(pkt: PacketRecord, resolver: NameResolver | None = None) -> t
         )
     if pkt.tcp_flags & TCP_FIN:
         return (
-            f"Closing TCP Connection Gracefully (FIN)",
+            "Closing TCP Connection Gracefully (FIN)",
             f"{src}{proc_note} finished sending data and initiated a clean close with {dst}.",
         )
 

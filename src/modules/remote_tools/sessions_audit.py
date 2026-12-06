@@ -771,7 +771,7 @@ def parse_auth_event_xml(xml_text: str, source: str) -> List[AuthLogEntry]:
                         outcome="Success",
                         user=full_user,
                         remote_ip=remote_ip,
-                        message=f"RemoteInteractive (RDP) logon succeeded (LogonType 10)",
+                        message="RemoteInteractive (RDP) logon succeeded (LogonType 10)",
                     )
                 )
             elif event_id == 4625:

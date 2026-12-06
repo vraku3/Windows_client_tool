@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from array import array
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 

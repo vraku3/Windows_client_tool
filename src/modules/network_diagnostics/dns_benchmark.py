@@ -10,7 +10,7 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from modules.network_diagnostics import dns_client
 

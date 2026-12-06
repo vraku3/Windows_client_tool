@@ -10,7 +10,6 @@ import json
 import logging
 import subprocess
 from dataclasses import dataclass
-from typing import Dict, Optional
 
 from core.system_paths import powershell_exe
 

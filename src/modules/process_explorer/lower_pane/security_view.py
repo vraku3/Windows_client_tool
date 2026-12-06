@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (QGridLayout, QHeaderView, QLabel, QSplitter, QTable
                              QVBoxLayout, QWidget)
 
 from core.semantic_colors import semantic
-from core.table_ui import centered_item, fit_table, set_role
+from core.table_ui import centered_item, set_role
 from ui.help.dashboard_ui import apply_help
 
 logger = logging.getLogger(__name__)

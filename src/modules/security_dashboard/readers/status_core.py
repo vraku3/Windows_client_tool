@@ -7,8 +7,6 @@ module) goes through `_sr` at call time, so a test that patches any
 function on security_reader reaches the code that moved here.
 """
 import json
-import logging
-import winreg
 from typing import Any, Dict, Optional
 
 from .. import security_reader as _sr

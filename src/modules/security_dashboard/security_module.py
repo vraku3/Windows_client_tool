@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QDialog, QHeaderView, QMenu, QFileDialog,
-    QPushButton, QLabel, QFrame, QProgressBar, QCheckBox, QLineEdit,
+    QPushButton, QLabel, QFrame, QProgressBar, QLineEdit,
     QPlainTextEdit, QTabWidget, QTableWidget, QScrollArea, QSizePolicy,
 )
 from PyQt6.QtCore import QSize, QThreadPool, pyqtSignal
@@ -32,7 +32,7 @@ from core.base_module import BaseModule
 from core.semantic_colors import semantic
 from core.module_groups import ModuleGroup
 from core.search_provider import FilterField, SearchProvider, SearchQuery, SearchResult
-from core.table_ui import centered_item, fit_table, set_role
+from core.table_ui import centered_item, set_role
 from core.worker import Worker, COMWorker
 from ui.error_banner import ErrorBanner
 from modules.security_dashboard import snapshots

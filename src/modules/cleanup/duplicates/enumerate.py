@@ -7,7 +7,6 @@ import stat
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
-from modules.cleanup.cleanup_scanner import known_folders
 from modules.cleanup.cleanup_scanner.drives import expand_fixed_drives
 from .models import FileEntry, under
 

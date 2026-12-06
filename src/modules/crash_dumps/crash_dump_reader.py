@@ -35,8 +35,6 @@ from modules.crash_dumps.rca_engine import (
 from modules.crash_dumps.driver_fingerprint import (
     CulpritInfo,
     extract_driver_culprit,
-    get_driver_info,
-    is_third_party_driver,
 )
 from core.diag_knowledge import bugcheck_info, bugcheck_label, is_live_kernel_event
 

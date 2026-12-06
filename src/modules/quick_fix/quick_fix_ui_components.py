@@ -4,7 +4,7 @@ Provides interactive Category Filtering Chips, Pre-Flight Health Banner,
 Triage Playbook Ribbon/Cards, and slide-out / collapsible Console Drawer.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List
 import logging
 
 from PyQt6.QtCore import pyqtSignal

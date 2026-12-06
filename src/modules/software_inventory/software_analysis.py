@@ -419,7 +419,7 @@ def parse_winget_upgrades(output: str) -> Optional[Dict[str, str]]:
         return None
     header = lines[head]
     c_name, c_id = header.index("Name"), header.index("Id")
-    c_ver, c_av = header.index("Version"), header.index("Available")
+    _c_ver, c_av = header.index("Version"), header.index("Available")
     c_src = header.index("Source") if "Source" in header else len(header)
     result: Dict[str, str] = {}
     for ln in lines[head + 2:]:

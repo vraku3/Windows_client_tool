@@ -6,6 +6,7 @@ Pure Python (Qt-free), SAC-safe and fast.
 from __future__ import annotations
 
 import logging
+from typing import Any
 import re
 import subprocess
 from dataclasses import dataclass, field

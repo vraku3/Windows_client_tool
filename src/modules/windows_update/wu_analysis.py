@@ -11,20 +11,14 @@ from __future__ import annotations
 import html
 import re
 from collections import OrderedDict
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from core.types import LogEntry
 from core.wu_error_codes import decode_wu_error
 from modules.windows_update.wu_reader import (
     DEFAULT_REMEDIATION,
-    WU_REMEDIATION_MAP,
-    KBUpdateGroup,
-    extract_error_code,
-    extract_failure_frequencies,
     extract_install_durations,
-    extract_kb,
     get_error_remediation,
-    group_updates_by_kb,
 )
 
 _HRESULT = re.compile(r"\b0[xX]([0-9a-fA-F]{8})\b")

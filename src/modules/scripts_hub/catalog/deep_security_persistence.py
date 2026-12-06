@@ -1,5 +1,5 @@
 """Security, Autostart Persistence & Threat Hunting Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 SEC = maker("Security")
 

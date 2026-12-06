@@ -9,6 +9,7 @@ of the whole loaded index history next to Refresh (`stability_chart.py`),
 from __future__ import annotations
 
 import logging
+from typing import Optional
 import subprocess
 
 from PyQt6.QtWidgets import QPushButton

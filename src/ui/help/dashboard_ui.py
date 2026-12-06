@@ -1,11 +1,9 @@
 """Bind the Dashboard family's curated help without changing control behavior."""
 from html import escape
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QAbstractButton, QComboBox, QGridLayout, QLabel, QLineEdit, QMenu,
-    QSlider, QTableWidget, QTabWidget, QToolBar, QTreeWidget, QVBoxLayout,
-    QWidget, QWidgetAction,
+    QAbstractButton, QComboBox, QLabel, QLineEdit, QMenu,
+    QSlider, QTableWidget, QTabWidget, QToolBar, QTreeWidget, QWidget, QWidgetAction,
 )
 
 from ui.module_intro import add_module_intro

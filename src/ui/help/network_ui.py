@@ -2,7 +2,7 @@
 from html import escape
 
 from PyQt6.QtWidgets import (
-    QAbstractButton, QLabel, QScrollArea, QTableWidget, QTabWidget,
+    QAbstractButton, QLabel, QTableWidget, QTabWidget,
     QVBoxLayout, QWidget,
 )
 

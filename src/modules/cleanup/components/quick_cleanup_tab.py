@@ -51,7 +51,7 @@ from PyQt6.QtWidgets import (
 from core.widget_life import widget_is_valid
 from core.worker import Worker, retire
 from modules.cleanup.components.category_group import (
-    CategoryGroup, ColumnHeader, BADGE, most_cautious,
+    CategoryGroup, ColumnHeader, BADGE,
 )
 from modules.cleanup.components.kpi_tiles import (
     DASH, KpiStrip, KpiTile, compute_figures, not_offered_tooltip,

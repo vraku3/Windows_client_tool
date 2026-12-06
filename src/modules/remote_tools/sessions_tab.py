@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox,

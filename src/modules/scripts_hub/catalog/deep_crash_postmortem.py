@@ -1,5 +1,5 @@
 """Crash Dump & Post-Mortem Stability Analyzer Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 TRO = maker("Troubleshooting")
 EVT = maker("Event logs")

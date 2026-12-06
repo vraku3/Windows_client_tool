@@ -1,5 +1,5 @@
 """Hardware, Firmware, UEFI & Platform Integrity Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 HW = maker("Hardware")
 

@@ -5,8 +5,7 @@ Call once after constructing a pane; runtime row explanations belong to its rend
 """
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QAbstractButton, QAbstractItemView, QAbstractSpinBox, QComboBox, QLabel,
-    QLineEdit, QMenu, QTabBar, QTabWidget, QTableWidget, QTreeWidget, QVBoxLayout, QWidget,
+    QAbstractButton, QAbstractItemView, QAbstractSpinBox, QComboBox, QLineEdit, QMenu, QTabBar, QTabWidget, QTableWidget, QTreeWidget, QVBoxLayout, QWidget,
 )
 from ui.module_intro import add_module_intro
 

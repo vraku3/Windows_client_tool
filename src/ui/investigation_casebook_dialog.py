@@ -41,7 +41,6 @@ from PyQt6.QtWidgets import (
 )
 
 from core.casebook import (
-    DEFAULT_TAGS,
     TAG_BENIGN,
     TAG_FOLLOW_UP,
     TAG_ROOT_CAUSE,

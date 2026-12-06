@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
-from typing import List, Optional, Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 from modules.monitor_control import display_config as dc
 from modules.monitor_control import display_modes as dm

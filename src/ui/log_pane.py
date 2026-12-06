@@ -15,7 +15,6 @@ import logging
 import re
 from collections import Counter
 from datetime import datetime, timedelta
-from html import escape
 from typing import Callable, List, Optional
 
 from PyQt6 import sip

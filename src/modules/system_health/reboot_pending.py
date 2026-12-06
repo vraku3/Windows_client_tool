@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import winreg
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 
 from core.pending_reboot import DELETE, REPLACE, parse_operations
 

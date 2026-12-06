@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog,
                              QLabel, QMessageBox, QPlainTextEdit,
                              QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
-from PyQt6.QtCore import Qt
 
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid

@@ -10,7 +10,7 @@ import subprocess
 from PyQt6.QtCore import QModelIndex, Qt, QThreadPool
 from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
     QLineEdit, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSplitter,
     QTableWidget, QTreeView, QVBoxLayout, QWidget,
 )

@@ -33,7 +33,7 @@ from core.base_module import BaseModule
 from core.confirm import confirm_destructive
 from core.module_groups import ModuleGroup
 from core.semantic_colors import semantic
-from core.table_ui import center_header, centered_item, fit_table, set_role
+from core.table_ui import center_header, centered_item, set_role
 from core.widget_life import widget_is_valid
 from core.windows_utils import system32
 from core.worker import Worker, retire

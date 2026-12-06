@@ -2,7 +2,6 @@
 from __future__ import annotations
 from core.worker import retire
 
-from array import array
 import logging
 from pathlib import Path
 import time

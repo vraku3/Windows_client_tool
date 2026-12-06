@@ -7,6 +7,24 @@ on:
     branches: [ master, main ]
 
 jobs:
+  # Pyflakes over src/ (undefined names, unused imports, dead f-strings) and
+  # the real-bug subset over tests/ and tools/. Runs on Linux in seconds and
+  # needs nothing from requirements.txt. Added 2026-12-06 after the file split
+  # left 45 unreachable lines in TreeSize's options dialog that named an
+  # undefined `layout` -- nothing had been linting since ruff was configured.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "ruff>=0.5"
+      - name: ruff (src)
+        run: ruff check src --select F,E9 --ignore F403,F405
+      - name: ruff (tests, tools)
+        run: ruff check tests tools --select F821,F811,F601,F632,F822,E9
+
   pytest-windows:
     runs-on: windows-latest
     steps:

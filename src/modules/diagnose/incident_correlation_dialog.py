@@ -12,17 +12,16 @@ import html
 import logging
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QKeyCombination
-from PyQt6.QtGui import QFont, QKeySequence, QShortcut
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QPushButton, QScrollArea, QSplitter, QTableWidget,
-    QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from core.incident_correlation import IncidentCorrelation
 from core.table_ui import set_role
-from core.types import LogEntry
 
 logger = logging.getLogger(__name__)
 

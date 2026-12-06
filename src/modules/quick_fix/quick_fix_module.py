@@ -1,6 +1,6 @@
 from collections import OrderedDict
 import logging
-from typing import Dict, List, Optional, Set
+from typing import Dict, Optional
 
 from PyQt6.QtCore import QThreadPool, pyqtSignal
 from PyQt6.QtGui import QFont, QKeySequence, QShortcut
@@ -33,7 +33,6 @@ from modules.quick_fix.fix_actions import ALL_ACTIONS, FixAction
 from modules.quick_fix.playbook_card import PlaybookCard
 from modules.quick_fix.quick_fix_playbooks import PLAYBOOKS
 from modules.quick_fix.quick_fix_scanner import (
-    HealthFinding,
     QuickFixHealthReport,
     scan_system_health,
 )

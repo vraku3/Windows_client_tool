@@ -11,7 +11,7 @@ Uses exclusively named QSS roles (no inline stylesheets).
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List, Optional
 
 from PyQt6.QtCore import Qt, QThreadPool
 from PyQt6.QtWidgets import (

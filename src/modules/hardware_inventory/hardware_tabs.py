@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.semantic_colors import chrome, semantic
-from core.table_ui import center_header, centered_item, fit_last, fit_table, set_role
+from core.table_ui import center_header, centered_item, set_role
 from modules.hardware_inventory import asset_parse as ap
 from modules.hardware_inventory import asset_reader as ar
 from modules.hardware_inventory import device_reader as dvr

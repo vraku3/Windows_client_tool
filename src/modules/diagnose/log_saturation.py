@@ -10,7 +10,6 @@ Pure Python (Qt-free), SAC-safe and fast.
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass

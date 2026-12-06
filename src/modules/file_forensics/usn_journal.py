@@ -9,7 +9,6 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 

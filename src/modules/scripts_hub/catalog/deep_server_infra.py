@@ -1,5 +1,5 @@
 """Server Infrastructure, Hyper-V & Clustering Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_cmd
+from ._base import maker, need_cmd
 
 HYP = maker("Hyper-V", server=True, requires="Hyper-V module")
 ROLES = maker("Roles & features", server=True)

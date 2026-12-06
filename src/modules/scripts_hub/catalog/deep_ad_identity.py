@@ -1,5 +1,5 @@
 """Active Directory, Identity & Domain Infrastructure Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_cmd
+from ._base import maker, need_cmd
 
 AD = maker("Active Directory", server=True, requires="Active Directory module")
 GPO = maker("Group Policy (domain)", server=True, requires="Group Policy module")

@@ -444,4 +444,3 @@ def install_full(installer_path: str, driver, provider,
             restore_point_taken=True)
     return _launch_interactive_installer(
         installer_path, reason_prefix="could not confirm the silent install's result")
-    return InstallResult(ok=True, reason="", restore_point_taken=True)

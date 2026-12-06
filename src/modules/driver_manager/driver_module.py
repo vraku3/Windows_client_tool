@@ -39,7 +39,6 @@ from modules.driver_manager.driver_search_provider import DriverSearchProvider
 from modules.driver_manager.vendor_updates.provider import (  # noqa: F401 -- some names are used by the _dm_* mixins
     provider_for, no_provider_reason, NoProviderReason, is_held_driver, HELD_REASON, HELD_STATUS,
 )
-from modules.driver_manager.vendor_updates.vendor_id import vendor_for_hardware_id
 from modules.driver_manager.vendor_updates import pipeline as vendor_pipeline  # noqa: F401 -- used by the _dm_* mixins
 from modules.driver_manager.vendor_updates.nvidia_provider import NvidiaProvider  # noqa: F401 -- import registers the provider
 from ui.error_banner import ErrorBanner

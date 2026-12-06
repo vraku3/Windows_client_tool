@@ -15,7 +15,7 @@ from PyQt6.QtGui import QColor
 from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.semantic_colors import chrome, semantic
-from core.table_ui import centered_item, fit_table, set_role
+from core.table_ui import centered_item, set_role
 from ui.table_style import apply_table_style
 from core.widget_life import widget_is_valid as _widget_valid
 from core.worker import Worker

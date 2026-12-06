@@ -48,6 +48,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/modules/cleanup/cleanup_scanner/__init__.py" = ["F401"]
+# Re-export hub after the 2026-12 split: tests patch QThreadPool, UpdateOutcome,
+# WindowsUpdate... on updates_module, so its "unused" imports are its interface.
+"src/modules/updates/updates_module.py" = ["F401"]
 
 [tool.mypy]
 python_version = "3.12"

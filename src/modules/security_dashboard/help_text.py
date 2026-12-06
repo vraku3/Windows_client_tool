@@ -110,7 +110,7 @@ def compatibility(control):
     if control.id in COMPATIBILITY:
         return COMPATIBILITY[control.id]
     if control.id.startswith('asr_'):
-        return (f'Enforcing this rule can block legitimate software that performs the action named above; '
+        return ('Enforcing this rule can block legitimate software that performs the action named above; '
                 'test dependent tools before enforcing it. ASR means attack surface reduction: blocking specific techniques used by malware.')
     if control.id.startswith('defender_threat_'):
         return 'A false detection can quarantine a legitimate file; reverting this preference does not recover files already quarantined or removed.'

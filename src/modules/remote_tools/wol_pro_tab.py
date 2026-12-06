@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Dict, List, Optional
 
-from PyQt6.QtCore import Qt, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QThreadPool, pyqtSignal
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QDialog, QTabWidget, QWidget, QVBoxLayout,
 from PyQt6.QtCore import Qt, QTimer
 
 from core.semantic_colors import semantic
-from core.table_ui import centered_item, fit_table, set_role
+from core.table_ui import centered_item, set_role
 
 from ui.perf_graph import PerfGraph
 from modules.process_explorer.process_node import ProcessNode

@@ -6,9 +6,9 @@ from itertools import islice
 from dataclasses import replace
 from datetime import datetime
 from typing import List, Optional
-from PyQt6.QtCore import QObject, pyqtSignal, Qt, QTimer
-from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
+from PyQt6.QtCore import QObject, pyqtSignal, QTimer
+from PyQt6.QtWidgets import (QFileDialog, QHeaderView, QLabel,
+    QLineEdit, QMessageBox, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget, QDialog)
 from core.base_module import BaseModule
 from core.events import NOTIFY_BALLOON, BalloonNotifyData, NAV_REQUEST_MODULE, NavRequestData
@@ -22,7 +22,7 @@ from core.formatting import format_size
 from ui.error_banner import ErrorBanner
 from ui.module_intro import module_intro
 from . import history_log
-from .engine.analysis import FileAnalysis, analyze
+from .engine.analysis import FileAnalysis
 from .engine.creator_heuristic import find_creator_candidates, ProcessStarts
 from .engine.bulk_locks import bulk_locks
 from .engine.search import search_batches, RESULT_LIMIT, SearchFilters

@@ -22,7 +22,6 @@ from ui.empty_state import EmptyState
 from ui.table_style import apply_table_style
 
 from modules.log_viewer.log_model import (  # noqa: I001
-    COLUMNS, split_terms,
     COMPONENT, LogModel, MESSAGE, PACKAGE, SEVERITY, SOURCE, THREAD,
     TIME,
 )

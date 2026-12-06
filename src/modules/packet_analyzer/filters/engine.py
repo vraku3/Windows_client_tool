@@ -688,4 +688,3 @@ def _collect_live_values(store: PacketStore, fname: str) -> list[tuple[str, int]
             formatted = f'"{s}"' if (isinstance(v, str) and not re.match(r"^[0-9.:/]+$", s)) else s
             counts[formatted] = counts.get(formatted, 0) + 1
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
-    return seen

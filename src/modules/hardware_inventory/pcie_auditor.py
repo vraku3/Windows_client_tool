@@ -9,7 +9,7 @@ import json
 import logging
 import subprocess
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import List
 from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)

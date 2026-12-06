@@ -64,6 +64,13 @@ block) and Bitdefender's history, and report the block — never "built and depl
 launch of a brand-new unsigned hash can be refused and the same file allowed on a retry; say so
 instead of silently declaring either outcome.
 
+**Release** (2026-12-06): bump `src/_version.py`, commit, then push a tag
+`vX.Y.Z` that matches it. `.github/workflows/release.yml` builds the portable
+exe on a clean Windows runner, checks it (size, `check_frozen_scripts.py`,
+`check_frozen_cleanup.py`) and attaches it plus a `.sha256` to that tag's
+GitHub Release, which the in-app update check (`core/update_checker.py`,
+About > Check for updates) reads. The CI exe is unsigned like the local one.
+
 **Syntax check** (without running):
 ```
 python -c "import sys; sys.path.insert(0, 'src'); import main"

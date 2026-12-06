@@ -244,6 +244,24 @@ def _run_game_mode(command: str, profile: str) -> int:
     return 0
 
 
+def _after_show(app, window, pcap_arg: str, previous_crash) -> None:
+    """Work that needs the window on screen: --open-pcap, and the one-time
+    report of a native crash in the previous run."""
+    if pcap_arg:
+        try:
+            window._navigate_to_module("Packet Analyzer")
+            for mod in app.module_registry.modules:
+                if getattr(mod, "name", "") == "Packet Analyzer" and hasattr(mod, "open_capture_file"):
+                    mod.open_capture_file(pcap_arg)
+                    break
+        except Exception as e:
+            logger.warning("Failed to open --open-pcap '%s': %s", pcap_arg, e)
+    if previous_crash:
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(
+            1500, lambda w=window, p=previous_crash: _report_previous_crash(w, p))
+
+
 def main():
     args = _parse_args()
     from core.system_paths import drop_foreign_psmodulepath
@@ -314,20 +332,7 @@ def main():
         app.theme._sync_windows_titlebars(app.theme.current_theme)
     except Exception:
         logger.warning("main: _sync_windows_titlebars() failed", exc_info=True)
-    if getattr(args, "open_pcap", ""):
-        pcap_arg = args.open_pcap
-        try:
-            window._navigate_to_module("Packet Analyzer")
-            for mod in app.module_registry.modules:
-                if getattr(mod, "name", "") == "Packet Analyzer" and hasattr(mod, "open_capture_file"):
-                    mod.open_capture_file(pcap_arg)
-                    break
-        except Exception as e:
-            logger.warning("Failed to open --open-pcap '%s': %s", pcap_arg, e)
-    if previous_crash:
-        from PyQt6.QtCore import QTimer
-        QTimer.singleShot(
-            1500, lambda w=window, p=previous_crash: _report_previous_crash(w, p))
+    _after_show(app, window, getattr(args, "open_pcap", ""), previous_crash)
     exit_code = qt_app.exec()
 
     # Ensure orderly shutdown before interpreter finalization

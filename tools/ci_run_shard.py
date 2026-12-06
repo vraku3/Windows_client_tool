@@ -11,7 +11,13 @@ an access violation in one file must not take the other 170 with it. Each
 file gets a wall-clock limit as well as pytest-timeout's per-test one, so a
 hung native call is reported as TIMED OUT instead of stalling the job.
 
-    python tools/ci_run_shard.py --shard 1 --of 4 [--file-timeout 600]
+    python tools/ci_run_shard.py --shard 1 --of 4 [--file-timeout 600] [--coverage DIR]
+
+--coverage DIR runs each file under `coverage run --parallel-mode` (settings
+from pyproject's [tool.coverage.*]) and leaves one data file per test file in
+DIR, named cov.* (no leading dot: upload-artifact skips hidden files). CI's
+coverage job combines every shard's files into one report. It is a report,
+not a gate.
 
 Exits 1 if any file failed, crashed or timed out; prints a summary either way.
 """
@@ -42,6 +48,7 @@ def main() -> int:
     ap.add_argument("--of", type=int, required=True)
     ap.add_argument("--file-timeout", type=int, default=600)
     ap.add_argument("--test-timeout", type=int, default=180)
+    ap.add_argument("--coverage", metavar="DIR")
     args = ap.parse_args()
     if not 1 <= args.shard <= args.of:
         ap.error("--shard must be between 1 and --of")
@@ -49,12 +56,18 @@ def main() -> int:
     files = shard_files(args.shard, args.of)
     print(f"Shard {args.shard}/{args.of}: {len(files)} test files", flush=True)
     env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    runner = [sys.executable, "-m", "pytest"]
+    if args.coverage:
+        cov_dir = Path(args.coverage).resolve()
+        cov_dir.mkdir(parents=True, exist_ok=True)
+        env["COVERAGE_FILE"] = str(cov_dir / "cov")
+        runner = [sys.executable, "-m", "coverage", "run", "--parallel-mode", "-m", "pytest"]
     problems: list[tuple[str, str]] = []
     started = time.monotonic()
 
     for n, f in enumerate(files, 1):
         rel = f.relative_to(ROOT).as_posix()
-        cmd = [sys.executable, "-m", "pytest", rel, "-q", "-rfE",
+        cmd = [*runner, rel, "-q", "-rfE",
                f"--timeout={args.test_timeout}", "-p", "no:cacheprovider"]
         t0 = time.monotonic()
         try:

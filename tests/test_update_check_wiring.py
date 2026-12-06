@@ -3,7 +3,7 @@ About button reports a failed check as a failure, never as 'up to date'."""
 import time
 from types import SimpleNamespace as NS
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QTextBrowser
 
 from core import update_checker as uc
 
@@ -74,3 +74,27 @@ def test_from_source_the_install_button_stays_hidden_and_says_why(qapp, monkeypa
     _wait(lambda: "1.1.0" in m._update_lbl.text())
     assert not m._install_btn.isVisible()
     assert "git pull" in m._update_lbl.text()
+
+
+def test_release_notes_open_from_the_whats_new_button(qapp, monkeypatch):
+    monkeypatch.setattr(uc.UpdateChecker, "check", lambda self: uc.UpdateResult(
+        True, "1.0.0", "1.1.0", "https://example.invalid/r",
+        "### Fixes\n\n- keep excluded folders (abc1234)"))
+    m = _about(qapp)
+    m._update_btn.click()
+    _wait(lambda: "1.1.0" in m._update_lbl.text())
+    assert not m._notes_btn.isHidden()
+    assert "1.1.0" in m._notes_btn.text()
+    m._notes_btn.click()
+    view = m._notes_dialog.findChild(QTextBrowser)
+    assert "keep excluded folders" in view.toPlainText()
+    m._notes_dialog.close()
+
+
+def test_no_notes_no_button(qapp, monkeypatch):
+    monkeypatch.setattr(uc.UpdateChecker, "check", lambda self: uc.UpdateResult(
+        False, "1.1.0", "1.1.0", "https://example.invalid/r", "  "))
+    m = _about(qapp)
+    m._update_btn.click()
+    _wait(lambda: "latest" in m._update_lbl.text())
+    assert m._notes_btn.isHidden()

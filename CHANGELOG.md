@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## [1.1.0] - 2026-12-06
+
+### Added
+- **Update from inside the app.** About > Check for updates offers
+  "Download and install" on the portable exe: it downloads the release, checks
+  it against the published SHA-256, restarts into it, and puts the old exe back
+  if the new one does not start.
+- **What's new.** About shows the release notes of the version it found.
+- **Crash traces.** A native crash leaves a stack trace that the next start
+  reports once (`%APPDATA%\WindowsTweaker\crashes`).
+- **VirusTotal key in Settings**, kept in Windows Credential Manager instead of
+  config.json (an existing key is moved there).
+
+### Changed
+- The startup update check is on by default (Settings can turn it off).
+- App state files are written atomically, so a crash or power loss mid-save no
+  longer leaves a truncated file.
+- Releases are built and published by GitHub Actions, with a checksum and
+  notes generated from the commits.
+
+### Fixed
+- Quick Cleanup no longer crashes when it is closed while a background job is
+  still running.
+
 ## [1.0.0] - 2026-12-05
 
 First versioned release since 0.1.0. `src/_version.py` (the single source the

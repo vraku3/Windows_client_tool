@@ -49,7 +49,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.widget_life import widget_is_valid
-from core.worker import Worker, retire
+from core.worker import Worker, retire, track
 from modules.cleanup.components.category_group import (
     CategoryGroup, ColumnHeader, BADGE,
 )
@@ -576,6 +576,11 @@ class QuickCleanupTab(QWidget):
                 self._workers.remove(worker)
         worker.signals.finished.connect(finished)
         self._workers.append(worker)
+        # Held globally too: when the tab itself is deleted while a job runs
+        # (closing the pane, or a test whose tab goes out of scope) its
+        # _workers list goes with it, and the job's queued result then ran a
+        # freed closure -- an access violation in `_done` (CI, 2026-12-06).
+        track(worker)
 
     def _add_chart_table(self, card, headers):
         """A keyboard-readable equivalent of the painted chart, from the same data."""

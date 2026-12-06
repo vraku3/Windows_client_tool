@@ -4,7 +4,9 @@ name: Release
 # exe on a clean Windows runner, checks that the frozen build carries the
 # Script Library and Cleanup modules, and attaches the exe and its SHA-256 to
 # the GitHub Release of that tag (created if it does not exist yet; an exe
-# already attached is replaced). The in-app update check reads that release.
+# already attached is replaced). The release body is tools/release_notes.py's
+# summary of the commits since the previous tag, unless someone already wrote
+# one. The in-app update check reads that release and About shows the notes.
 #
 # The exe is NOT code-signed. Smart App Control has blocked fresh unsigned
 # builds on the owner's PC before, so the first launch of a downloaded copy
@@ -32,6 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+          fetch-depth: 0        # the release notes read the commits since the previous tag
 
       - uses: actions/setup-python@v5
         with:
@@ -74,6 +77,9 @@ jobs:
           "$h  WinClientTool-Portable.exe" | Out-File dist/WinClientTool-Portable.exe.sha256 -Encoding ascii
           Write-Host "SHA-256: $h"
 
+      - name: Release notes
+        run: python tools/release_notes.py ${{ env.TAG }} --out dist/release-notes.md
+
       - name: Attach to the release
         shell: pwsh
         env:
@@ -81,7 +87,11 @@ jobs:
         run: |
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $env:TAG --title "WinClientTool $env:VERSION" --generate-notes
+            gh release create $env:TAG --title "WinClientTool $env:VERSION" --notes-file dist/release-notes.md
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } elseif (-not (gh release view $env:TAG --json body --jq .body)) {
+            # An existing release keeps notes someone wrote; an empty one gets ours.
+            gh release edit $env:TAG --notes-file dist/release-notes.md
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           gh release upload $env:TAG dist/WinClientTool-Portable.exe dist/WinClientTool-Portable.exe.sha256 --clobber

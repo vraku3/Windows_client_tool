@@ -9,8 +9,8 @@ import sys
 from PyQt6 import QtCore
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QVBoxLayout, QWidget,
+    QApplication, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel,
+    QMessageBox, QPushButton, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from core.base_module import BaseModule
@@ -79,8 +79,16 @@ class AboutModule(BaseModule):
         self._install_btn.clicked.connect(self._install_update)
         self._install_btn.setVisible(False)
         upd_row.addWidget(self._install_btn)
+        self._notes_btn = QPushButton("What's new")
+        self._notes_btn.setToolTip(
+            "Read the release notes GitHub publishes for that version: the "
+            "changes since the release before it.")
+        self._notes_btn.clicked.connect(self._show_release_notes)
+        self._notes_btn.setVisible(False)
+        upd_row.addWidget(self._notes_btn)
         layout.addLayout(upd_row)
         self._pending_update = None
+        self._release_notes = ("", "")     # (version, markdown)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -166,6 +174,7 @@ class AboutModule(BaseModule):
         from core.update_checker import UpdateChecker
         repo = self._repo()
         self._install_btn.setVisible(False)
+        self._notes_btn.setVisible(False)
         self._pending_update = None
         self._update_btn.setEnabled(False)
         self._update_lbl.setText("Checking…")
@@ -179,6 +188,11 @@ class AboutModule(BaseModule):
         if result.error:
             self._show_update_error(result.error)
             return
+        notes = (result.release_notes or "").strip()
+        self._release_notes = (result.latest_version, notes)
+        if notes:
+            self._notes_btn.setText(f"What's new in {result.latest_version}")
+            self._notes_btn.setVisible(True)
         if result.update_available:
             url = result.release_url or _GITHUB_URL + "/releases/latest"
             self._update_lbl.setText(
@@ -191,6 +205,24 @@ class AboutModule(BaseModule):
             self._update_lbl.setText(
                 f"You have the latest version ({result.current_version}).")
             set_role(self._update_lbl, "statusSuccess")
+
+    def _show_release_notes(self) -> None:
+        version, notes = self._release_notes
+        if not notes:
+            return
+        dlg = QDialog(self._notes_btn)
+        dlg.setWindowTitle(f"What's new in {version}")
+        dlg.resize(640, 480)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setMarkdown(notes)            # Qt rich text: no scripts, no remote images
+        lay.addWidget(view)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        self._notes_dialog = dlg           # tests read it; exec() would block them
+        dlg.open()
 
     def _show_update_error(self, message: str) -> None:
         # A failed check is not "up to date": say it could not be checked.

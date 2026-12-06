@@ -77,6 +77,15 @@ self-installed) and its size matches, then a detached PowerShell helper waits
 for the app to exit, keeps `<name>.previous.exe`, swaps, and checks the new exe
 is alive after 10 s (retry once; Smart App Control). Otherwise it puts the old
 exe back. Log: `%APPDATA%\WindowsTweaker\self_update.log`.
+**Release notes** (2026-12-06): `tools/release_notes.py <tag>` groups the
+commit subjects since the previous tag by their conventional prefix
+(`feat`/`fix`/`perf`/maintenance/other); release.yml writes that as the release
+body (an existing non-empty body is left alone), and About shows it under
+"What's new in X". So write commit subjects for a reader of the app.
+**Coverage** (2026-12-06): every CI shard runs under `coverage run
+--parallel-mode` (`tools/ci_run_shard.py --coverage DIR`); the `coverage` job
+combines them into a total + least-covered table in the job summary and an HTML
+artifact. A report, never a gate.
 
 **Syntax check** (without running):
 ```

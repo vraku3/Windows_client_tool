@@ -71,10 +71,62 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-timeout pyinstaller
+          pip install pytest pytest-timeout pyinstaller "coverage>=7.4"
 
       - name: Run shard ${{ matrix.shard }} of 6
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
-        run: python tools/ci_run_shard.py --shard ${{ matrix.shard }} --of 6
+        run: python tools/ci_run_shard.py --shard ${{ matrix.shard }} --of 6 --coverage coverage-data
+
+      - name: Keep this shard's coverage data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-data-${{ matrix.shard }}
+          path: coverage-data/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # One coverage report over all six shards: the total in the job summary, the
+  # least-covered files under it, and the HTML report as an artifact. Not a
+  # gate (see [tool.coverage.report] in pyproject.toml); it runs even when a
+  # shard failed, because a red shard still measured everything else.
+  coverage:
+    needs: pytest-windows-full
+    if: always()
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "coverage>=7.4"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-data-*
+          merge-multiple: true
+          path: coverage-data
+      - name: Combine and report
+        shell: pwsh
+        env:
+          COVERAGE_FILE: coverage-data/cov   # the shards' files are cov.*; the combined one is cov
+        run: |
+          $files = @(Get-ChildItem coverage-data -Filter 'cov.*' -ErrorAction SilentlyContinue)
+          if (-not $files) { "No coverage data was uploaded." >> $env:GITHUB_STEP_SUMMARY; exit 0 }
+          python -m coverage combine --keep coverage-data
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $total = python -m coverage report --format=total
+          "### Test coverage: $total% of src/ (lines + branches, $($files.Count) test files)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "<details><summary>Every file below 100%, least covered first</summary>" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage report --format=markdown --sort=cover >> $env:GITHUB_STEP_SUMMARY
+          "</details>" >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage html -d coverage-html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: coverage-html/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -213,6 +213,7 @@ def capture_autostarts() -> Dict[str, Dict[str, str]]:
                         logger.debug("End of registry enum at %s index %d: %s", subkey, i, e)
                         break
         except FileNotFoundError:
+            logger.debug("%s\\%s absent: no entries", hive, subkey)
             continue
         except OSError as e:
             raise SnapshotReadError(

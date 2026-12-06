@@ -25,6 +25,7 @@ def _s(entry: str) -> None:
 
 _s("=== main.py entered ===")
 
+from core import startup_timing  # noqa: E402  (first: its clock starts here)
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app import App  # noqa: E402
@@ -32,6 +33,7 @@ from ui.main_window import MainWindow  # noqa: E402
 logger = logging.getLogger(__name__)
 
 _s("imports done")
+startup_timing.mark("imports (Qt, App, MainWindow)")
 
 
 def _global_exception_handler(exc_type, exc_value, exc_tb):
@@ -140,31 +142,54 @@ def register_all_modules(app) -> None:
     Split out from main() so tests can build a module registry without also
     standing up a QApplication/MainWindow — see tests/test_module_smoke.py.
     """
-    # Register all data modules
-    from modules.dashboard.dashboard_module import DashboardModule
-    from modules.tweaks.tweaks_module import TweaksModule
-    from modules.cleanup.cleanup_module import CleanupModule
-    from modules.debloat.debloat_module import DebloatModule
-    from modules.treesize.treesize_module import TreeSizeModule
-    from modules.quick_fix.quick_fix_module import QuickFixModule
-    from modules.game_mode.game_mode_module import GameModeModule
-    from modules.updates.updates_module import UpdatesModule
+    # Register all data modules. Each import is timed: importing a module
+    # pulls in its whole package, and that is most of the start-up time.
+    timed = startup_timing.timed
+    with timed("import", "DashboardModule"):
+        from modules.dashboard.dashboard_module import DashboardModule
+    with timed("import", "TweaksModule"):
+        from modules.tweaks.tweaks_module import TweaksModule
+    with timed("import", "CleanupModule"):
+        from modules.cleanup.cleanup_module import CleanupModule
+    with timed("import", "DebloatModule"):
+        from modules.debloat.debloat_module import DebloatModule
+    with timed("import", "TreeSizeModule"):
+        from modules.treesize.treesize_module import TreeSizeModule
+    with timed("import", "QuickFixModule"):
+        from modules.quick_fix.quick_fix_module import QuickFixModule
+    with timed("import", "GameModeModule"):
+        from modules.game_mode.game_mode_module import GameModeModule
+    with timed("import", "UpdatesModule"):
+        from modules.updates.updates_module import UpdatesModule
     # Batch B — System group
-    from modules.hardware_hub.hardware_hub_module import HardwareHubModule
-    from modules.network_diagnostics.network_module import NetworkDiagnosticsModule
-    from modules.driver_manager.driver_module import DriverModule
-    from modules.system_health.system_health_module import SystemHealthModule
+    with timed("import", "HardwareHubModule"):
+        from modules.hardware_hub.hardware_hub_module import HardwareHubModule
+    with timed("import", "NetworkDiagnosticsModule"):
+        from modules.network_diagnostics.network_module import NetworkDiagnosticsModule
+    with timed("import", "DriverModule"):
+        from modules.driver_manager.driver_module import DriverModule
+    with timed("import", "SystemHealthModule"):
+        from modules.system_health.system_health_module import SystemHealthModule
     # Batch B — Manage group
-    from modules.startup_manager.startup_module import StartupBootModule
-    from modules.security_hub.security_hub_module import SecurityHubModule
+    with timed("import", "StartupBootModule"):
+        from modules.startup_manager.startup_module import StartupBootModule
+    with timed("import", "SecurityHubModule"):
+        from modules.security_hub.security_hub_module import SecurityHubModule
     # Batch C — Tools group
-    from modules.disk_health.disk_health_module import DiskHealthModule
-    from modules.restore_manager.restore_module import RestoreManagerModule
-    from modules.scripts_hub.scripts_hub_module import ScriptsModule
-    from modules.packet_analyzer.packet_analyzer_module import PacketAnalyzerModule
-    from modules.utilities_hub.utilities_hub_module import UtilitiesHubModule
-    from modules.about.about_module import AboutModule
-    from modules.diagnose.diagnose_module import DiagnoseModule
+    with timed("import", "DiskHealthModule"):
+        from modules.disk_health.disk_health_module import DiskHealthModule
+    with timed("import", "RestoreManagerModule"):
+        from modules.restore_manager.restore_module import RestoreManagerModule
+    with timed("import", "ScriptsModule"):
+        from modules.scripts_hub.scripts_hub_module import ScriptsModule
+    with timed("import", "PacketAnalyzerModule"):
+        from modules.packet_analyzer.packet_analyzer_module import PacketAnalyzerModule
+    with timed("import", "UtilitiesHubModule"):
+        from modules.utilities_hub.utilities_hub_module import UtilitiesHubModule
+    with timed("import", "AboutModule"):
+        from modules.about.about_module import AboutModule
+    with timed("import", "DiagnoseModule"):
+        from modules.diagnose.diagnose_module import DiagnoseModule
 
     app.module_registry.register(DashboardModule())
     app.module_registry.register(DiagnoseModule())
@@ -194,6 +219,7 @@ def register_all_modules(app) -> None:
     # SoftwareInventory, SystemManagement, ControlPanel, EnvVars, RegistryExplorer, SystemReport — folded into UtilitiesHubModule
     app.module_registry.register(UtilitiesHubModule())
     app.module_registry.register(AboutModule())
+    startup_timing.mark("module imports")
 
 
 def _run_game_mode(command: str, profile: str) -> int:
@@ -263,6 +289,11 @@ def _ensure_single_instance(wait_for_pid: int) -> None:
 def _after_show(app, window, pcap_arg: str, previous_crash) -> None:
     """Work that needs the window on screen: --open-pcap, and the one-time
     report of a native crash in the previous run."""
+    from PyQt6.QtCore import QTimer
+    startup_timing.mark("window + show")
+    # The first event-loop turn is when the window is actually painted.
+    QTimer.singleShot(0, lambda: (startup_timing.mark("first paint"),
+                                  startup_timing.finish(app.app_data_dir)))
     if pcap_arg:
         try:
             window._navigate_to_module("Packet Analyzer")
@@ -273,7 +304,6 @@ def _after_show(app, window, pcap_arg: str, previous_crash) -> None:
         except Exception as e:
             logger.warning("Failed to open --open-pcap '%s': %s", pcap_arg, e)
     if previous_crash:
-        from PyQt6.QtCore import QTimer
         QTimer.singleShot(
             1500, lambda w=window, p=previous_crash: _report_previous_crash(w, p))
 
@@ -316,6 +346,7 @@ def main():
 
     # Initialize App singleton (wires all core services)
     app = App()
+    startup_timing.mark("QApplication + App()")
     from core.timeline import detect_reboot, record
     detect_reboot(app.app_data_dir)
     record(app.app_data_dir, "system", "app_start", "Windows Client Tool started")
@@ -332,6 +363,7 @@ def main():
     _s("app.start() → module_registry.start_all()")
     app.start()
     _s("app.start() done — window creation next")
+    startup_timing.mark("on_start (all modules)")
 
     # Create window and register all modules (uses new register_module API)
     window = MainWindow(app)

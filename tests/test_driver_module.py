@@ -165,10 +165,13 @@ def test_uninstall_confirmed_calls_delete_driver(monkeypatch):
     class R: returncode = 0; stdout = ""; stderr = ""
     monkeypatch.setattr(dmod.subprocess, "run",
                         lambda cmd, **k: calls.append(cmd) or R())
+    refreshed = []
+    monkeypatch.setattr(mod, "_do_refresh", lambda *a, **k: refreshed.append(1))
     mod._do_uninstall_driver("oem60.inf", "Some Device")
     # pnputil runs off the UI thread now; wait for it while the mock is
     # still in place, or the worker would reach the REAL subprocess.run.
-    _wait_until(lambda: mod._status_lbl.text().startswith("Removed"))
+    _wait_until(lambda: refreshed)
+    assert mod._status_lbl.text().startswith("Removed")
     assert calls[0][:3] == ["pnputil", "/delete-driver", "oem60.inf"]
     assert "/uninstall" in calls[0]
 

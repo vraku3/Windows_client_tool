@@ -35,7 +35,7 @@ def _about(qapp):
     from modules.about.about_module import AboutModule
     m = AboutModule()
     m.app = NS(app_data_dir="C:/x", config=_cfg())
-    m.create_widget()
+    m._root = m.create_widget()  # keep the wrapper alive, as MainWindow does
     return m
 
 

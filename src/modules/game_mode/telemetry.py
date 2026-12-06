@@ -135,6 +135,15 @@ def collect_system_telemetry(system: Any = None) -> Dict[str, Any]:
 
     if out["handles"] is None:
         try:
+            from core.procengine import ntquery
+            raw_procs = ntquery.system_processes()
+            out["handles"] = sum(p.handles for p in raw_procs if p.handles)
+            out["processes"] = len(raw_procs)
+        except Exception as exc:
+            logger.debug("ntquery handles unavailable, falling back to psutil: %s", exc)
+
+    if out["handles"] is None:
+        try:
             import psutil
             total_h = 0
             count_p = 0

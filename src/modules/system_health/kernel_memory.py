@@ -125,11 +125,33 @@ class HandleConsumer:
 
 
 def top_handle_consumers(limit: int = 10) -> List[HandleConsumer]:
-    """Return the top processes by open handle count using psutil."""
+    """Return the top processes by open handle count.
+
+    Uses a single ``NtQuerySystemInformation(SystemProcessInformation)`` call
+    via ``core.procengine.ntquery`` (~3 ms regardless of elevation), falling
+    back to ``psutil.process_iter`` only when ntquery is unavailable.
+    """
     if limit <= 0:
         return []
 
     consumers: List[HandleConsumer] = []
+    try:
+        from core.procengine import ntquery
+        for p in ntquery.system_processes():
+            ws_mb = round(p.working_set / (1024.0 * 1024.0), 1) if p.working_set else 0.0
+            consumers.append(
+                HandleConsumer(
+                    pid=int(p.pid),
+                    name=str(p.name or "Unknown"),
+                    handles=int(p.handles),
+                    working_set_mb=ws_mb,
+                )
+            )
+        consumers.sort(key=lambda c: c.handles, reverse=True)
+        return consumers[:limit]
+    except Exception as exc:
+        logger.debug("ntquery top_handle_consumers unavailable, falling back to psutil: %s", exc)
+
     try:
         import psutil
 

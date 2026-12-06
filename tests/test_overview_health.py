@@ -242,3 +242,61 @@ def test_no_energy_meter_means_no_watts(qapp, monkeypatch):
     box = {}
     dm._find_energy_meter(box)
     assert box == {"meter": False}
+
+
+def test_read_handle_counts_uses_ntquery_and_skips_zero_handles(monkeypatch):
+    from types import SimpleNamespace
+    from modules.dashboard import overview_health as oh
+
+    fake_procs = [
+        SimpleNamespace(name="System", pid=4, handles=3200),
+        SimpleNamespace(name="Idle", pid=0, handles=0),
+        SimpleNamespace(name="", pid=1234, handles=45),
+    ]
+    monkeypatch.setattr("core.procengine.ntquery.system_processes", lambda: fake_procs)
+    rows = oh.read_handle_counts()
+    assert rows == [("System", 4, 3200), ("?", 1234, 45)]
+
+
+def test_read_handle_counts_falls_back_to_psutil_when_ntquery_fails(monkeypatch):
+    from types import SimpleNamespace
+    from modules.dashboard import overview_health as oh
+
+    def boom():
+        raise OSError("ntdll unavailable")
+
+    monkeypatch.setattr("core.procengine.ntquery.system_processes", boom)
+    monkeypatch.setattr(
+        "psutil.process_iter",
+        lambda _attrs: [SimpleNamespace(info={"name": "app.exe", "pid": 42, "num_handles": 99})],
+    )
+    assert oh.read_handle_counts() == [("app.exe", 42, 99)]
+
+
+def test_swap_memory_is_read_off_the_ui_thread(qapp, monkeypatch):
+    from types import SimpleNamespace
+    from modules.dashboard import dashboard_module as dm
+
+    started = []
+
+    class _NoRun:
+        def __init__(self, target, args, **kw):
+            started.append((target, args))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(dm.threading, "Thread", _NoRun)
+    monkeypatch.setattr(
+        dm.psutil, "virtual_memory",
+        lambda: SimpleNamespace(percent=40.0, used=8 * 1024**3, total=20 * 1024**3, available=12 * 1024**3),
+    )
+    w = dm._DashboardWidget()
+    w._refresh_memory()
+    assert len(started) == 1
+    w._refresh_memory()                        # still busy: no second thread
+    assert len(started) == 1
+    started[0][1][0]["pct"] = 12.0
+    started[0][1][0]["busy"] = False
+    w._refresh_memory()
+    w.stop_timer()

@@ -124,6 +124,11 @@ def _parse_args():
         "--open-pcap", metavar="PCAP_FILE", default="",
         help="Open a .pcap or .pcapng capture file directly in the Packet Analyzer on startup.",
     )
+    parser.add_argument(
+        "--wait-for-pid", type=int, default=0, metavar="PID",
+        help="A restart handing over: wait for that copy to exit before "
+             "taking the one-copy-per-session lock (core.single_instance).",
+    )
     # Ignore unknown args instead of erroring — PyInstaller/Qt may pass extras.
     args, _unknown = parser.parse_known_args()
     return args
@@ -244,6 +249,17 @@ def _run_game_mode(command: str, profile: str) -> int:
     return 0
 
 
+def _ensure_single_instance(wait_for_pid: int) -> None:
+    """Exit if another GUI copy runs in this session, after showing it."""
+    from core import single_instance
+    if single_instance.acquire(wait_for_pid):
+        return
+    _s("another copy is running -- handing over to it")
+    if not single_instance.bring_existing_to_front():
+        single_instance.tell_already_running()
+    sys.exit(0)
+
+
 def _after_show(app, window, pcap_arg: str, previous_crash) -> None:
     """Work that needs the window on screen: --open-pcap, and the one-time
     report of a native crash in the previous run."""
@@ -284,6 +300,8 @@ def main():
             print("--apply-security-batch requires --result", file=sys.stderr)
             sys.exit(2)
         sys.exit(run_from_file(args.apply_security_batch, args.result))
+
+    _ensure_single_instance(args.wait_for_pid)
 
     # Before anything native runs: a crash in Qt/sip/COM leaves its stack here.
     from app import _get_app_data_dir

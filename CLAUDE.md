@@ -2664,6 +2664,16 @@ commits a26eb92..c350d3e). Facts worth keeping:
   `with open(path, "w")` + `json.dump` of app state; user-chosen exports are
   listed there as exceptions.
 
+## One copy per session (`src/core/single_instance.py`, 2026-12-06)
+
+The GUI takes the named mutex `Local\\WinClientTool.SingleInstance`; a second
+start brings the open window forward (by title) or says it is running, then
+exits. The mutex is seen across elevation (ERROR_ACCESS_DENIED from an
+unelevated start = an elevated copy). A restart that hands over passes
+`--wait-for-pid <old pid>` (`admin_utils.get_restart_as_admin_command` adds
+it); the self-update helper waits for the old pid itself. Headless runs
+(`--unattended`, `--game-mode`, the security helper) never take it.
+
 ## Pending restart (`src/core/pending_reboot.py`)
 
 One answer for the whole app; `windows_utils.is_reboot_pending`, the

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.confirm import confirm_destructive
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.tweaks.tweak_engine import TweakEngine
 
 logger = logging.getLogger(__name__)
@@ -212,9 +212,7 @@ class RunAllTab(QWidget):
         self._log.appendPlainText(f"Error: {err}")
 
     def _cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
 
 def apply_app_entries(entry_ids, rp_id, entries, engine, is_cancelled=lambda: False,

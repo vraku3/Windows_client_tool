@@ -37,7 +37,7 @@ from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.table_ui import centered_item, fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.network_diagnostics import dns_privacy
 
 logger = logging.getLogger(__name__)
@@ -969,9 +969,7 @@ class DnsPrivacyModule(BaseModule):
         return w
 
     def _cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def on_activate(self) -> None:
         if not self._loaded and widget_is_valid(self._widget):

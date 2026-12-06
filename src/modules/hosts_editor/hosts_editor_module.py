@@ -36,7 +36,7 @@ from core.semantic_colors import semantic
 from core.table_ui import center_header, centered_item, fit_table, set_role
 from core.widget_life import widget_is_valid
 from core.windows_utils import system32
-from core.worker import Worker
+from core.worker import Worker, retire
 from ui.empty_state import EmptyState
 from ui.table_style import apply_table_style
 from ui.help.network_overview import add_glance, unreadable
@@ -255,10 +255,7 @@ class HostsEditorModule(BaseModule):
             self._load()
 
     def _cancel_workers(self) -> None:
-        for w in list(self._workers):
-            if hasattr(w, "cancel"):
-                w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self.cancel_all_workers()
 
     def on_deactivate(self) -> None:

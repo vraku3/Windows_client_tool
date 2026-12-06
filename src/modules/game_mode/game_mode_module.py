@@ -988,12 +988,11 @@ class GameModeModule(BaseModule):
                     self._wave_metrics_tab.cancel()
                 except Exception as exc:
                     logger.debug("Could not cancel wave metrics tab: %s", exc)
-        for w in list(self._workers):
-            try:
-                w.cancel()
-            except Exception as exc:
-                logger.debug("Could not cancel worker %s: %s", w, exc)
-        self._workers.clear()
+        try:
+            retire(self._workers)  # keeps each alive until its own finished
+        except Exception as exc:
+            logger.debug("Could not cancel workers: %s", exc)
+            self._workers.clear()
         self._off_pending = False
 
     def _turn_off(self, force: bool = False) -> None:

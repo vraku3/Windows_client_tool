@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QHead
 from core.semantic_colors import semantic
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 
 from . import incident_triage as it
 
@@ -192,8 +192,6 @@ class TriageTab(QWidget):
 
     # ---- lifetime -----------------------------------------------------------------------------
     def _cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         if widget_is_valid(self._progress):
             self._progress.hide()

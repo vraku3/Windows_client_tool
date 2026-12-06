@@ -335,9 +335,7 @@ class WolProTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all running background workers in this tab."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._monitor_worker = None
         if widget_is_valid(self):
             self._stop_monitor_btn.setEnabled(False)

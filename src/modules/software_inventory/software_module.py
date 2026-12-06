@@ -30,7 +30,7 @@ from ui.table_style import apply_table_style
 from core.confirm import confirm_destructive
 from core.module_groups import ModuleGroup
 from core.table_ui import center_header, centered_item, fit_table, set_role
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.software_inventory import software_analysis as sa
 # Re-exported: other panes import these from here.
 from modules.software_inventory.software_reader import (  # noqa: F401
@@ -431,9 +431,7 @@ class _SoftwarePane(QWidget):
         self.status.setText(f"Copied {len(rows)} rows as Markdown.")
 
     def cancel(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self.refresh_btn.setEnabled(True)
         self.winget_btn.setEnabled(True)
         self._progress.hide()

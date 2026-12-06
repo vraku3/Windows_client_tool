@@ -33,7 +33,7 @@ from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from ui.chips import set_chip_counts
 from ui.error_banner import ErrorBanner
 
@@ -798,9 +798,7 @@ class AppBusterWidget(QWidget):
         pool.start(w)
 
     def cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._busy = False
 
 

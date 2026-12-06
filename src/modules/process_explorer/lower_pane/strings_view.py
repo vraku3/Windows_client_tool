@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTabWidget,
                               QListWidget, QLineEdit, QHBoxLayout,
                               QPushButton, QFileDialog)
 
-from core.worker import Worker
+from core.worker import Worker, retire
 from ui.error_banner import ErrorBanner
 from ui.help.dashboard_ui import apply_help
 
@@ -77,9 +77,7 @@ class StringsView(QWidget):
 
     def cancel(self) -> None:
         """Cancel any in-progress string extraction."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def load_exe(self, path: str):
         self.cancel()

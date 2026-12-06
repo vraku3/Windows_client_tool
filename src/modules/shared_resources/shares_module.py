@@ -993,9 +993,7 @@ class _SmbProActionsTab(QWidget):
         )
 
     def cancel_all(self) -> None:
-        for w in list(self._workers):
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         if widget_is_valid(self._progress):
             self._progress.hide()
         self._set_busy(False)

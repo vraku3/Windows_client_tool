@@ -158,9 +158,7 @@ class SshShellTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all active background workers."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._ssh_cmd_worker = None
         self._winrs_worker = None
 

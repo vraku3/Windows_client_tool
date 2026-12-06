@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import rdp_manager as rm
 
 logger = logging.getLogger(__name__)
@@ -349,9 +349,7 @@ class RdpProTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all running background workers."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     # ------------------------------------------------------------------
     # Profile CRUD & .rdp Import/Export

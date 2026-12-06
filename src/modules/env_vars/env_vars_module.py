@@ -24,7 +24,7 @@ from core.confirm import confirm_destructive
 from core.module_groups import ModuleGroup
 from core.semantic_colors import semantic
 from core.table_ui import centered_item, fit_table, set_role
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.env_vars import effective_env, env_ops, path_analysis, process_env_scan
 from modules.env_vars.env_ops import EnvVar, SYS_PATH as _SYS_PATH, USR_PATH as _USR_PATH
 
@@ -290,9 +290,7 @@ class _PathPane(QWidget):
         explain_widget(self)
 
     def cancel(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def run(self) -> None:
         self._btn.setEnabled(False)
@@ -422,9 +420,7 @@ class _EffectivePane(QWidget):
         explain_widget(self)
 
     def cancel(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def _refresh(self, *_a) -> None:
         self._rows = effective_env.compare(self._sys_panel.variables(), self._usr_panel.variables())

@@ -12,6 +12,7 @@
     "log_retention_days": 30,
     "log_retention_count": 20,
     "toast_on_long_ops": true,
+    "check_updates": true,
     "update_repo": ""
   },
   "modules": {

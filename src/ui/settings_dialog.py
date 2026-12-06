@@ -64,6 +64,16 @@ class SettingsDialog(QDialog):
         )
         general_layout.addRow("Minimize to Tray on Close:", self._tray_check)
 
+        self._updates_check = QCheckBox()
+        self._updates_check.setChecked(
+            bool(self._app.config.get("app.check_updates", True))
+        )
+        self._updates_check.setToolTip(
+            "Ask GitHub once, a few seconds after start, whether a newer "
+            "release exists. Only the version number is read; nothing is "
+            "downloaded or installed. About > Check for updates works either way.")
+        general_layout.addRow("Check for Updates at Startup:", self._updates_check)
+
         layout.addWidget(general_group)
 
         # Module manager
@@ -92,6 +102,7 @@ class SettingsDialog(QDialog):
             "app.check_admin_on_start", self._admin_check.isChecked()
         )
         self._app.config.set("app.minimize_to_tray", self._tray_check.isChecked())
+        self._app.config.set("app.check_updates", self._updates_check.isChecked())
         self._app.theme.apply_theme(self._theme_combo.currentData())
         self._app.logger.set_level(self._log_level_combo.currentText())
         self._app.config.save()

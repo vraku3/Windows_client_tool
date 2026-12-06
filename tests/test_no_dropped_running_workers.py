@@ -43,3 +43,33 @@ def _offenders():
 def test_no_running_worker_is_dropped_after_cancel():
     assert not _offenders(), ("cancel() then '= None' drops a running worker; use "
                               "core.worker.retire([w]) first:\n" + "\n".join(_offenders()))
+
+
+# The list form of the same bug: `for w in self._x: w.cancel()` then
+# `self._x.clear()` drops every worker the list held. 2026-12-06: 22 such
+# sites (Monitor Control, Game Mode, App Buster, Remote Tools, Dashboard...)
+# survived the 2026-10-26 sweep because the check above only saw `= None`.
+_LOOP = re.compile(r"^\s*for\s+(\w+)\s+in\s+(?:list\()?(self(?:\.\w+)+)\)?\s*:\s*$")
+
+
+def _list_offenders():
+    found = []
+    for path in SRC.rglob("*.py"):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = _LOOP.match(line)
+            if not m:
+                continue
+            var, name = m.groups()
+            body = lines[i + 1:i + 8]
+            if not any(re.match(rf"^\s*{var}\.cancel\(\)", l) for l in body):
+                continue
+            if any(re.match(rf"^\s*{re.escape(name)}\.clear\(\)\s*$", l) for l in body):
+                found.append(f"{path.relative_to(SRC)}:{i + 1}: {line.strip()}")
+    return found
+
+
+def test_no_worker_list_is_cleared_after_cancel():
+    assert not _list_offenders(), (
+        "cancel() each then .clear() drops running workers; use "
+        "core.worker.retire(list) instead:\n" + "\n".join(_list_offenders()))

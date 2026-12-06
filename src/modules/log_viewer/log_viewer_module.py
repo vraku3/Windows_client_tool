@@ -29,9 +29,7 @@ from core.module_groups import ModuleGroup
 from core.search_provider import SearchProvider
 
 from modules.log_viewer.log_model import (  # noqa: I001
-    COLUMNS, split_terms,
-    COMPONENT, LogModel, MESSAGE, PACKAGE, SEVERITY, SOURCE, THREAD,
-    TIME,
+    COLUMNS, LogModel, MESSAGE, SOURCE,
 )
 from modules.log_viewer.history import (RECENT_CAP, load_history,
                                         load_recent, remember,

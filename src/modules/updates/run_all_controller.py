@@ -12,7 +12,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Optional
 
 from PyQt6.QtCore import QObject, QThreadPool, QTimer, pyqtSignal
 

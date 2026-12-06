@@ -3,7 +3,6 @@ of core it is, and the power plan that steers it."""
 import logging
 from typing import List, Optional
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel,
                              QPushButton, QTableWidget, QVBoxLayout)

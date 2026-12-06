@@ -10,7 +10,7 @@ import logging
 import os
 import subprocess
 import time
-from typing import Dict, List, Optional, Set
+from typing import List, Optional, Set
 import winreg
 
 from core.windows_utils import is_reboot_pending, system_root

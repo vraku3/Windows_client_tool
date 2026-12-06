@@ -9,8 +9,7 @@ import logging
 import subprocess
 import winreg
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Dict, List, Optional
+from typing import List
 from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)

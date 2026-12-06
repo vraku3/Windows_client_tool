@@ -1,7 +1,7 @@
 """Apply explicit help text to this batch's widgets without changing behaviour."""
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QComboBox, QLabel, QLineEdit, QMenu,
-                             QScrollArea, QTabBar, QTabWidget, QTableWidget,
+from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QComboBox, QLineEdit, QMenu,
+                             QTabBar, QTabWidget, QTableWidget,
                              QTreeWidget, QWidget)
 from ui.module_intro import add_module_intro
 from ui.help import debloat_text as help_text

@@ -15,7 +15,7 @@ from core.semantic_colors import semantic
 from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.worker import Worker, retire
-from core.table_ui import center_header, centered_item, fit_last, set_role
+from core.table_ui import center_header, centered_item, set_role
 from core.widget_life import widget_is_valid
 from ui.table_style import apply_table_style
 from ui.empty_state import EmptyState
@@ -993,9 +993,7 @@ class _SmbProActionsTab(QWidget):
         )
 
     def cancel_all(self) -> None:
-        for w in list(self._workers):
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         if widget_is_valid(self._progress):
             self._progress.hide()
         self._set_busy(False)

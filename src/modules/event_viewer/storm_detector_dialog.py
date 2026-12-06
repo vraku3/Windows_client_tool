@@ -250,7 +250,7 @@ class StormDetectorDialog(QDialog):
 
         iso_btn = QPushButton("🎯 Unisolate" if is_isolated else "🎯 Isolate")
         iso_btn.setMaximumWidth(80)
-        iso_btn.setToolTip(f"Show all events again" if is_isolated else f"Show ONLY events from {provider}")
+        iso_btn.setToolTip("Show all events again" if is_isolated else f"Show ONLY events from {provider}")
         if is_isolated:
             iso_btn.clicked.connect(self._clear_isolation)
         else:

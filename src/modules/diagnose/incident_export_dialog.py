@@ -4,9 +4,8 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QButtonGroup, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
@@ -14,7 +13,6 @@ from PyQt6.QtWidgets import (
 )
 
 from core.diagnostic_packager import create_incident_package
-from core.semantic_colors import chrome, semantic
 from core.table_ui import set_role
 
 logger = logging.getLogger(__name__)

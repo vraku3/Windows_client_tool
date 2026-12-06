@@ -13,13 +13,12 @@ import os
 import time
 from typing import Optional
 
-from PyQt6.QtCore import QElapsedTimer, Qt, QThreadPool, QTimer
+from PyQt6.QtCore import QElapsedTimer, Qt, QThreadPool, QTimer  # noqa: F401 -- tests patch QThreadPool here
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
-from core.semantic_colors import semantic
 from core.table_ui import set_role
 from core.widget_life import widget_is_valid
 from modules.updates import run_checkpoint

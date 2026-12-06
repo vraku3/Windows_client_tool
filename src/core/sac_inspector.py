@@ -15,8 +15,7 @@ import subprocess
 import winreg
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from core.windows_utils import program_files, system32
 from core.system_paths import powershell_exe

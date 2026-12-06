@@ -13,7 +13,6 @@ from typing import List
 from urllib.parse import quote
 
 from PyQt6.QtCore import Qt, QThreadPool
-from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit,
     QPushButton, QSplitter, QTableWidget, QVBoxLayout, QWidget,

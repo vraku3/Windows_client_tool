@@ -8,9 +8,9 @@ and Glance tiles summarize installed updates, pending/failing items, and average
 from __future__ import annotations
 
 import logging
+from typing import Optional
 import os
 import subprocess
-from typing import List
 
 from PyQt6.QtWidgets import QPushButton
 

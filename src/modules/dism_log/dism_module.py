@@ -14,6 +14,7 @@ damage on this dev machine that nothing else in the app currently surfaces.
 """
 from core.system_paths import powershell_exe
 import logging
+from typing import Optional
 import os
 import subprocess
 

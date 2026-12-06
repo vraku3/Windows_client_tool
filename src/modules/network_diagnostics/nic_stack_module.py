@@ -8,9 +8,9 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List, Optional
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -35,7 +35,7 @@ from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.table_ui import NumericSortItem, centered_item, fit_last, fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.network_diagnostics import nic_stack
 
 logger = logging.getLogger(__name__)
@@ -1080,9 +1080,7 @@ class NicStackModule(BaseModule):
         return w
 
     def _cancel_all(self) -> None:
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def on_activate(self) -> None:
         if not self._loaded:

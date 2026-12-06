@@ -18,11 +18,10 @@ import logging
 import os
 import platform
 import re
-import sys
 import zipfile
 from collections import Counter
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 

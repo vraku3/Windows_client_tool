@@ -12,14 +12,12 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import logging
-import os
 import platform
 import subprocess
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -312,7 +310,7 @@ def compare_snapshots(snap_a: SystemSnapshot, snap_b: SystemSnapshot) -> Snapsho
 def format_diff_markdown(diff: SnapshotDiff) -> str:
     """Format a SnapshotDiff into a clean GitHub-style Markdown report."""
     lines = [
-        f"# System Baseline Differential Report",
+        "# System Baseline Differential Report",
         f"**Baseline (A):** {diff.label_a} ({diff.timestamp_a})",
         f"**Comparison (B):** {diff.label_b} ({diff.timestamp_b})",
         "",
@@ -323,7 +321,7 @@ def format_diff_markdown(diff: SnapshotDiff) -> str:
         return "\n".join(lines)
 
     # Services
-    lines.append(f"## 1. Services Changes")
+    lines.append("## 1. Services Changes")
     if diff.services_added:
         lines.append(f"### Added Services ({len(diff.services_added)}):")
         for s in diff.services_added:

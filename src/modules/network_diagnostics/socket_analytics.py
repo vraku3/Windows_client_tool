@@ -10,12 +10,10 @@ from __future__ import annotations
 
 import collections
 import logging
-import os
 import re
-import socket
 import subprocess
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 

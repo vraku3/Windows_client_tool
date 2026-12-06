@@ -12,7 +12,7 @@ import logging
 import subprocess
 from typing import Any, List, Optional
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QFrame,
@@ -41,7 +41,6 @@ from modules.system_health.kernel_memory import (
 from modules.system_health.reboot_pending import PendingRebootStatus, get_pending_reboot_status
 from modules.system_health.storage_boot_engine import (
     BootHealthSnapshot,
-    VolumeIntegrity,
     create_restore_point,
     enable_ssd_trim,
     get_boot_storage_health,

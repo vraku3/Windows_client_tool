@@ -15,7 +15,7 @@ import os
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional
 
 from core.types import LogEntry
 
@@ -699,11 +699,11 @@ def _build_case_brief_cards(entries: list, esc) -> str:
     for idx, e in enumerate(entries, start=1):
         eid_str = f" (Event ID: {esc(e.event_id)})" if e.event_id else ""
         card = [
-            f"  <div class='card'>",
-            f"    <div class='card-header'>",
+            "  <div class='card'>",
+            "    <div class='card-header'>",
             f"      <h3 style='margin:0;'>Item #{idx}: [{esc(e.level)}] {esc(e.source)}{eid_str}</h3>",
             f"      <div>{esc(e.timestamp)}</div>",
-            f"    </div>",
+            "    </div>",
         ]
         if e.tags:
             tags_spans = []

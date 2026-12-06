@@ -15,12 +15,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from core.diag_knowledge import bugcheck_info, bugcheck_label
 from core.types import LogEntry
-from modules.crash_dumps.driver_fingerprint import extract_driver_culprit, get_driver_info, is_third_party_driver
+from modules.crash_dumps.driver_fingerprint import extract_driver_culprit
 
 logger = logging.getLogger(__name__)
 

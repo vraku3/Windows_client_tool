@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 from core.admin_utils import is_admin
 from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
-from core.table_ui import center_header, centered_item, fit_table, set_role
+from core.table_ui import center_header, centered_item, set_role
 from core.worker import Worker
 from modules.disk_health import disk_reader as dr
 from modules.disk_health.smart_reader import DiskInfo, SmartAttribute, _query_disks  # noqa: F401

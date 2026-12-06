@@ -1,5 +1,5 @@
 """Network Sockets, Protocol Hardening & DNS Pipeline Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 NET = maker("Network")
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
 from core.semantic_colors import chrome, semantic
 from core.table_ui import center_header, centered_item, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import sessions_audit as sa
 
 logger = logging.getLogger(__name__)
@@ -353,9 +353,7 @@ class SessionsAuditTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all running background workers safely."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     # ------------------------------------------------------------------
     # Worker Callbacks

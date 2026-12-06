@@ -2,7 +2,7 @@
 import logging
 import os
 import platform
-from typing import List, Optional
+from typing import List
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor

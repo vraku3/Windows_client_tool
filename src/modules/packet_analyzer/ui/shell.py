@@ -2,7 +2,6 @@
 from __future__ import annotations
 from core.worker import retire
 
-from array import array
 import logging
 from pathlib import Path
 import time
@@ -1123,6 +1122,4 @@ class PacketAnalyzerShell(QWidget):
 
     def shutdown(self) -> None:
         self.stop_live_capture(hard_cancel=True)
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)

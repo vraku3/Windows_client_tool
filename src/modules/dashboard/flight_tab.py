@@ -19,6 +19,7 @@ from .glance_support import summary
 from ui.empty_state import EmptyState
 from .tab_base import DashModule, DashTab, fmt_size, numeric_item
 from ui.help.dashboard_ui import row_help
+from core.worker import retire
 
 logger = logging.getLogger(__name__)
 
@@ -320,9 +321,7 @@ class HistoryService(QObject):
 
     def stop(self) -> None:
         self._timer.stop()
-        for worker in self._workers:
-            worker.cancel()
-        self._workers.clear()
+        retire(self._workers)
         if self._history is not None:
             self._history.close()
         if self._sources is not None:

@@ -23,7 +23,7 @@ from core.base_module import BaseModule
 from core.confirm import confirm_destructive
 from core.module_groups import ModuleGroup
 from core.system_restore import sequence_numbers_to_prune
-from core.table_ui import centered_item, fit_table, set_role
+from core.table_ui import centered_item, set_role
 from core.worker import Worker
 from modules.restore_manager import restore_analysis as ra
 

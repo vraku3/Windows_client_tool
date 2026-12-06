@@ -6,7 +6,7 @@ import json
 import logging
 import urllib.parse
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import List, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal

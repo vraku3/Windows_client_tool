@@ -3,7 +3,7 @@ import hashlib
 import logging
 import re
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QToolButton, QHBoxLayout, QVBoxLayout, QGridLayout, QWidget, QScrollArea, QSizePolicy, QTabWidget, QStackedWidget
+from PyQt6.QtWidgets import QLabel, QToolButton, QHBoxLayout, QVBoxLayout, QGridLayout, QScrollArea, QSizePolicy, QTabWidget, QStackedWidget
 
 INTRO_NAME = "moduleIntro"
 

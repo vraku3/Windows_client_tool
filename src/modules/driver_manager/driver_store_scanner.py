@@ -14,7 +14,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from core.windows_utils import system32
 

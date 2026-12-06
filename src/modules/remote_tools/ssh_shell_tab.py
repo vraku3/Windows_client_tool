@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
-from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtCore import QThreadPool
 from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -158,9 +158,7 @@ class SshShellTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all active background workers."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._ssh_cmd_worker = None
         self._winrs_worker = None
 

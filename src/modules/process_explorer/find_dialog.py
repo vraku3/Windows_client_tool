@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QHeaderView,
 
 from core.table_ui import centered_item, center_header
 from ui.help.dashboard_ui import apply_help
+from core.worker import retire
 
 logger = logging.getLogger(__name__)
 
@@ -158,9 +159,7 @@ class FindHandleDialog(QDialog):
 
     def cancel(self) -> None:
         self._cancelled = True
-        for worker in self._workers:
-            worker.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._running = False
         self._button.setText("Search")
         self._progress.hide()

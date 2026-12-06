@@ -31,6 +31,7 @@ from core.procengine.gpuinfo import GpuSampler, adapter_facts
 from core.procengine.ioinfo import (disk_counters, disk_rates,
                                 interface_counters, interface_rates)
 from core.procengine.meminfo import memory_modules, memory_status
+from core.worker import retire
 
 logger = logging.getLogger(__name__)
 
@@ -258,9 +259,7 @@ class PerformanceTab(QWidget):
         self.cancel_all()
 
     def cancel_all(self) -> None:
-        for worker in self._workers:
-            worker.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def _show_panel(self, row: int) -> None:
         self.panels.setCurrentIndex(max(0, row))

@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
 from core.semantic_colors import chrome, semantic
 from core.table_ui import NumericSortItem, fit_table, set_role
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.remote_tools import lan_discovery as ld
 from ui.table_style import apply_table_style
 
@@ -571,9 +571,7 @@ class LanDiscoveryTab(QWidget):
 
     def cancel_all(self) -> None:
         """Cancel all active background sweep workers."""
-        for w in self._workers:
-            w.cancel()
-        self._workers.clear()
+        retire(self._workers)
         self._active_worker = None
         if widget_is_valid(self):
             self._sweep_btn.setEnabled(True)

@@ -1,5 +1,5 @@
 """Advanced System, Kernel & Performance Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 S = maker("System")
 P = maker("Performance")

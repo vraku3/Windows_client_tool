@@ -48,7 +48,7 @@ from core.base_module import BaseModule
 from core.module_groups import ModuleGroup
 from core.semantic_colors import semantic
 from core.widget_life import widget_is_valid
-from core.worker import Worker
+from core.worker import Worker, retire
 from modules.monitor_control import _apply_guard as guard
 from modules.monitor_control import ddc
 from modules.monitor_control import display_config as dc
@@ -1518,9 +1518,7 @@ class MonitorControlModule(BaseModule):
         self._cancel_all()
 
     def _cancel_all(self) -> None:
-        for worker in self._workers:
-            worker.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     def get_status_info(self) -> str:
         active = sum(1 for v in self._views if v.active)

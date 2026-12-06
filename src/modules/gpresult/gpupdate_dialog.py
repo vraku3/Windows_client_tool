@@ -28,7 +28,6 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout,
 )
 
-from core.semantic_colors import semantic
 from core.table_ui import set_role
 from core.worker import Worker
 

@@ -1,5 +1,5 @@
 """Explanations for Scripts panes. Visit visible menu/toolbar actions only."""
-from PyQt6.QtWidgets import (QAbstractButton, QLineEdit, QMenu, QToolBar, QTabWidget, QWidget)
+from PyQt6.QtWidgets import (QAbstractButton, QLineEdit, QMenu, QToolBar, QWidget)
 
 INTERNAL = {'qt_tableview_cornerbutton': 'Select all rows; no file or setting is changed.',
             'ScrollLeftButton': 'Scroll left to reveal more tabs.',

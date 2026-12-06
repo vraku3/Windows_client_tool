@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import subprocess
-from typing import Optional
 
-from PyQt6.QtCore import QTime, Qt
+from PyQt6.QtCore import QTime
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QTimeEdit, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QMessageBox, QTimeEdit, QVBoxLayout,
 )
 from core.table_ui import set_role
 from modules.scripts_hub import library

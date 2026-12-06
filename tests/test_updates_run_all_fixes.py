@@ -198,6 +198,13 @@ def test_task_settings_warn_and_update_to_running_copy(tmp_path, monkeypatch):
     assert not tab._task_copy_btn.isHidden() and "another copy" in tab._task_copy_lbl.text()
     assert "today" in tab._task_health_lbl.text() and "success" in tab._task_health_lbl.text()
     tab._task_copy_btn.click()
+    # schtasks runs off the UI thread now; wait while the mock is in place.
+    import time
+    from PyQt6.QtWidgets import QApplication
+    deadline = time.monotonic() + 10
+    while not calls and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
     assert calls and calls[0][calls[0].index("/tr") + 1].startswith('"C:\\Current Copy\\app.exe" --unattended')
     tab.deleteLater()
 

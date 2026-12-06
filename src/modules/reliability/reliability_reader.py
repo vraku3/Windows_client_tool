@@ -6,16 +6,11 @@ and provides analytics for trend evaluation, failure bursts, and MTBF.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
 from core.types import LogEntry
 from modules.reliability.reliability_analysis import (
-    Crasher,
-    Dip,
-    FailureCluster,
     Metric,
-    StabilityTrend,
     calculate_mtbf,
     calculate_stability_trend,
     classify,

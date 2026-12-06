@@ -1,7 +1,7 @@
 """Energy: package and per-core power from the CPU's energy meter, plus which
 processes are probably responsible (clearly labelled as an estimate)."""
 import logging
-from typing import List, Optional
+from typing import Optional
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor

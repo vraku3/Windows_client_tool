@@ -18,9 +18,8 @@ from PyQt6.QtWidgets import (
 
 from modules.log_viewer.cmtrace_parser import UNKNOWN_TIME
 from modules.log_viewer.log_model import (  # noqa: I001
-    COLUMNS, split_terms,
-    COMPONENT, LogModel, MESSAGE, PACKAGE, SEVERITY, SOURCE, THREAD,
-    TIME,
+    split_terms,
+    MESSAGE, TIME,
 )
 from modules.log_viewer.density import buckets
 

@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout,
 from core.table_ui import set_role
 from core.confirm import confirm_destructive
 from core.semantic_colors import semantic
-from core.worker import COMWorker, Worker
+from core.worker import COMWorker, Worker, retire
 
 from modules.services_manager import services_module
 from modules.services_manager import service_view as sv
@@ -283,9 +283,7 @@ class ServicesTab(QWidget):
             self._timer.start(REFRESH_MS)
 
     def cancel_all(self) -> None:
-        for worker in self._workers:
-            worker.cancel()
-        self._workers.clear()
+        retire(self._workers)
 
     # ---- reading --------------------------------------------------------
 

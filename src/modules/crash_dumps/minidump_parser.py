@@ -12,7 +12,7 @@ import logging
 import os
 import struct
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from modules.crash_dumps.driver_fingerprint import get_driver_info, is_third_party_driver
 

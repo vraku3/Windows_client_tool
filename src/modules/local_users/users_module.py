@@ -19,7 +19,7 @@ from ui.chip_bar import ChipBar
 from ui.table_style import apply_table_style
 from core.module_groups import ModuleGroup
 from core.semantic_colors import chrome, semantic
-from core.table_ui import center_header, centered_item, fit_table, set_role
+from core.table_ui import center_header, centered_item, set_role
 from core.worker import Worker
 from modules.local_users import accounts as acc
 

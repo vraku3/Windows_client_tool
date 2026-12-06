@@ -344,7 +344,7 @@ class StreamsTab(QWidget):
         c_muted = self._palette.chrome("text_muted").name()
 
         parts = [
-            f"<pre style='margin:0;'>",
+            "<pre style='margin:0;'>",
             f"<span style='color:{c_muted};'><b>Stream #{s.stream_id} ({html.escape(s.protocol)})</b>  |  "
             f"{html.escape(s.client_endpoint)} &lt;-&gt; {html.escape(s.server_endpoint)}<br>"
             f"Packets: {len(s.packet_indices)}  |  Client-&gt;Server: {s.client_bytes:,} B  |  "

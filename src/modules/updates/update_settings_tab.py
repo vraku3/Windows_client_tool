@@ -19,6 +19,7 @@ from core.admin_utils import is_admin
 from ui.table_style import apply_table_style
 from core.system_paths import cmd_exe
 from core.worker import Worker
+from core.offload import run_off_ui
 from .exclusions_ui import ExclusionsEditor
 from core.table_ui import centered_item, set_role
 from core.widget_life import widget_is_valid
@@ -793,46 +794,42 @@ class _UpdateSettingsTab(QWidget):
             "/sc", "DAILY", "/mo", str(days),
             "/st", time_str, "/rl", "HIGHEST",
         ]
-        try:
-            result = subprocess.run(
-                task_cmd, capture_output=True, text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=30,
-            )
-            if result.returncode == 0:
-                self._sched_status_lbl.setText(f"Task saved — every {days} day(s) at {time_str}.")
-            else:
-                self._sched_status_lbl.setText(f"Error: {result.stderr.strip()}")
-        except Exception as e:
-            self._sched_status_lbl.setText(f"Error: {e}")
-        self._refresh_task_health()
+        self._schtasks(task_cmd, self._sched_status_lbl,
+                       f"Task saved — every {days} day(s) at {time_str}.",
+                       then=self._refresh_task_health)
 
     def _remove_schedule(self) -> None:
-        try:
-            result = subprocess.run(
-                ["schtasks", "/delete", "/f", "/tn", UNATTENDED_TASK_NAME],
-                capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=30,
-            )
-            self._sched_status_lbl.setText(
-                "Task removed." if result.returncode == 0 else f"Error: {result.stderr.strip()}"
-            )
-        except Exception as e:
-            self._sched_status_lbl.setText(f"Error: {e}")
-        self._refresh_task_health()
+        self._schtasks(["schtasks", "/delete", "/f", "/tn", UNATTENDED_TASK_NAME],
+                       self._sched_status_lbl, "Task removed.",
+                       then=self._refresh_task_health)
 
     def _run_schedule_now(self) -> None:
-        try:
-            result = subprocess.run(
-                ["schtasks", "/run", "/tn", UNATTENDED_TASK_NAME],
-                capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+        self._schtasks(["schtasks", "/run", "/tn", UNATTENDED_TASK_NAME],
+                       self._sched_status_lbl, "Task started.")
+
+    def _schtasks(self, cmd: list, label, ok_text: str, then=None) -> None:
+        """Run one schtasks command off the UI thread (timeout 30 s; the
+        window froze for as long as it took) and report on `label`."""
+        label.setText("Working…")
+
+        def _done(result) -> None:
+            label.setText(ok_text if result.returncode == 0
+                          else f"Error: {result.stderr.strip()}")
+            if then is not None:
+                then()
+
+        def _failed(err: str) -> None:
+            label.setText(f"Error: {err}")
+            if then is not None:
+                then()
+
+        run_off_ui(
+            lambda: subprocess.run(
+                cmd, capture_output=True, text=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
                 timeout=30,
-            )
-            self._sched_status_lbl.setText(
-                "Task started." if result.returncode == 0 else f"Error: {result.stderr.strip()}"
-            )
-        except Exception as e:
-            self._sched_status_lbl.setText(f"Error: {e}")
+            ),
+            _done, _failed, guard=label)
 
     def _save_legacy(self) -> None:
         time_str = self._legacy_time.time().toString("HH:mm")
@@ -848,28 +845,8 @@ class _UpdateSettingsTab(QWidget):
             "/sc", freq,
             "/st", time_str,
         ]
-        try:
-            result = subprocess.run(
-                cmd, capture_output=True, text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=30,
-            )
-            self._legacy_status_lbl.setText(
-                "Schedule saved." if result.returncode == 0 else f"Error: {result.stderr.strip()}"
-            )
-        except Exception as e:
-            self._legacy_status_lbl.setText(f"Error: {e}")
+        self._schtasks(cmd, self._legacy_status_lbl, "Schedule saved.")
 
     def _remove_legacy(self) -> None:
-        cmd = ["schtasks", "/delete", "/f", "/tn", LEGACY_TASK_NAME]
-        try:
-            result = subprocess.run(
-                cmd, capture_output=True, text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=30,
-            )
-            self._legacy_status_lbl.setText(
-                "Schedule removed." if result.returncode == 0 else f"Error: {result.stderr.strip()}"
-            )
-        except Exception as e:
-            self._legacy_status_lbl.setText(f"Error: {e}")
+        self._schtasks(["schtasks", "/delete", "/f", "/tn", LEGACY_TASK_NAME],
+                       self._legacy_status_lbl, "Schedule removed.")

@@ -13,8 +13,8 @@ import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from datetime import datetime
+from typing import List
 from core.system_paths import powershell_exe
 
 logger = logging.getLogger(__name__)

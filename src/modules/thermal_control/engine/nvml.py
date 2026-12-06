@@ -8,7 +8,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-from ctypes import c_char_p, c_uint, c_void_p, byref
+from ctypes import c_uint, c_void_p, byref
 from dataclasses import dataclass
 from typing import List, Optional
 

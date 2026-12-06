@@ -1,5 +1,5 @@
 """Print Subsystem & Spooler Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 PRI = maker("Printing")
 

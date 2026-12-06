@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, Set
 from core.widget_life import widget_is_valid as _widget_is_valid
 
 from PyQt6.QtCore import QEvent, QThread, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QBrush, QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
+from PyQt6.QtGui import QBrush, QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,

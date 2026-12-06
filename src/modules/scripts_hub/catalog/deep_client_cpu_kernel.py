@@ -3,7 +3,7 @@
 Target: Standalone Windows Client (Windows 10 / 11, Workgroup/Home/Gaming/Power-user).
 Strictly NO Active Directory, NO Entra ID, NO Intune.
 """
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 P = maker("Performance")
 NET = maker("Network")

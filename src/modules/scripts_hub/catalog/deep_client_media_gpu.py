@@ -1,5 +1,5 @@
 """Windows Client Audio Graph, Media & GPU Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 HW = maker("Hardware")
 TRO = maker("Troubleshooting")

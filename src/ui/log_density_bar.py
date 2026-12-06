@@ -12,7 +12,7 @@ from math import sqrt
 from typing import List, Optional, Tuple
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QMouseEvent, QPainter
 from PyQt6.QtWidgets import QPushButton, QToolTip, QWidget
 
 from core.table_ui import set_role

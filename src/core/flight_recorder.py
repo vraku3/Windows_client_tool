@@ -23,7 +23,6 @@ Qt-free, testable on any machine.
 from __future__ import annotations
 
 import logging
-import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -31,7 +30,6 @@ from typing import Callable, Dict, List, Optional, Set, Tuple, Union
 
 from core.timeline import load_timeline
 from core.types import LogEntry
-from core.windows_utils import system_root
 
 logger = logging.getLogger(__name__)
 
@@ -421,7 +419,6 @@ def _build_session_for_cluster(
         shutdown_events=shut_events,
         entries=sess_entries,
     )
-    return sessions
 
 
 def _annotate_entries(sessions: List[SessionBlock]) -> None:

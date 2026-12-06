@@ -1,7 +1,6 @@
 """Search provider for the Unified Change Timeline."""
 from __future__ import annotations
 
-import re
 from typing import List
 
 from core.search_provider import FilterField, SearchProvider, SearchQuery, SearchResult

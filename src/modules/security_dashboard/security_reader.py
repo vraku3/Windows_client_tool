@@ -8,7 +8,6 @@ optionally before_value and after_value for revert tracking.
 """
 from core.system_paths import powershell_exe
 
-import json
 import logging
 import os
 import subprocess

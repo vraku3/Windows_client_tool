@@ -169,52 +169,6 @@ class OptionsDialog(QDialog):
         scan_form.addRow("Always exclude:", self.exclude_patterns)
         return scanning
 
-        views = QGroupBox("Views", self)
-        view_form = QFormLayout(views)
-        self.treemap_depth = QSpinBox(views)
-        describe_control(self.treemap_depth, 'treemap_depth')
-        self.treemap_depth.setRange(1, 12)
-        self.treemap_depth.setValue(int(self._settings["treemap_depth"]))
-        self.treemap_depth.setToolTip(
-            "How many levels the treemap draws. Deeper is slower and, past a "
-            "point, smaller than a pixel.")
-        view_form.addRow("Treemap depth:", self.treemap_depth)
-
-        self.top_files_limit = QSpinBox(views)
-        describe_control(self.top_files_limit, 'top_files_limit')
-        self.top_files_limit.setRange(10, 1000)
-        self.top_files_limit.setSingleStep(10)
-        self.top_files_limit.setValue(int(self._settings["top_files_limit"]))
-        view_form.addRow("Top Files count:", self.top_files_limit)
-        layout.addWidget(views)
-
-        safety = QGroupBox("Safety", self)
-        safety_form = QFormLayout(safety)
-        self.confirm_permanent = QCheckBox(
-            "Confirm before deleting permanently", safety)
-        describe_control(self.confirm_permanent, 'confirm_permanent')
-        self.confirm_permanent.setChecked(
-            bool(self._settings["confirm_permanent_delete"]))
-        safety_form.addRow(self.confirm_permanent)
-        note = QLabel("Protected system locations always require an explicit "
-                      "override, whatever is set here.", safety)
-        note.setWordWrap(True)
-        note.setObjectName("optionsNote")
-        safety_form.addRow(note)
-        layout.addWidget(safety)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.RestoreDefaults, self)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        buttons.button(
-            QDialogButtonBox.StandardButton.RestoreDefaults
-        ).clicked.connect(self.restore_defaults)
-        layout.addWidget(buttons)
-        explain_widget(self)
-
     def restore_defaults(self) -> None:
         self.theme.setCurrentIndex(max(0, self.theme.findData(DEFAULTS["theme"])))
         self.unit.setCurrentIndex(max(0, self.unit.findData(DEFAULTS["unit"])))

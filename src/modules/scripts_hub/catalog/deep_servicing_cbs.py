@@ -1,5 +1,5 @@
 """Windows Servicing, CBS/WinSxS & Patch Forensics Deep Diagnostics. Read-only."""
-from ._base import CHK, L, T, maker, need_admin
+from ._base import maker
 
 UPD = maker("Updates & servicing")
 TRO = maker("Troubleshooting")
